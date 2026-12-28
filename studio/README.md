@@ -4,10 +4,10 @@
 
 ## 打开书架
 
-Windows 下需要 Node.js 24。首次从源码运行时，在此目录执行以下命令。
+Windows 下需要 Node.js 24。首次从源码运行时，在此目录执行以下命令。Windows x64 可使用依赖包自带的 SQLite 二进制文件，跳过安装脚本以免触发本机编译。
 
 ```powershell
-npm.cmd ci
+npm.cmd ci --ignore-scripts
 npm.cmd run build
 ```
 
