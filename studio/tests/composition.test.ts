@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { CompositionContext, Outline } from '../shared/commission.js'
-import { checkDraft, compose, extract, propose, publish, redact, repair, review } from '../server/composition/index.js'
+import { checkDraft, compose, extract, propose, publish, redact, repair, reportDraft, researchBatch, review } from '../server/composition/index.js'
 import type { Evidence, SectionDraft } from '../server/composition/index.js'
 
 const books = [
@@ -57,11 +57,6 @@ function chapter(index: number, earlier: SectionDraft[] = []) {
   const refs = index === 0 ? ['b1-e1'] : index === 1 ? ['b2-e1'] : ['b1-e1', 'b2-e1']
   const term = (ref: string) => ref === 'b1-e1' ? '水线' : '口径'
   const quote = refs[0] === 'b1-e1' ? quoteA : quoteB
-  const concepts = refs.map(ref => ({
-    term: term(ref), refs: [ref], aliases: ref === 'b1-e1' ? ['线'] : [],
-    definition: ref === 'b1-e1' ? '用来比较前后两次深度的刻度线' : '容器开口的直径会影响水柱大小',
-    example: '小林用纸条标出容器上方需要测量的位置。', distinction: '只有在其它量也记清楚时才可以比较。',
-  }))
   const paragraphs = [
     { kind: 'scene', text: `放学后小林拿出两盆水，想用${term(refs[0])}决定哪盆更多。`, refs: [] },
     { kind: 'quote', text: quote, refs: [refs[0]] },
@@ -71,11 +66,8 @@ function chapter(index: number, earlier: SectionDraft[] = []) {
     { kind: 'example', text: '把宽盆中的水倒进细筒以后，水面能升到更高处。', refs: [] },
     { kind: 'analysis', text: '若两次读数需要解释同一变化，先规定测量条件再对照。', refs },
   ]
-  const links = index ? [{
-    from: concepts.at(-1)!.term, to: earlier[0].concepts[0].id,
-    relation: '两项检查分别控制测量条件', refs: ['b1-e1', 'b2-e1'],
-  }] : []
-  return { paragraphs, concepts, links }
+  void earlier
+  return { paragraphs }
 }
 
 test('拟纲保留真实书号，兼容内嵌双引号、围栏以及简短和完整书号', async () => {
@@ -134,7 +126,7 @@ test('候选中的重复引文必须附正确的偏移，唯一引文使用本�
   assert.deepEqual(extracted.citations.map(citation => citation.offset), ['🧪 记录：'.length + quoteA.length + 1])
 })
 
-test('模拟多书成书，检验结构、跨节关系、词义区间及原文跳转', async () => {
+test('模拟多书研究报告，检验结构、出处附录及原文跳转', async () => {
   const drafts: SectionDraft[] = []
   const { ctx, calls } = mock(input => {
     if ('passages' in input && 'requiredBooks' in input) {
@@ -149,16 +141,22 @@ test('模拟多书成书，检验结构、跨节关系、词义区间及原文�
     drafts.push(JSON.parse(JSON.stringify(draft)))
     assert.deepEqual(await review(ctx, outline, evidence, index, drafts[index]), [])
   }
+  const analysis = drafts[2].paragraphs.find(row => row.kind === 'analysis')!
+  const original = analysis.text
+  analysis.text += '（b1-e1, b2-e1）'
   const result = publish(ctx, outline, evidence, drafts)
+  const rendered = result.group.chapters[2].blocks.at(-1)!
+  assert.equal(rendered.text, original)
+  assert.deepEqual(rendered.citations, analysis.refs)
   assert.equal(calls.complete, 6)
-  assert.equal(result.group.chapters.length, 3)
-  assert.equal(result.group.concepts[1].links[0].to, result.group.concepts[0].id)
-  assert.equal(result.group.concepts[1].bookId, books[1].id)
+  assert.equal(result.group.format, 'report')
+  assert.deepEqual(result.group.concepts, [])
+  assert.equal(result.group.chapters.length, 4)
   assert.match(result.group.chapters[0].blocks[1].text, /甲 .*原话/)
-  assert.match(result.group.chapters[0].blocks[2].text, /转述/)
-  const first = result.group.chapters[0].blocks[0]
-  const span = first.terms[0]
-  assert.equal(first.text.slice(span.from, span.to), '水线')
+  const appendix = result.group.chapters.at(-1)!
+  assert.equal(appendix.title, '出处')
+  assert.deepEqual(appendix.blocks.map(block => block.citations[0]).sort(), ['b1-e1', 'b2-e1'])
+  assert.ok(appendix.blocks.every(block => block.text.includes('：“')))
   const anchored = result.group.citations['b1-e1']
   assert.equal(sources[0].blocks[anchored.block].text.slice(anchored.offset), anchored.quote)
   const tampered = structuredClone(evidence)
@@ -200,6 +198,13 @@ test('语义否决能跨检查点保留，错误补丁与假证明都无法过�
   assert.deepEqual(checkDraft(fix.ctx, outline, evidence, 0, repaired), [])
   assert.equal(fix.calls.complete, 1)
   assert.equal(fake.calls.complete, 1)
+  const quoted = patchReply('等“渗水停止”以后，再比较两次水深，所得差异才容易解释。', quoteA)
+  quoted.patches[0].proof.excerpt = validText
+  const marked = await repair(mock(() => quoted).ctx, outline, evidence, 0, draft, gaps)
+  assert.deepEqual(checkDraft(initial.ctx, outline, evidence, 0, marked), [])
+  quoted.patches[0].proof.basis[0].quote = quoteA.replace('渗水停止', '“渗水停止”')
+  const mismatch = await repair(mock(() => quoted).ctx, outline, evidence, 0, draft, gaps)
+  assert.deepEqual(checkDraft(initial.ctx, outline, evidence, 0, mismatch), gaps)
   const mixed = mock(() => ({ patches: [
     { id: row.id, resolves: [0], proof: patchReply(validText, quoteA).patches[0].proof },
     { id: 'unknown', resolves: null },
@@ -213,7 +218,7 @@ test('语义否决能跨检查点保留，错误补丁与假证明都无法过�
   await assert.rejects(() => repair(small.ctx, outline, evidence, 0, outResult, gaps), /待修补.*预算/)
 })
 
-test('无法核验时明示缺口，撤下存疑断言、关系和引用，保留可读正文', async () => {
+test('无法核验时明示缺口，撤下存疑断言和引用，保留可读正文', async () => {
   const drafts: SectionDraft[] = []
   const { ctx } = mock(input => chapter(input.section, drafts))
   for (let index = 0; index < 3; index++) drafts.push(await compose(ctx, outline, evidence, index, drafts))
@@ -227,14 +232,12 @@ test('无法核验时明示缺口，撤下存疑断言、关系和引用，保�
   assert.deepEqual(corrected, ['[p2:attribution] 引用"比较"一词仍需明确归属。'])
   const flagged = mock(() => ({ issues: [
     { target: 'p2', code: 'attribution', reason: '核对原话是否确实为作者观点。' },
-    { target: 'l1', code: 'support', reason: '关系未反映两篇文字各自的条件。' },
   ] }))
   const gaps = await review(flagged.ctx, outline, evidence, 2, latest)
   const clean = redact(latest, gaps)
   assert.equal(clean.paragraphs[1], '此处待核实')
   assert.equal(latest.paragraphs[1].text, quoteA)
   assert.deepEqual(clean.draft.paragraphs[1].refs, [])
-  assert.deepEqual(clean.draft.links, [])
   assert.equal(clean.draft.paragraphs[0].text, latest.paragraphs[0].text)
   assert.deepEqual(checkDraft(ctx, outline, evidence, 2, clean.draft), [])
   const publication = publish(ctx, outline, evidence, [drafts[0], drafts[1], clean.draft])
@@ -242,4 +245,41 @@ test('无法核验时明示缺口，撤下存疑断言、关系和引用，保�
   assert.match(removed.text, /^此处待核实（待查原著：坡上的水/)
   assert.ok(!removed.text.includes(quoteA))
   assert.deepEqual(removed.citations, [])
+})
+
+test('研究员按书并行取证，成功的书先保存，失败的书单独报错', async () => {
+  const seen: (string | undefined)[] = []
+  let running = 0
+  let peak = 0
+  const { ctx } = mock(input => ({ passages: input.book.bookId === 'b1' ? [{ candidate: 0, quote: quoteA }] : [] }))
+  const base = ctx.complete
+  ctx.complete = async (system, prompt, bookId) => {
+    seen.push(bookId)
+    running++
+    peak = Math.max(peak, running)
+    await new Promise(resolve => setTimeout(resolve, 10))
+    running--
+    return base(system, prompt)
+  }
+  const saved: Evidence[] = []
+  await assert.rejects(researchBatch(ctx, outline, [], item => saved.push(item)), /《壶里的水》没有可逐字定位的证据/)
+  assert.equal(peak, 2)
+  assert.deepEqual(seen.sort(), books.map(book => book.id).sort())
+  assert.deepEqual(saved.map(item => item.bookId), [books[0].id])
+  seen.length = 0
+  await assert.rejects(researchBatch(ctx, outline, saved, item => saved.push(item)), /壶里的水/)
+  assert.deepEqual(seen, [books[1].id])
+})
+
+test('旧版草稿迁移为报告段落，丢弃词卡与关系图的意见', () => {
+  const legacy = {
+    section: 0, paragraphs: [{ id: 'p1', kind: 'analysis', text: '先规定条件再比较两次读数的意义。', refs: ['b1-e1'] }],
+    concepts: [{ id: 's1-c1' }], links: [{ id: 'l1' }], earlier: [],
+    repairNotes: { '[s1-c1:refs] 词卡出处': '旧说明', '[p1:support] 依据不足': '仍需改写' },
+  } as unknown as SectionDraft
+  const gaps = ['[p1:support] 依据不足', '[s1-c1:refs] 词卡出处', '[l1:link] 关系', '[s:graph] 跨书', '[b2:coverage] 缺书']
+  const { draft, gaps: kept } = reportDraft(legacy, gaps)
+  assert.deepEqual(kept, ['[p1:support] 依据不足', '[b2:coverage] 缺书'])
+  assert.ok(!('concepts' in draft) && !('links' in draft) && !('earlier' in draft))
+  assert.deepEqual(draft.repairNotes, { '[p1:support] 依据不足': '仍需改写' })
 })

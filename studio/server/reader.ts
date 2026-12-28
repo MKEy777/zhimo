@@ -83,8 +83,8 @@ export function registerReader(app: FastifyInstance, db: DatabaseSync, bundles: 
   const missing = {error:'找不到这份阅读资料，请返回书架重试。'}
   type WithGroup = { Params: {groupId: string} }
   app.get('/api/groups', async () => Array.from(library.values(), ({group}) => {
-    const { id, title, description, sample, books, chapters, progress, light } = group
-    return { id, title, description, sample, light, books, progress, chapters: chapters.map(({id,title}) => ({id,title})) }
+    const { id, title, description, sample, books, chapters, progress, light, format } = group
+    return { id, title, description, sample, light, format, books, progress, chapters: chapters.map(({id,title}) => ({id,title})) }
   }))
   app.get<WithGroup>('/api/groups/:groupId', async (req, res) =>
     getBundle(req.params.groupId)?.group ?? res.code(404).send(missing))

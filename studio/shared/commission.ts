@@ -53,6 +53,7 @@ export type CommissionStage = 'inspect' | 'ocr' | 'outline' | 'evidence' | 'writ
 export type CommissionStatus = 'draft' | 'preparing' | 'needs_material' | 'needs_confirmation' | 'running' | 'paused' | 'needs_review' | 'published' | 'cancelled'
 export interface Commission {
   id: string
+  format?: 'report'
   title: string
   revision: number
   status: CommissionStatus
@@ -73,7 +74,7 @@ export interface Commission {
     paragraphs: string[]
     gaps: string[]
     autoRepairs: number
-    findings?: { label: string; reason: string; excerpt?: string }[]
+    findings?: { label: string; reason: string; excerpt?: string; repairNote?: string }[]
   }
 }
 export type CommissionAction =
@@ -92,7 +93,7 @@ export interface CompositionContext {
   sources: Manuscript[]
   maxInputChars: number
   maxTokens: number
-  complete(system: string, prompt: string): Promise<string>
+  complete(system: string, prompt: string, researchBookId?: string): Promise<string>
   search(bookId: string, query: string, limit: number): Promise<number[]>
 }
 export type Publication = ReadingBundle

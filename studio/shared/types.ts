@@ -49,6 +49,7 @@ export interface ReadingPosition {
 export interface GroupSummary {
   id: string
   light?: boolean
+  format?: 'report'
   title: string
   description: string
   sample: boolean

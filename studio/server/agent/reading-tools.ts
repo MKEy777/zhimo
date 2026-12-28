@@ -118,6 +118,6 @@ export function readingTools(bundle: ReadingBundle) {
     },
   })
 
-  const tools = [concepts, originals, search, paragraph]
+  const tools = group.format === 'report' ? [originals, search, paragraph] : [concepts, originals, search, paragraph]
   return { tools, refs, offered }
 }

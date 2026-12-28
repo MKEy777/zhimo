@@ -42,7 +42,7 @@ function nextSection(job: Job, draft: writer.SectionDraft) {
   job.status = 'running'
   if (job.work.sections.length === job.outline!.sections.length) {
     job.stage = 'publish'
-    job.detail = '正在组装概念图并核对全部出处…'
+    job.detail = '正在汇总报告并核对全部出处…'
   } else {
     job.stage = 'write'
     job.detail = '正在撰写第 ' + (job.work.sections.length + 1) + ' 节…'
@@ -54,14 +54,12 @@ function awaitDecision(job: Job) {
   const { current, gaps, attempts, sections } = job.work
   const { paragraphs } = writer.redact(current!, gaps)
   job.status = 'needs_review'
-  job.detail = '自动修补已用完，请查看带有缺口的草稿。'
+  job.detail = job.work.manual
+    ? `手动修补后仍有 ${gaps.length} 条意见待核验。`
+    : '自动修补已用完，请查看带有缺口的草稿。'
   const clues = gaps.map(gap => gap.replace(/^\[([\w-]+):\w+\] /, (_, id: string) => {
     const position = current!.paragraphs.findIndex(row => row.id === id)
-    if (position >= 0) return '第 ' + (position + 1) + ' 段，'
-    const card = current!.concepts.find(node => node.id === id)
-    if (card) return '「' + card.term + '」词卡，'
-    if (current!.links.some(link => link.id === id)) return '概念关系，'
-    return ''
+    return position >= 0 ? '第 ' + (position + 1) + ' 段，' : ''
   }))
   job.review = { section: sections.length, paragraphs, gaps: [...new Set(clues)], autoRepairs: attempts }
   delete job.work.manual
@@ -81,6 +79,7 @@ function problemText(error: unknown) {
 export function halt(job: Job, error: string) {
   job.error = error
   delete job.work.pending
+  delete job.work.researchPending
   if (job.work.gaps.length && job.work.attempts >= 2) {
     awaitDecision(job)
     return
@@ -104,8 +103,26 @@ export class Runner {
     private reader: ReturnType<typeof registerReader>, private notify: () => void) {}
 
   recover() {
+    for (const job of this.store.list()) {
+      const { current, gaps } = job.work
+      if (job.status === 'published' || !current || !('concepts' in current)) continue
+      const migrated = writer.reportDraft(current, gaps)
+      job.work.current = migrated.draft
+      job.work.gaps = migrated.gaps
+      job.format = 'report'
+      if (job.review) {
+        job.review.gaps = job.review.gaps.filter(clue => !/词卡|概念关系/.test(clue))
+        if (!migrated.gaps.length) delete job.review
+      }
+      if (job.status === 'needs_review' && !migrated.gaps.length) {
+        job.status = 'paused'
+        job.work.attempts = 0
+        job.detail = '已改为研究报告格式，继续时将重新核验本节。'
+      }
+      this.store.save(job)
+    }
     for (const job of this.store.list().filter(isActive)) {
-      if (job.work.pending) {
+      if (job.work.pending || Object.keys(job.work.researchPending ?? {}).length) {
         halt(job, '上次请求已发出，但结果尚未确认。请决定是否重试。')
         this.store.save(job)
       }
@@ -216,10 +233,17 @@ export class Runner {
         if (!index) conflict('找不到大纲对应的书稿。')
         return index.search(query, limit, signal)
       },
-      complete: async (system, prompt) => {
+      complete: async (system, prompt, researchBookId) => {
         const active = await this.settings.active(signal, value)
         if (profileOf(this.settings, value).hash !== hash) conflict('模型配置已变更。')
-        this.beforeRequest(job, signal)
+        if (researchBookId) {
+          // Researchers run side by side. Each one owns a separate pending marker
+          // so a restart can tell which book's request was never confirmed.
+          signal.throwIfAborted()
+          job.work.researchPending = { ...job.work.researchPending, [researchBookId]: randomUUID() }
+          this.store.save(job)
+          this.notify()
+        } else this.beforeRequest(job, signal)
         return generate(active, value, this.directory, system, prompt, signal, tokens => { job.usage += tokens || 0 })
       },
     }
@@ -260,21 +284,26 @@ export class Runner {
     const outline = job.outline!
     const outlineVersion = job.outlineVersion!
     if (job.stage === 'evidence') {
-      const book = ctx.books[work.evidence.length]
-      const evidence = await writer.extract(ctx, outline, book.id)
-      signal.throwIfAborted()
-      if (!evidence.citations.length) {
-        throw new AgentProblem(422, '《' + book.title + '》没有可逐字定位的证据。请重试本书，或返回材料检查正文。')
-      }
-      work.evidence.push(evidence)
-      if (work.evidence.length === ctx.books.length) {
-        job.stage = 'write'
-        job.detail = '正在撰写第 1 节…'
-      } else job.detail = `正在提取《${ctx.books[work.evidence.length].title}》的证据…`
-      progress(job)
-      this.store.record(job, { stage: 'evidence', bookId: book.id, outlineVersion }, evidence)
+      await writer.researchBatch(ctx, outline, work.evidence, evidence => {
+        signal.throwIfAborted()
+        work.evidence.push(evidence)
+        work.pending = work.researchPending?.[evidence.bookId]
+        if (work.researchPending) delete work.researchPending[evidence.bookId]
+        if (work.evidence.length === ctx.books.length) {
+          job.stage = 'write'
+          job.detail = '研究员已完成取证，正在撰写第 1 节…'
+        } else job.detail = `已完成 ${work.evidence.length} / ${ctx.books.length} 本书的取证…`
+        progress(job)
+        this.store.record(job, { stage: 'evidence', bookId: evidence.bookId, outlineVersion }, evidence)
+      })
       return
     }
+    if (work.current && 'concepts' in work.current) {
+      const migrated = writer.reportDraft(work.current, work.gaps)
+      work.current = migrated.draft
+      work.gaps = migrated.gaps
+    }
+    work.sections = work.sections.map(draft => 'concepts' in draft ? writer.reportDraft(draft, []).draft : draft)
     const index = work.sections.length
     const section = { chapterId: 'light', sectionId: String(index + 1) }
     if (job.stage === 'write') {

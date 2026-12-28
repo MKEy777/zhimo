@@ -147,8 +147,6 @@ function answer(input: Input) {
       { kind: 'example', text: '老师让小安分开练左右手，才发现左手少停了一拍。' },
       { kind: 'analysis', text: '请教能帮人找到问题的具体位置，而改掉错误还要靠自己练习。', refs },
     ],
-    concepts: ['传道', '解惑'].map(term => ({ term, definition: '帮助学习者把问题看得更明白。', example: '请教节拍。', distinction: '仍需练习。', refs })),
-    links: [{ from: '传道', to: '解惑', relation: '两项职责相互补充', refs }],
   }
 }
 
@@ -203,7 +201,9 @@ test('duplicate decisions, revision races, interrupted service and publication w
   await api.restart()
   const groupPath = '/api/groups/' + api.job.id
   const group = (await api.app().inject(groupPath)).json()
-  assert.equal(group.chapters.length, 3)
+  assert.equal(group.chapters.length, 4)
+  assert.equal(group.chapters.at(-1).title, '出处')
+  assert.equal(group.format, 'report')
   assert.equal(group.books.length, 1)
   assert.equal(group.light, true)
   assert(JSON.stringify(group.chapters[0]).includes('此处待核实'))
@@ -299,6 +299,43 @@ test('restart with unresolved requests never resends automatically and pausing o
   await api.wait('draft')
   await api.action({ action: 'discard' })
   assert.equal((await api.app().inject(api.url)).statusCode, 404)
+})
+
+test('并行取证中重启，只重试未完成的原著，合成时保留两书出处', async t => {
+  const quotes: Record<string, string> = { b1: sentence, b2: '君子生非异也，善假于物也。' }
+  const requests: string[] = []
+  const api = await fixture(t, input => {
+    if (input.candidates) {
+      const { bookId } = input.book as { bookId: string }
+      requests.push(bookId)
+      if (bookId === 'b2' && requests.filter(id => id === bookId).length === 1) return 'pending'
+      return { passages: [{ candidate: 0, quote: quotes[bookId] }] }
+    }
+    if (input.requiredBooks) return { paragraphs: [
+      { kind: 'analysis', text: '向老师请教也是借助外力来解决学习中遇到的问题。', refs: ['b1-e1', 'b2-e1'] },
+    ] }
+    return answer(input)
+  })
+  await api.upload('师说.txt', Buffer.from(quotes.b1))
+  await api.upload('劝学.txt', Buffer.from(quotes.b2))
+  await api.wait('draft')
+  await api.action({ action: 'outline', question: '怎样借力？' })
+  const plan = await api.wait('needs_confirmation')
+  await api.action({ action: 'confirm', outlineVersion: plan.outlineVersion! })
+  await waitForCalls(api.calls, 3)
+  for (let i = 0; i < 100 && (await api.get()).completed !== 1; i++) await delay(50)
+  assert.equal((await api.get()).completed, 1)
+  await api.restart()
+  const paused = await api.wait('paused')
+  assert.equal(paused.completed, 1)
+  assert.match(paused.error!, /尚未确认/)
+  assert.equal(requests.length, 2)
+  await api.action({ action: 'resume' })
+  await api.wait('published')
+  assert.deepEqual(requests.sort(), ['b1', 'b2', 'b2'])
+  const group = (await api.app().inject('/api/groups/' + api.job.id)).json()
+  assert.equal(group.citations['b1-e1'].quote, quotes.b1)
+  assert.equal(group.citations['b2-e1'].quote, quotes.b2)
 })
 
 test('unverified evidence pauses at that book without repeating the outline or saving an empty evidence set', async t => {

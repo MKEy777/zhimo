@@ -405,7 +405,7 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
         <div className="reader-breadcrumb"><Brand /><span className="crumb-divider" /><a className="quiet shelf-return" href="#" onClick={flush}><ArrowLeft size={16} /><span>书架</span></a><ChevronRight className="crumb-chevron" size={14} /><span className="crumb-title">{group.title}</span></div>
         <div className="reader-tools">
           <button className="quiet toc-toggle" ref={chapterTrigger} onClick={() => { if (window.matchMedia('(max-width: 860px)').matches) setMobileToc(true); else toggleToc() }} aria-label="目录"><List size={18} /><span>目录</span></button>
-          <button className="quiet" onClick={() => { setIndex({}); setPeek(undefined) }} aria-haspopup="dialog" aria-label="概念索引"><Network size={18} /><span>概念</span></button>
+          {group.format !== 'report' && <button className="quiet" onClick={() => { setIndex({}); setPeek(undefined) }} aria-haspopup="dialog" aria-label="概念索引"><Network size={18} /><span>概念</span></button>}
           <div className="settings-anchor"><button className="quiet" ref={settingsTrigger} aria-expanded={readerPrefs} aria-label="阅读设置" onClick={() => setReaderPrefs(value => !value)}><Type size={19} /><span>排版</span></button>
             {readerPrefs && <div className="read-settings" role="group" aria-label="阅读设置">
               <ReadingControls prefs={prefs} onPrefs={changePrefs} />
@@ -421,7 +421,7 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
         </aside>}
         <main ref={scroller} className="reading-scroll" onScroll={scroll} tabIndex={0} aria-label="读本正文">
           <article className="reading-article">
-            <div className="reading-title"><div className="eyebrow"><BookOpen size={15} />{group.sample ? '试读卷' : '综合读本'}</div><h1>{group.title}</h1><p>{group.description}</p>
+            <div className="reading-title"><div className="eyebrow"><BookOpen size={15} />{group.sample ? '试读卷' : group.format === 'report' ? '研究报告' : '综合读本'}</div><h1>{group.title}</h1><p>{group.description}</p>
               <div className="reading-meta">{group.sample ? group.books.map(item => `${item.author}《${item.title}》`).join(' × ') : `据 ${group.books.length} 部原著编排`}<span /><span>{chapterCount(volume)}</span></div>
             </div>
             {group.chapters.map((part, index) => <section className="reading-chapter" key={part.id}>

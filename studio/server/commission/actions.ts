@@ -86,7 +86,7 @@ export function changeJob(store: Store, settings: Settings, job: Job, input: Act
       break
     case 'pause':
       if (!isActive(job)) conflict()
-      halt(job, job.work.pending ? '本次请求已中断，继续时将重试未完成的步骤。' : '')
+      halt(job, job.work.pending || job.work.researchPending ? '本次请求已中断，继续时将重试未完成的步骤。' : '')
       break
     case 'resume':
       if (job.status !== 'paused') conflict()

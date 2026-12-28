@@ -14,11 +14,11 @@ export type CommissionScreen = { kind: 'list' } | { kind: 'task'; id: string } |
 type QueuedFile = { file: File; replace?: string }
 const statusLabels: Record<CommissionStatus, string> = {
   draft: '草稿', preparing: '准备中', needs_material: '待处理材料', needs_confirmation: '待确认',
-  running: '正在成书', paused: '已暂停', needs_review: '待核验', published: '已发布', cancelled: '已取消',
+  running: '生成中', paused: '已暂停', needs_review: '待核验', published: '已发布', cancelled: '已取消',
 }
 const stageLabels: Record<CommissionStage, string> = {
   inspect: '原著体检', ocr: '识别原页', outline: '拟定大纲', evidence: '提取证据',
-  write: '依纲撰写', link: '整理概念与关系', verify: '核验引文', publish: '发布读本',
+  write: '依纲撰写', link: '整理概念与关系', verify: '核验引文', publish: '发布',
 }
 const editableStatus = (task: Commission) => task.status === 'draft' || task.status === 'needs_material' ||
   (task.status === 'preparing' && task.stage === 'inspect')
@@ -148,7 +148,7 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
           <div><strong>{item.outline?.title && item.status === 'published' ? item.outline.title : item.title || '未命名书组'}</strong>
             <p className="subtle">{statusLabels[item.status]} · {item.materials.length} 部原著{item.status === 'running' ? ` · ${stageLabels[item.stage]}` : ''}</p></div>
           <div className="commission-actions"><button className="outline" disabled={Boolean(busy)} onClick={() => navigate({ kind: 'task', id: item.id })}>查看委托</button>
-            {item.status === 'published' && <a className="quiet" href={readerHref(item.id)} onClick={onClose}>打开读本<ArrowUpRight size={15} /></a>}</div>
+            {item.status === 'published' && <a className="quiet" href={readerHref(item.id)} onClick={onClose}>{item.format === 'report' ? '打开报告' : '打开读本'}<ArrowUpRight size={15} /></a>}</div>
         </li>)}</ul>
       </>}
       {screen.kind === 'new' && <>
@@ -196,7 +196,7 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
         {editable && <MaterialList key={task.id} commission={task} editable busy={Boolean(busy)} onActions={actions} onFiles={upload}
           onOcr={() => setSettingsTab('ocr')} />}
         {editable && <section className="commission-section commission-fields" aria-label="委托拟纲">
-          <h3>轻量读本</h3>
+          <h3>研究报告</h3>
           <label>想读懂什么？（可选）<textarea rows={2} maxLength={3000} value={question ?? task.question} disabled={Boolean(busy)} onChange={event => setQuestion(event.target.value)} /></label>
           <div className="commission-actions">
             <button className="outline" disabled={Boolean(busy)} onClick={() => catalog?.profiles.length ? setPickerOpen(true) : setSettingsTab('model')}>
@@ -206,7 +206,7 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
           </div>
           {needsOcr(task) && !ocrReady && <div className="commission-actions"><p className="subtle">已选 OCR 页。请先配置识别服务。</p>
             <button className="outline" onClick={() => setSettingsTab('ocr')}>打开 OCR 设置</button></div>}
-          <p className="subtle">拟纲会将问题、书目和原文片段发给所选模型。确认大纲后才开始生成正文。</p>
+          <p className="subtle">拟纲会将问题、书目和原文片段发给所选模型。确认大纲后，研究员将分头查阅原著，主笔汇总成一份带出处的报告。</p>
         </section>}
         {status === 'needs_confirmation' && outline && <section className="commission-section commission-outline" aria-label="大纲确认">
           <h3>{outline.title}</h3>
@@ -241,6 +241,7 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
               <summary>{item.label}</summary>
               {item.excerpt && <p>待核对的表述「{item.excerpt}」</p>}
               <p>{item.reason}</p>
+              {item.repairNote && <p>上次修补未通过。{item.repairNote}</p>}
             </details>) : <ul>{task.review.gaps.map((gap, index) => <li key={index}>{gap}</li>)}</ul>}
           <div className="commission-actions">
             <button className="outline" disabled={Boolean(busy)} onClick={() => actions([{ action: 'retry' }])}>仅重试此处</button>
@@ -257,7 +258,7 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
           {['preparing', 'running', 'paused', 'needs_confirmation'].includes(task.status) && <button className="quiet" disabled={Boolean(busy)} onClick={() => setConfirm('cancel')}>取消委托</button>}
           {status === 'cancelled' && <button className="outline" disabled={Boolean(busy)} onClick={() => actions([{ action: 'edit' }])}>恢复草稿</button>}
           {(editable || status === 'cancelled') && <button className="quiet" disabled={Boolean(busy)} onClick={() => setConfirm('discard')}>丢弃草稿</button>}
-          {status === 'published' && <a className="solid" href={readerHref(task.id)} onClick={onClose}>打开读本<ArrowUpRight size={16} /></a>}
+          {status === 'published' && <a className="solid" href={readerHref(task.id)} onClick={onClose}>{task.format === 'report' ? '打开报告' : '打开读本'}<ArrowUpRight size={16} /></a>}
         </div>
         {!editable && task.materials.length > 0 && <details className="commission-material-details">
           <summary>原著与体检结果（{task.materials.length}）</summary>

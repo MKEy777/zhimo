@@ -15,6 +15,7 @@ export interface Work {
   profile?: string
   ocrProfile?: string
   pending?: string
+  researchPending?: Record<string, string>
   feedback?: string
   evidence: Evidence[]
   sections: SectionDraft[]
@@ -36,18 +37,15 @@ export function view({ work, ...visible }: Job): Commission {
     const citations = new Map(work.evidence.flatMap(item => item.citations).map(cite => [cite.id, cite.label]))
     const types: Record<string, string> = {
       support: '原文依据不足', attribution: '归属待确认', quality: '表述或推理待核对', audit: '未能完成核验',
-      quote: '引文与原著不符', refs: '缺少准确出处', graph: '概念之间缺少联系', link: '关系待核对',
+      quote: '引文与原著不符', refs: '缺少准确出处', coverage: '缺少原著依据',
     }
     const findings = work.gaps.map(gap => {
       const { target, code, excerpt, reason } = readGap(gap)
       const position = current.paragraphs.findIndex(row => row.id === target)
-      const card = current.concepts.find(node => node.id === target)
-      const subject = position >= 0 ? '第 ' + (position + 1) + ' 段'
-        : card ? '「' + card.term + '」词卡'
-        : current.links.some(link => link.id === target) ? '概念关系' : '本节'
+      const subject = position >= 0 ? '第 ' + (position + 1) + ' 段' : '本节'
       const detail = reason.replace(/\bb\d+-e\d+\b/g, id => citations.get(id) || '未找到的原文')
         .replace(/\brefs?\b/g, '出处').replace(/\bdistinction\b/g, '辨析').replace(/\bsuffix\b/g, '下文')
-      return { label: subject + ' · ' + (types[code] || '内容待补充'), reason: detail, excerpt }
+      return { label: subject + ' · ' + (types[code] || '内容待补充'), reason: detail, excerpt, repairNote: current.repairNotes?.[gap] }
     })
     visible.review = { ...visible.review, findings }
   }
@@ -108,7 +106,7 @@ export class Store {
 
   create(title: string, question: string) {
     const job: Job = {
-      id: randomUUID(), title, revision: 0, status: 'draft', stage: 'inspect', materials: [], question,
+      id: randomUUID(), format: 'report', title, revision: 0, status: 'draft', stage: 'inspect', materials: [], question,
       detail: '添加书稿后将在本机检查。', usage: 0, completed: 0, total: 0, work: initialWork(),
     }
     this.db.prepare('INSERT INTO commission VALUES (?, ?, ?)').run(job.id, job.revision, JSON.stringify(job))
@@ -202,7 +200,7 @@ export class Store {
       versionId: randomUUID(), outlineVersion: job.outlineVersion, contentFingerprint: digest(bundle),
     })
     job.status = 'published'
-    job.detail = '读本已生成，可以开始阅读。'
+    job.detail = '研究报告已生成，可以查看正文和出处。'
     job.completed = job.total
     job.title = bundle.group.title
     this.record(job, { stage: 'publish', outlineVersion: version.outlineVersion, versionId: version.versionId }, version, () => {

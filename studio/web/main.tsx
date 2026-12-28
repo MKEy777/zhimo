@@ -82,7 +82,7 @@ function Shelf({ groups, loading, error, retry, settings, onAgent, local, commis
         return <article className="book-card" key={group.id}>
           <a className="cover-link" href={readerHref(group.id)} aria-label={`打开《${group.title}》`}><Cover group={group} /></a>
           <div className="book-info">
-            <div className="book-meta"><span>{group.sample ? '公版试读' : '综合读本'}</span><span>{group.books.length} 部原著 <i /> {chapterCount(group)}</span></div>
+            <div className="book-meta"><span>{group.sample ? '公版试读' : group.format === 'report' ? '研究报告' : '综合读本'}</span><span>{group.books.length} 部原著 <i /> {chapterCount(group)}</span></div>
             <h2>{group.title}</h2>
             <div className="book-progress"><div><span>{started ? lastChapter?.title || '已开始阅读' : '未开始'}</span><strong>{progress}%</strong></div>
               <progress max={100} value={progress} aria-label={`${group.title}阅读进度`} /></div>
@@ -202,8 +202,8 @@ function App() {
           onCommission={commission?.start} onTasks={commission?.tasks} />
       </Suspense>}
     {published.length > 0 && <aside className="commission-notice" aria-label="成书通知"><div role="status">
-      {published.map(item => <div key={item.id}><Check size={17} /><span>《{item.outline?.title || item.title}》已成书</span>
-        <a className="quiet" href={readerHref(item.id)} onClick={() => setPublished(current => current.filter(task => task.id !== item.id))}>打开读本<ArrowUpRight size={15} /></a></div>)}
+      {published.map(item => <div key={item.id}><Check size={17} /><span>《{item.outline?.title || item.title}》{item.format === 'report' ? '已生成' : '已成书'}</span>
+        <a className="quiet" href={readerHref(item.id)} onClick={() => setPublished(current => current.filter(task => task.id !== item.id))}>{item.format === 'report' ? '打开报告' : '打开读本'}<ArrowUpRight size={15} /></a></div>)}
     </div><button className="icon-btn" aria-label="关闭成书通知" onClick={() => setPublished([])}><X size={18} /></button></aside>}
     {commissionScreen && <CommissionDialog initial={commissionScreen} library={commissioned} settings={settings} onClose={() => setCommissionScreen(undefined)} />}
     {manage && <GroupManager groups={groups} onClose={() => setManage(false)} onChange={async () => {

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { CompositionContext, Outline, SourceBlock } from '../../shared/commission.js'
-import { bookKey, budget, citationIndex, complete, draftResponse, evidenceRow, fit, modelBooks, modelOutline, requiredBooks, sectionKey, value } from './schema.js'
+import { bookKey, budget, citationIndex, complete, draftResponse, evidenceRow, fit, modelBooks, modelOutline, requiredBooks, value } from './schema.js'
 import type { Evidence, SectionDraft } from './schema.js'
 
 const outlineResponse = z.object({
@@ -29,9 +29,9 @@ export async function propose(ctx: CompositionContext, previous?: Outline, feedb
     return { ...book, samples }
   }))
   const result = await complete(ctx, [
-    '为轻量读本拟纲。返回 {title,question,books:[{bookId,role}],sections:[{title,question}]}。',
-    '一书一项，照录简短 bookId（如 b1、b2），不要用书名替代。说明每本书怎样帮助回答问题。没有可用材料时注明证据范围，避免臆测作者。',
-    '以用户的实际疑问为主线，3–5 节连续推进，节题具体，节问互不重复。安排可读的情境、推理、例子、跨书异同和局限。',
+    '你是研究负责人。围绕用户问题，给一份研究报告拟纲，并按书分派独立取证任务。返回 {title,question,books:[{bookId,role}],sections:[{title,question}]}。',
+    '一书一项，照录简短 bookId（如 b1、b2），不要用书名替代。在 role 中写出该书要核实的具体问题、检索用词或可能的反例。没有可用材料时注明证据范围，避免臆测作者。',
+    '以用户的实际疑问为主线，3–5 节连续推进，节题具体，节问互不重复。从初步回答展开，按分问题安排证据、不同观点和适用边界，最后回到用户的问题。',
     '已提供的问题原样保留。用户未给问题时提出一个。若有修改意见，结合旧纲处理。',
   ].join('\n'), { ...input, books: suggestions }, outlineResponse)
   const ids = new Map(ctx.books.map((book, index) => [books[index].bookId, book.id]))
@@ -74,6 +74,7 @@ const nonnegativeIndex = z.union([z.number(), z.string().regex(/^\d+$/).transfor
 const extraction = z.object({
   candidate: nonnegativeIndex,
   quote: value.min(6).max(280),
+  finding: value.max(200).optional().catch(undefined),
   offset: nonnegativeIndex.optional().catch(undefined),
   bookId: value.optional(),
 })
@@ -97,10 +98,10 @@ export async function extract(ctx: CompositionContext, outline: Outline, bookId:
   if (!book) throw new Error('无法为未纳入本书组的书稿提取证据')
   if (!source?.blocks.some(block => block.text.trim())) return evidence
 
-  const queries = [outline.question, ...outline.sections.map(section => `${section.title} ${section.question}`)]
+  const role = outline.books.find(item => item.bookId === bookId)?.role ?? ''
+  const queries = [outline.question, role || book.title, ...outline.sections.map(section => `${section.title} ${section.question}`)]
   const ranked = await Promise.all(queries.map(query => ctx.search(bookId, query, 5)))
   const order = blockOrder(source.blocks, ranked)
-  const role = outline.books.find(item => item.bookId === bookId)?.role ?? ''
   const maxPassages = Math.min(12, Math.max(3, Math.floor((ctx.maxTokens || 2048) / 160)))
   const input = { book: { bookId: bookKey(ctx, bookId), title: book.title, author: book.author }, role, questions: queries, maxPassages }
   const windows = [0, 0.5, 1].flatMap(fraction => order.flatMap(block => {
@@ -115,9 +116,9 @@ export async function extract(ctx: CompositionContext, outline: Outline, bookId:
   })), budget(ctx) - JSON.stringify(input).length - 1300)
   if (!candidates.length) throw new Error('原著证据片段无法纳入模型上下文预算')
   const result = await complete(ctx, [
-    '从这一本原著中提取可用于读本的证据。返回 {passages:[{candidate,quote}]}，最多 maxPassages 项。',
+    '你是只负责这部原著的研究员。按 role 调查分问题，提取可核查的证据。返回 {passages:[{candidate,quote,finding}]}，最多 maxPassages 项。',
     'candidate 是候选片段编号。逐字复制其中连续的一小段，保留原标点，通常 12–90 字。重复子串可给相对候选开头的 offset。',
-    '优先包含能回应不同节问的核心论点、具体理由、例子、反例和限定。topics 是本地检索得到的问题编号，供参考。',
+    'finding 用一句话概括这条原文支持或限制了哪个判断，分清作者观点和转述。优先包含不同分问题的论据、反例和限定。topics 是本地检索得到的问题编号，供参考。',
     '只从给定片段复制。没有合用的原句时留空。',
   ].join('\n'), { ...input, candidates }, extracted)
   if (!result) throw new Error('提取证据的模型回复无法解析')
@@ -136,6 +137,10 @@ export async function extract(ctx: CompositionContext, outline: Outline, bookId:
     if (evidence.citations.some(citation => citation.block === candidate.block && citation.offset === offset &&
         citation.quote === passage.quote)) continue
     const id = `${bookKey(ctx, bookId)}-e${evidence.citations.length + 1}`
+    if (passage.finding) {
+      evidence.findings ??= {}
+      evidence.findings[id] = passage.finding
+    }
     evidence.citations.push({
       id, bookId, sourceId: source.id, block: candidate.block, offset,
       quote: passage.quote, label: `《${source.title}》 · ${location(source.blocks[candidate.block], candidate.block)}`,
@@ -150,12 +155,11 @@ export async function compose(ctx: CompositionContext, outline: Outline, evidenc
   const indexed = citationIndex(ctx, evidence)
   const books = requiredBooks(outline, section)
   const history = previous.filter(item => item.section < section)
-  const earlier = history.flatMap(item => item.concepts
-    .filter(node => node.refs.length && node.refs.every(ref => indexed.has(ref)))).slice(-12)
+  const notes = new Map(evidence.flatMap(item => Object.entries(item.findings ?? {})))
   const input = {
     outline: modelOutline(ctx, outline), section, subject, books: modelBooks(ctx),
-    requiredBooks: books.map(id => bookKey(ctx, id)), earlier,
-    transition: history.at(-1)?.paragraphs.filter(row => row.kind !== 'quote')
+    requiredBooks: books.map(id => bookKey(ctx, id)),
+    transition: history.at(-1)?.paragraphs.filter(row => row.kind !== 'quote' && row.kind !== 'notice')
       .slice(-2).map(row => clip(row.text, 320)),
   }
   const available = [...indexed.values()]
@@ -169,30 +173,21 @@ export async function compose(ctx: CompositionContext, outline: Outline, evidenc
   }))
   const ordered = Array.from({ length: Math.max(0, ...ranked.map(group => group.length)) }, (_, rank) =>
     ranked.flatMap(group => group[rank] ? [group[rank]] : [])).flat()
-  const passages = fit(ordered.map(citation => evidenceRow(ctx, citation, 70)),
+  const passages = fit(ordered.map(citation => ({
+    ...evidenceRow(ctx, citation, 70), finding: notes.get(citation.id),
+  })),
     budget(ctx) - JSON.stringify(input).length - 1900)
   const result = await complete(ctx, [
-    '围绕 subject 写一节可连读的正文，接上 transition。返回 {paragraphs:[{kind,text,refs}],concepts:[{term,definition,example,distinction,aliases,refs}],links:[{from,to,relation,refs}]}。',
-    '写 5–7 段。scene、quote、source、analysis、example 每类至少一段。首段 kind=scene，用具体的人、动作、选择或困境引出问题；用 example 给出可检验推理的例子。接续上一节情境或留下的疑问。除 quote 外，每段至少 12 个实字，尽量在 100 字以内。',
-    '写给第一次接触这些材料的人，用白话短句。先讲发生了什么，再解释原因。场景和例子只写日常动作与结果，不替作者发言。段落直接衔接，避免套话、标签和同义重复。除 quote 外避免给词语加引号。',
-    'kind=quote 的 text 逐字照录一条 passages.quote，refs 只放该 ref，系统会排引号并标出处。kind=source 用自己的话准确转述一部书，一个或多个同书 refs。',
-    'kind=analysis 展开从观点到结论的推理和前提，用 refs 连接使用的原著；比较要体现共识、分歧或适用边界。正文使用纯文本，勿写 Markdown、引号套引文或自行添加作者标签。',
-    '每个 requiredBooks 中有材料的书，都至少有一段 quote 或 source 和一个词义。不可把书外常识、虚构例子或综合判断归给作者；证据不足时如实写此处待核实。',
-    '每个词语都提供 definition（至少 8 个实字）、example 和区别或适用边界 distinction，term 必须逐字出现在正文中。词卡 refs 只用该词所属原著的证据，分别覆盖词义和本书内的区分。跨书对照写进综合段或图关系。',
-    '图关系用具体短语，from/to 使用本节 term 或 earlier 的 id。links.refs 必须复用每个端点至少一条 refs，不能用第三本书的证据。多书节的每一本必写原著至少参与一条跨书关系；前节有异书词语时，还请把本节主概念接到 earlier。',
+    '你是研究报告主笔。汇总研究员提供的 passages，按大纲只写当前分问题 subject 的正文，返回 {paragraphs:[{kind,text,refs}]}。用原文核对每条 finding，发现不符时以原文为准。',
+    '整份报告回答同一个问题。第一节开头直接给出核心判断，后续各节接续 transition，最后一节说明结论适用的条件、证据局限和仍待回答的问题。按问题展开，避免逐本复述。',
+    '通常写 3–5 段连贯的白话，段落之间推进论证。至少有一段 analysis 说明依据怎样支持判断或不同材料的分歧。每段至少 12 个实字。举例可用 example，虚构情境要点明是假设。',
+    'kind=analysis 为有依据的推断，明确哪些是你的分析。kind=source 用自己的话转述一部书，写明作者或书名。必要时 kind=quote 逐字复制一条 passages.quote，refs 只含该 ref。系统会为整段引文加书名和引号。',
+    '每个论点、转述和引语都在 refs 中列出实际使用的 ref。每本 requiredBooks 都要有证据用于分析、引述或转述。区分作者观点和转述。其他段落尽量不用引号，行内直接引文必须逐字来自所标的 quote。',
+    '只写正文，ref 编号只填入 refs 数组，正文中不得出现 b1-e1 之类的标记。不要输出标题、参考文献列表或 Markdown。',
+    '使用简明白话。转述、术语、设问和强调都不用引号。核对原文的否定词和限定条件，避免给原著补上未经说明的前提。',
   ].join('\n'), { ...input, passages }, draftResponse)
   if (!result?.paragraphs.length) throw new Error('写作回复缺少可核验的正文结构')
-  const key = sectionKey(section)
-  const concepts = result.concepts.map((node, index) => ({ ...node, id: `${key}-c${index + 1}` }))
-  function endpoint(value: string) {
-    const same = concepts.filter(node => node.term === value)
-    return same.length === 1 ? same[0].id : value
-  }
   return {
-    section, earlier, concepts,
-    paragraphs: result.paragraphs.map((row, index) => ({ ...row, id: `p${index + 1}` })),
-    links: result.links.map((edge, index) => ({
-      ...edge, id: `l${index + 1}`, from: endpoint(edge.from), to: endpoint(edge.to),
-    })),
+    section, paragraphs: result.paragraphs.map((row, index) => ({ ...row, id: `p${index + 1}` })),
   }
 }
