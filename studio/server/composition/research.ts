@@ -2,7 +2,7 @@
 // See docs/licenses/open-deep-research.txt for the upstream revision and license.
 import type { CompositionContext, Outline } from '../../shared/commission.js'
 import { extract } from './generate.js'
-import type { Evidence } from './schema.js'
+import { InvalidReply, type Evidence } from './schema.js'
 
 const maxConcurrentResearchers = 2
 
@@ -26,6 +26,8 @@ export async function researchBatch(
     }
     onEvidence(evidence)
   }))
-  const failure = results.find(result => result.status === 'rejected')
+  // Never replay an ambiguous network failure alongside a known malformed reply.
+  const failures = results.filter(result => result.status === 'rejected')
+  const failure = failures.find(result => !(result.reason instanceof InvalidReply)) ?? failures[0]
   if (failure) throw failure.reason
 }

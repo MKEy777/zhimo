@@ -32,7 +32,7 @@ export function updateInspection(job: Job) {
     job.detail = '请处理标记的书稿或页面。'
   } else {
     job.status = 'draft'
-    job.detail = job.materials.some(includeBook) ? '书稿检查完毕，可以委托拟纲。' : '请添加可用的书稿。'
+    job.detail = job.materials.some(includeBook) ? '书稿检查完毕，可以拟定研究计划。' : '请添加可用的书稿。'
   }
 }
 

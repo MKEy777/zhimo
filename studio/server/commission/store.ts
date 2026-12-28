@@ -22,6 +22,8 @@ export interface Work {
   current?: SectionDraft
   gaps: string[]
   attempts: number
+  toolTurns?: number
+  retrying?: boolean
   manual?: boolean
 }
 
@@ -200,7 +202,9 @@ export class Store {
       versionId: randomUUID(), outlineVersion: job.outlineVersion, contentFingerprint: digest(bundle),
     })
     job.status = 'published'
-    job.detail = '研究报告已生成，可以查看正文和出处。'
+    job.detail = job.work.sections.some(section => section.withheld?.length)
+      ? '研究报告已生成。已撤下无法核实的内容，并在相关章节标明。'
+      : '研究报告已生成，可以查看正文和出处。'
     job.completed = job.total
     job.title = bundle.group.title
     this.record(job, { stage: 'publish', outlineVersion: version.outlineVersion, versionId: version.versionId }, version, () => {

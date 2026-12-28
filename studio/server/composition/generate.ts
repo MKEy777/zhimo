@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { CompositionContext, Outline, SourceBlock } from '../../shared/commission.js'
-import { bookKey, budget, citationIndex, complete, draftResponse, evidenceRow, fit, modelBooks, modelOutline, requiredBooks, value } from './schema.js'
+import { bookKey, budget, citationIndex, complete, draftResponse, evidenceRow, fit, InvalidReply, modelBooks, modelOutline, requiredBooks, value } from './schema.js'
 import type { Evidence, SectionDraft } from './schema.js'
 
 const outlineResponse = z.object({
@@ -29,7 +29,8 @@ export async function propose(ctx: CompositionContext, previous?: Outline, feedb
     return { ...book, samples }
   }))
   const result = await complete(ctx, [
-    '你是研究负责人。围绕用户问题，给一份研究报告拟纲，并按书分派独立取证任务。返回 {title,question,books:[{bookId,role}],sections:[{title,question}]}。',
+    '你是研究负责人。先给用户一份简明的研究计划，供其确认主题和要点。返回 {title,question,books:[{bookId,role}],sections:[{title,question}]}。',
+    'title 概括研究主题。每个 section 用短标题和一句具体问题说明将要查明什么，避免提前写出结论。每部书的 role 直接说明打算用它核实什么。',
     '一书一项，照录简短 bookId（如 b1、b2），不要用书名替代。在 role 中写出该书要核实的具体问题、检索用词或可能的反例。没有可用材料时注明证据范围，避免臆测作者。',
     '以用户的实际疑问为主线，3–5 节连续推进，节题具体，节问互不重复。从初步回答展开，按分问题安排证据、不同观点和适用边界，最后回到用户的问题。',
     '已提供的问题原样保留。用户未给问题时提出一个。若有修改意见，结合旧纲处理。',
@@ -37,11 +38,11 @@ export async function propose(ctx: CompositionContext, previous?: Outline, feedb
   const ids = new Map(ctx.books.map((book, index) => [books[index].bookId, book.id]))
   const roles = new Map(result?.books.map(book => [ids.get(book.bookId) ?? book.bookId, book.role]))
   if (!result || result.books.length !== books.length || roles.size !== books.length || ctx.books.some(book => !roles.has(book.id))) {
-    throw new Error('拟纲结果无效：需要 3–5 节及每本原著的唯一角色')
+    throw new InvalidReply('拟纲结果无效，需要 3–5 个研究要点和每本原著的唯一分工。')
   }
   if (new Set(result.sections.map(section => section.title)).size !== result.sections.length ||
       new Set(result.sections.map(section => section.question)).size !== result.sections.length) {
-    throw new Error('拟纲结果含重复节题或节问')
+    throw new InvalidReply('研究要点包含重复的标题或问题。')
   }
   return {
     ...result,
@@ -121,7 +122,7 @@ export async function extract(ctx: CompositionContext, outline: Outline, bookId:
     'finding 用一句话概括这条原文支持或限制了哪个判断，分清作者观点和转述。优先包含不同分问题的论据、反例和限定。topics 是本地检索得到的问题编号，供参考。',
     '只从给定片段复制。没有合用的原句时留空。',
   ].join('\n'), { ...input, candidates }, extracted)
-  if (!result) throw new Error('提取证据的模型回复无法解析')
+  if (!result) throw new InvalidReply('提取证据的模型回复无法解析')
   const offered = new Map(candidates.map(row => [row.candidate, row]))
   for (const passage of result) {
     if (evidence.citations.length === maxPassages) break
@@ -186,7 +187,7 @@ export async function compose(ctx: CompositionContext, outline: Outline, evidenc
     '只写正文，ref 编号只填入 refs 数组，正文中不得出现 b1-e1 之类的标记。不要输出标题、参考文献列表或 Markdown。',
     '使用简明白话。转述、术语、设问和强调都不用引号。核对原文的否定词和限定条件，避免给原著补上未经说明的前提。',
   ].join('\n'), { ...input, passages }, draftResponse)
-  if (!result?.paragraphs.length) throw new Error('写作回复缺少可核验的正文结构')
+  if (!result?.paragraphs.length) throw new InvalidReply('写作回复缺少可核验的正文结构')
   return {
     section, paragraphs: result.paragraphs.map((row, index) => ({ ...row, id: `p${index + 1}` })),
   }

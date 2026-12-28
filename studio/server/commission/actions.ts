@@ -16,7 +16,7 @@ export const actionInput = z.discriminatedUnion('action', [
   envelope.extend({ action: z.enum(['remove', 'retryBook']), bookId: key }),
   envelope.extend({ action: z.literal('decide'), bookId: key, issueId: key, decision: z.enum(['ocr', 'keep', 'skip']) }),
   envelope.extend({ action: z.literal('outline'), question, selection: modelSelection.optional() }),
-  envelope.extend({ action: z.literal('revise'), feedback: question.min(1) }),
+  envelope.extend({ action: z.literal('revise'), feedback: question, question: question.min(1).optional() }),
   envelope.extend({ action: z.literal('confirm'), outlineVersion: key }),
   envelope.extend({ action: z.enum(['pause', 'resume', 'cancel', 'accept', 'retry', 'edit', 'discard']) }),
 ])
@@ -43,7 +43,7 @@ function start(job: Job, command: Extract<Action, { action: 'outline' }>, store:
   job.stage = pages.length ? 'ocr' : 'outline'
   job.completed = 0
   job.total = pages.length
-  job.detail = pages.length ? '正在识别所选页面…' : '正在拟定大纲…'
+  job.detail = pages.length ? '正在识别所选页面…' : '正在拟定研究计划…'
 }
 
 export function changeJob(store: Store, settings: Settings, job: Job, input: Action) {
@@ -75,13 +75,15 @@ export function changeJob(store: Store, settings: Settings, job: Job, input: Act
       break
     case 'revise':
       if (job.status !== 'needs_confirmation') conflict()
-      job.work.feedback = input.feedback
+      if (!input.feedback && (!input.question || input.question === job.outline?.question)) conflict('请填写新主题或修改意见。')
+      if (input.question) job.question = input.question
+      job.work.feedback = input.feedback || '围绕新的研究主题重新安排研究要点和分工。'
       job.status = 'preparing'
-      job.detail = '正在按你的意见调整大纲…'
+      job.detail = '正在更新研究计划…'
       break
     case 'confirm':
       if (job.status !== 'needs_confirmation' || !job.outline || job.outlineVersion !== input.outlineVersion ||
-          store.fingerprint(job) !== job.work.sourceFingerprint) conflict('书稿或大纲已更新，请重新核对。')
+          store.fingerprint(job) !== job.work.sourceFingerprint) conflict('书稿或研究计划已更新，请重新核对。')
       beginWriting(job)
       break
     case 'pause':

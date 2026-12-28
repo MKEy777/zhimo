@@ -17,7 +17,7 @@ const statusLabels: Record<CommissionStatus, string> = {
   running: '生成中', paused: '已暂停', needs_review: '待核验', published: '已发布', cancelled: '已取消',
 }
 const stageLabels: Record<CommissionStage, string> = {
-  inspect: '原著体检', ocr: '识别原页', outline: '拟定大纲', evidence: '提取证据',
+  inspect: '原著体检', ocr: '识别原页', outline: '拟定研究计划', evidence: '提取证据',
   write: '依纲撰写', link: '整理概念与关系', verify: '核验引文', publish: '发布',
 }
 const editableStatus = (task: Commission) => task.status === 'draft' || task.status === 'needs_material' ||
@@ -40,6 +40,7 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
   const [pickerOpen, setPickerOpen] = useState(false)
   const [naming, setNaming] = useState(false)
   const [feedback, setFeedback] = useState('')
+  const [topic, setTopic] = useState<string>()
   const [confirm, setConfirm] = useState<'cancel' | 'discard'>()
   const initialUpload = useRef(seed?.files)
   const newPicker = useRef<HTMLInputElement>(null)
@@ -83,6 +84,7 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
     setTitle('')
     setSelection(undefined)
     setFeedback('')
+    setTopic(undefined)
     setNaming(false)
     setScreen(next)
   }
@@ -119,7 +121,11 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
         const response = await sendCommissionAction(latest, entry)
         if ('revision' in response) upsert(response)
         else { library.remove(id); navigate({ kind: 'list' }) }
-        if (entry.action === 'revise') setFeedback('')
+        if (entry.action === 'revise' || entry.action === 'edit') {
+          setFeedback('')
+          setTopic(undefined)
+          setQuestion(undefined)
+        }
         if (entry.action === 'rename') setNaming(false)
       }
     })
@@ -134,6 +140,8 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
   const close = () => { if (!lock.current) onClose() }
   const status = task?.status
   const outline = task?.outline
+  const subject = topic ?? outline?.question ?? ''
+  const changed = subject.trim() !== outline?.question || Boolean(feedback.trim())
   const estimate = task?.estimatedMinutes
   return <Dialog title={screen.kind === 'new' ? '新建书组' : '编书委托'} className="commission-dialog" onClose={close}>
     <div className="commission-body" onDragOver={allowBookDrop} onDrop={drop}>
@@ -145,7 +153,7 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
         {!library.loaded && !library.issue && <p className="subtle" role="status">正在读取委托…</p>}
         {library.loaded && library.items.length === 0 && <p className="subtle">暂无委托。</p>}
         <ul className="commission-list">{library.items.map(item => <li key={item.id}>
-          <div><strong>{item.outline?.title && item.status === 'published' ? item.outline.title : item.title || '未命名书组'}</strong>
+          <div><strong>{item.outline?.title || item.title || '未命名书组'}</strong>
             <p className="subtle">{statusLabels[item.status]} · {item.materials.length} 部原著{item.status === 'running' ? ` · ${stageLabels[item.stage]}` : ''}</p></div>
           <div className="commission-actions"><button className="outline" disabled={Boolean(busy)} onClick={() => navigate({ kind: 'task', id: item.id })}>查看委托</button>
             {item.status === 'published' && <a className="quiet" href={readerHref(item.id)} onClick={onClose}>{item.format === 'report' ? '打开报告' : '打开读本'}<ArrowUpRight size={15} /></a>}</div>
@@ -174,7 +182,8 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
       </>}
       {task && <>
         <section className="commission-task">
-          <div className="commission-section-head"><h3>{task.title || '未命名书组'}</h3><span className="commission-tag">{statusLabels[task.status]}</span></div>
+          <div className="commission-section-head"><h3>{status === 'needs_confirmation' ? '研究计划' : outline?.title || task.title || '未命名书组'}</h3>
+            <span className="commission-tag">{statusLabels[task.status]}</span></div>
           {editable && (naming ? <form className="commission-actions commission-fields" onSubmit={event => {
             event.preventDefault()
             if (title.trim()) actions([{ action: 'rename', title: title.trim() }])
@@ -195,40 +204,38 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
         </section>
         {editable && <MaterialList key={task.id} commission={task} editable busy={Boolean(busy)} onActions={actions} onFiles={upload}
           onOcr={() => setSettingsTab('ocr')} />}
-        {editable && <section className="commission-section commission-fields" aria-label="委托拟纲">
+        {editable && <section className="commission-section commission-fields" aria-label="拟定研究计划">
           <h3>研究报告</h3>
           <label>想读懂什么？（可选）<textarea rows={2} maxLength={3000} value={question ?? task.question} disabled={Boolean(busy)} onChange={event => setQuestion(event.target.value)} /></label>
           <div className="commission-actions">
             <button className="outline" disabled={Boolean(busy)} onClick={() => catalog?.profiles.length ? setPickerOpen(true) : setSettingsTab('model')}>
               {model ? <Cpu size={15} /> : <Settings2 size={15} />}{model?.name || '配置主模型'}</button>
             <button className="solid" disabled={Boolean(busy) || status !== 'draft' || !committed || !configured(model || settings.main.value) || (needsOcr(task) && !ocrReady)}
-              onClick={() => actions([{ action: 'outline', question: (question ?? task.question).trim(), selection: chosen }])}>委托拟纲</button>
+              onClick={() => actions([{ action: 'outline', question: (question ?? task.question).trim(), selection: chosen }])}>拟定研究计划</button>
           </div>
           {needsOcr(task) && !ocrReady && <div className="commission-actions"><p className="subtle">已选 OCR 页。请先配置识别服务。</p>
             <button className="outline" onClick={() => setSettingsTab('ocr')}>打开 OCR 设置</button></div>}
-          <p className="subtle">拟纲会将问题、书目和原文片段发给所选模型。确认大纲后，研究员将分头查阅原著，主笔汇总成一份带出处的报告。</p>
+          <p className="subtle">所选模型会根据问题、书目和原文片段列出研究要点。你确认计划后，研究员才会分头查阅原著。</p>
         </section>}
-        {status === 'needs_confirmation' && outline && <section className="commission-section commission-outline" aria-label="大纲确认">
-          <h3>{outline.title}</h3>
-          {outline.question && <p>{outline.question}</p>}
-          <h4>书目覆盖</h4>
-          <ul>{outline.books.map(({ bookId, role }, index) => <li key={index}>
-            <strong>{task.materials.find(book => book.id === bookId)?.title || bookId}</strong> · {role}</li>)}</ul>
-          <h4>正文大纲</h4>
+        {status === 'needs_confirmation' && outline && <section className="commission-section commission-outline commission-fields" aria-label="研究计划">
+          <div className="commission-section-head"><h3>{outline.title}</h3>
+            {estimate && <small className="subtle">预计 {estimate[0]}–{estimate[1]} 分钟</small>}</div>
+          <label>研究主题<textarea rows={2} maxLength={3000} value={subject} disabled={Boolean(busy)} onChange={event => setTopic(event.target.value)} /></label>
+          <h4>研究要点</h4>
           <ol>{outline.sections.map((section, index) => <li key={index}><strong>{section.title}</strong><p className="subtle">{section.question}</p></li>)}</ol>
-          {estimate && <p className="subtle">预计 {estimate[0]}–{estimate[1]} 分钟</p>}
-          <form className="commission-fields" onSubmit={event => {
-            event.preventDefault()
-            if (feedback.trim()) actions([{ action: 'revise', feedback: feedback.trim() }])
-          }}>
-            <label>你希望怎样改大纲？<textarea rows={2} maxLength={3000} value={feedback} disabled={Boolean(busy)} onChange={event => setFeedback(event.target.value)} /></label>
-            <div className="commission-actions"><button className="outline" disabled={Boolean(busy) || !feedback.trim()}>修订大纲</button></div>
-          </form>
-          <div className="commission-actions">
+          <details className="commission-material-details"><summary>原著分工（{outline.books.length}）</summary>
+            <ul>{outline.books.map(({ bookId, role }) => <li key={bookId}>
+              <strong>{task.materials.find(book => book.id === bookId)?.title || bookId}</strong> · {role}</li>)}</ul>
+          </details>
+          <label>调整研究要点（可选）<textarea rows={2} maxLength={3000} value={feedback} disabled={Boolean(busy)}
+            placeholder="例如，补充两位作者观点不同的地方" onChange={event => setFeedback(event.target.value)} /></label>
+          <div className="commission-actions commission-footer">
             <button className="quiet" disabled={Boolean(busy)} onClick={() => actions([{ action: 'edit' }])}>返回编辑材料</button>
-            <button className="solid" disabled={Boolean(busy) || !task.outlineVersion} onClick={() => {
+            {changed ? <button className="solid" disabled={Boolean(busy) || !subject.trim()} onClick={() =>
+              actions([{ action: 'revise', question: subject.trim(), feedback: feedback.trim() }])}>更新计划</button>
+            : <button className="solid" disabled={Boolean(busy) || !task.outlineVersion} onClick={() => {
               if (task.outlineVersion) actions([{ action: 'confirm', outlineVersion: task.outlineVersion }])
-            }}>确认并开始生成</button>
+            }}>开始研究</button>}
           </div>
         </section>}
         {status === 'needs_review' && task.review && <section className="commission-section commission-review" aria-label="待核验草稿">
@@ -252,7 +259,7 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
           {(status === 'running' || status === 'preparing') && <button className="outline" disabled={Boolean(busy)} onClick={() => actions([{ action: 'pause' }])}>暂停</button>}
           {status === 'paused' && <>
             <button className="solid" disabled={Boolean(busy)} onClick={() => actions([{ action: 'resume' }])}>恢复委托</button>
-            {(task.stage === 'ocr' || task.stage === 'outline' || task.stage === 'evidence') &&
+            {(task.stage === 'ocr' || task.stage === 'outline' || task.stage === 'evidence' || task.stage === 'publish') &&
               <button className="quiet" disabled={Boolean(busy)} onClick={() => actions([{ action: 'edit' }])}>返回编辑材料</button>}
           </>}
           {['preparing', 'running', 'paused', 'needs_confirmation'].includes(task.status) && <button className="quiet" disabled={Boolean(busy)} onClick={() => setConfirm('cancel')}>取消委托</button>}
@@ -273,7 +280,7 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
       </div>}
     </div>
     {settingsTab && <SettingsDialog {...settings} initial={settingsTab} onClose={() => setSettingsTab(undefined)} />}
-    {pickerOpen && <ModelPicker catalog={catalog} selection={chosen} title="拟纲模型" applyLabel="使用此模型" onApply={setSelection}
+    {pickerOpen && <ModelPicker catalog={catalog} selection={chosen} title="研究模型" applyLabel="使用此模型" onApply={setSelection}
       onSettings={() => setSettingsTab('model')} onClose={() => setPickerOpen(false)} />}
     {confirm && <Dialog title={confirm === 'cancel' ? '取消委托' : '丢弃草稿'} className="commission-confirm" onClose={() => setConfirm(undefined)}>
       <div className="commission-body"><p>{confirm === 'cancel' ? '取消后可以从任务列表恢复为草稿。' : '草稿和已导入的本机副本将被移除。'}</p>

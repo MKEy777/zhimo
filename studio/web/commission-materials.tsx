@@ -105,7 +105,7 @@ export function MaterialList({ commission, editable, busy, onActions, onFiles, o
       })}</ul>}
     </li>)}</ul>
     {editable && commission.materials.some(book => book.issues.some(issue => issue.kind === 'ocr' || issue.kind === 'quality')) &&
-      <div className="commission-actions"><p className="subtle">提交拟纲后才会识别所选页。</p><button className="quiet" onClick={onOcr}>配置 OCR</button></div>}
+      <div className="commission-actions"><p className="subtle">拟定研究计划时会识别所选页。</p><button className="quiet" onClick={onOcr}>配置 OCR</button></div>}
     {preview && <Preview key={JSON.stringify([preview.book.id, preview.page])} id={commission.id} {...preview} onClose={() => setPreview(undefined)} />}
   </section>
 }

@@ -1,4 +1,5 @@
 import type { Book, ModelSelection, ReadingBundle, SourceDocument } from './types.js'
+import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
 
 export function manuscriptLimitMiB(format: string) {
   return format === 'pdf' ? 512 : format === 'epub' ? 256 : 32
@@ -82,7 +83,7 @@ export type CommissionAction =
   | { action: 'remove' | 'retryBook'; bookId: string }
   | { action: 'decide'; bookId: string; issueId: string; decision: 'ocr' | 'skip' | 'keep' }
   | { action: 'outline'; question: string; selection?: ModelSelection }
-  | { action: 'revise'; feedback: string }
+  | { action: 'revise'; feedback: string; question?: string }
   | { action: 'confirm'; outlineVersion: string }
   | { action: 'pause' | 'resume' | 'cancel' | 'accept' | 'retry' | 'edit' | 'discard' }
 export type MaterialPreview = { start: number; total: number; blocks: SourceBlock[] }
@@ -93,7 +94,7 @@ export interface CompositionContext {
   sources: Manuscript[]
   maxInputChars: number
   maxTokens: number
-  complete(system: string, prompt: string, researchBookId?: string): Promise<string>
+  complete(system: string, prompt: string, researchBookId?: string, tools?: ToolDefinition[]): Promise<string>
   search(bookId: string, query: string, limit: number): Promise<number[]>
 }
 export type Publication = ReadingBundle

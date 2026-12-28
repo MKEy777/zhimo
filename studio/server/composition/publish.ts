@@ -51,6 +51,7 @@ export function publish(ctx: CompositionContext, outline: Outline, evidence: Evi
     return { id, title: outline.sections[index].title, blocks }
   })
   const cited = [...used].map(id => indexed.get(id)!).filter(Boolean)
+  if (!cited.length) throw new Error('没有可核实的正文出处，未发布报告。请检查书稿和模型后重新拟定研究计划。')
   chapters.push({
     id: 'sources', title: '出处',
     blocks: cited.map((citation, index) => ({

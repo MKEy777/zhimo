@@ -89,7 +89,7 @@ test('拟纲保留真实书号，兼容内嵌双引号、围栏以及简短和�
   const truncated = mock(() => JSON.stringify(outline).slice(0, -1))
   await assert.rejects(() => propose(truncated.ctx), /拟纲结果无效/)
   const duplicate = mock(() => ({ ...outline, books: [{ bookId: 'b1', role: '一' }, outline.books[0]] }))
-  await assert.rejects(() => propose(duplicate.ctx), /唯一角色/)
+  await assert.rejects(() => propose(duplicate.ctx), /唯一分工/)
 })
 
 test('提取过滤伪造、重复、错误偏移及未展示的证据，保留真正的 UTF-16 页内位置', async () => {
@@ -165,7 +165,7 @@ test('模拟多书研究报告，检验结构、出处附录及原文跳转', as
   assert.throws(() => publish(ctx, outline, tampered, drafts), /仍有待核验/)
 })
 
-test('语义否决能跨检查点保留，错误补丁与假证明都无法过关', async () => {
+test('修订只按段落提交，直接核对新正文与原著，假引文、无效编号和越界段落不能过关', async () => {
   const initial = mock(() => chapter(0))
   const draft = await compose(initial.ctx, outline, evidence, 0, [])
   const row = draft.paragraphs[2]
@@ -176,39 +176,47 @@ test('语义否决能跨检查点保留，错误补丁与假证明都无法过�
   const gaps = await review(reviewer.ctx, outline, evidence, 0, draft)
   assert.equal(gaps.length, 1)
   const validText = '等渗水停止以后，再比较两次水深，所得差异才容易解释。'
-  function patchReply(text: string, basis: string, id = row.id) {
-    return { patches: [{
-      id, resolves: [0], paragraph: { kind: 'source', text, refs: ['b1-e1'] },
-      proof: { excerpt: text, reason: '原句把停止渗水写成对照读数的前提。', basis: [{ ref: 'b1-e1', quote: basis }] },
-    }] }
+  function patchReply(text: string, refs = ['b1-e1'], id = row.id) {
+    return { patches: [{ id, paragraph: { kind: 'source', text, refs } }] }
   }
-  const fake = mock(() => patchReply(validText, quoteB))
+  const fake = mock(() => patchReply(validText, ['b1-e99']))
   const failure = await repair(fake.ctx, outline, evidence, 0, draft, gaps)
   const persisted = JSON.parse(JSON.stringify(failure))
   assert.deepEqual(checkDraft(fake.ctx, outline, evidence, 0, persisted), gaps)
-  const falseRepair = mock(() => patchReply(row.text + '需要留意环境变化。', quoteA))
+  const falseRepair = mock(() => patchReply('应当等“渗水结束”才比较两次水深。'))
   const unresolved = await repair(falseRepair.ctx, outline, evidence, 0, persisted, gaps)
   assert.deepEqual(checkDraft(falseRepair.ctx, outline, evidence, 0, unresolved), gaps)
-  const outside = mock(() => patchReply(validText, quoteA, 'p4'))
+  assert.deepEqual(unresolved.paragraphs, draft.paragraphs)
+  const outside = mock(() => patchReply(validText, ['b1-e1'], 'p4'))
   const outResult = await repair(outside.ctx, outline, evidence, 0, unresolved, gaps)
   assert.deepEqual(outResult.paragraphs, draft.paragraphs)
-  const fix = mock(() => patchReply(validText, quoteA))
+  const fix = mock((_, system) => {
+    assert.doesNotMatch(system, /proof|excerpt|basis|resolves/)
+    return patchReply(validText)
+  })
   const repaired = await repair(fix.ctx, outline, evidence, 0, outResult, gaps)
   assert.equal(repaired.paragraphs[2].text, validText)
   assert.deepEqual(checkDraft(fix.ctx, outline, evidence, 0, repaired), [])
   assert.equal(fix.calls.complete, 1)
   assert.equal(fake.calls.complete, 1)
-  const quoted = patchReply('等“渗水停止”以后，再比较两次水深，所得差异才容易解释。', quoteA)
-  quoted.patches[0].proof.excerpt = validText
+  const quoted = patchReply('等“渗水停止”以后，再比较两次水深，所得差异才容易解释。')
+  Object.assign(quoted.patches[0], { proof: { excerpt: '旧版模型误写的说明' } })
   const marked = await repair(mock(() => quoted).ctx, outline, evidence, 0, draft, gaps)
   assert.deepEqual(checkDraft(initial.ctx, outline, evidence, 0, marked), [])
-  quoted.patches[0].proof.basis[0].quote = quoteA.replace('渗水停止', '“渗水停止”')
-  const mismatch = await repair(mock(() => quoted).ctx, outline, evidence, 0, draft, gaps)
-  assert.deepEqual(checkDraft(initial.ctx, outline, evidence, 0, mismatch), gaps)
+  assert.equal(marked.paragraphs[2].text, quoted.patches[0].paragraph.text)
+  const keep = mock(() => ({ patches: [{ id: row.id, action: 'keep' }] }))
+  const kept = await repair(keep.ctx, outline, evidence, 0, persisted, gaps)
+  assert.deepEqual(kept.paragraphs, draft.paragraphs)
+  assert.deepEqual(checkDraft(keep.ctx, outline, evidence, 0, kept), [])
+  const badQuote = structuredClone(draft)
+  badQuote.paragraphs[1].text = quoteA.replace('渗水停止', '“渗水停止”')
+  const badGaps = checkDraft(keep.ctx, outline, evidence, 0, badQuote)
+  const insist = mock(() => ({ patches: [{ id: 'p2', action: 'keep' }] }))
+  const stillBad = await repair(insist.ctx, outline, evidence, 0, badQuote, badGaps)
+  assert(checkDraft(insist.ctx, outline, evidence, 0, stillBad).some(item => item.includes('[p2:quote]')))
   const mixed = mock(() => ({ patches: [
-    { id: row.id, resolves: [0], proof: patchReply(validText, quoteA).patches[0].proof },
-    { id: 'unknown', resolves: null },
-    { ...patchReply(validText, quoteA).patches[0], resolves: '0' },
+    { id: row.id }, { id: 'unknown', resolves: null },
+    { ...patchReply(validText).patches[0], resolves: '0' },
   ] }))
   const valid = await repair(mixed.ctx, outline, evidence, 0, outResult, gaps)
   assert.equal(valid.paragraphs[2].text, validText)
@@ -245,6 +253,8 @@ test('无法核验时明示缺口，撤下存疑断言和引用，保留可读�
   assert.match(removed.text, /^此处待核实（待查原著：坡上的水/)
   assert.ok(!removed.text.includes(quoteA))
   assert.deepEqual(removed.citations, [])
+  const unavailable = drafts.map(draft => redact(draft, ['[s:audit] 核验不可用']).draft)
+  assert.throws(() => publish(ctx, outline, evidence, unavailable), /没有可核实的正文出处/)
 })
 
 test('研究员按书并行取证，成功的书先保存，失败的书单独报错', async () => {

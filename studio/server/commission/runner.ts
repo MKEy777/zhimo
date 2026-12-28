@@ -28,13 +28,15 @@ function progress(job: Job) {
 export function beginWriting(job: Job) {
   job.status = 'running'
   job.stage = 'evidence'
-  job.detail = '按大纲查找各书证据…'
+  job.detail = '研究员正在按计划查阅各部原著…'
   progress(job)
 }
 
 function nextSection(job: Job, draft: writer.SectionDraft) {
   job.work.sections.push(draft)
   job.work.attempts = 0
+  delete job.work.toolTurns
+  delete job.work.retrying
   delete job.work.current
   delete job.work.manual
   delete job.review
@@ -50,13 +52,12 @@ function nextSection(job: Job, draft: writer.SectionDraft) {
   progress(job)
 }
 
-function awaitDecision(job: Job) {
+// Only pre-upgrade jobs already awaiting a user's manual retry use this screen.
+function returnToLegacyReview(job: Job) {
   const { current, gaps, attempts, sections } = job.work
   const { paragraphs } = writer.redact(current!, gaps)
   job.status = 'needs_review'
-  job.detail = job.work.manual
-    ? `手动修补后仍有 ${gaps.length} 条意见待核验。`
-    : '自动修补已用完，请查看带有缺口的草稿。'
+  job.detail = `手动修补后仍有 ${gaps.length} 条意见待核验。`
   const clues = gaps.map(gap => gap.replace(/^\[([\w-]+):\w+\] /, (_, id: string) => {
     const position = current!.paragraphs.findIndex(row => row.id === id)
     return position >= 0 ? '第 ' + (position + 1) + ' 段，' : ''
@@ -80,8 +81,8 @@ export function halt(job: Job, error: string) {
   job.error = error
   delete job.work.pending
   delete job.work.researchPending
-  if (job.work.gaps.length && job.work.attempts >= 2) {
-    awaitDecision(job)
+  if (job.work.manual && job.work.gaps.length) {
+    returnToLegacyReview(job)
     return
   }
   job.status = 'paused'
@@ -171,7 +172,15 @@ export class Runner {
         } else {
           if (latest.revision !== job.revision) continue
           latest.usage = job.usage
-          halt(latest, problemText(error))
+          if (error instanceof writer.InvalidReply && !latest.work.retrying &&
+              ['outline', 'evidence', 'write'].includes(latest.stage)) {
+            // Only a completed but unusable reply can be repeated automatically.
+            // Successful researchers already have durable per-book checkpoints.
+            delete latest.work.pending
+            delete latest.work.researchPending
+            latest.work.retrying = true
+            latest.detail = '正在重新整理本步结果…'
+          } else halt(latest, problemText(error))
         }
         this.store.save(latest)
       } finally {
@@ -211,7 +220,7 @@ export class Runner {
         if (job.work.attempts >= 2) conflict('自动修补已达上限。')
         job.work.attempts++
       }
-      job.detail = job.work.manual ? '正在按你的要求修补此处…' : `正在局部修补（${job.work.attempts} / 2）…`
+      job.detail = job.work.manual ? '正在按你的要求修补此处…' : `正在对照原著修订第 ${job.work.sections.length + 1} 节…`
     }
     this.store.save(job)
     this.notify()
@@ -233,7 +242,7 @@ export class Runner {
         if (!index) conflict('找不到大纲对应的书稿。')
         return index.search(query, limit, signal)
       },
-      complete: async (system, prompt, researchBookId) => {
+      complete: async (system, prompt, researchBookId, tools) => {
         const active = await this.settings.active(signal, value)
         if (profileOf(this.settings, value).hash !== hash) conflict('模型配置已变更。')
         if (researchBookId) {
@@ -244,7 +253,18 @@ export class Runner {
           this.store.save(job)
           this.notify()
         } else this.beforeRequest(job, signal)
-        return generate(active, value, this.directory, system, prompt, signal, tokens => { job.usage += tokens || 0 })
+        return generate(active, value, this.directory, system, prompt, signal, tokens => { job.usage += tokens || 0 }, tools && {
+          tools, turns: job.work.manual ? 0 : 2 - (job.work.toolTurns ?? 0),
+          beforeFollowUp: () => {
+            signal.throwIfAborted()
+            if (profileOf(this.settings, value).hash !== hash) conflict('模型配置已变更。')
+            job.work.toolTurns = (job.work.toolTurns ?? 0) + 1
+            job.work.pending = randomUUID()
+            job.detail = '正在对照查到的原文核对论证…'
+            this.store.save(job)
+            this.notify()
+          },
+        })
       },
     }
   }
@@ -263,7 +283,7 @@ export class Runner {
       const next = pendingPages(job)[0]
       if (next) return this.recognize(job, next.book, next.page, signal)
       job.stage = 'outline'
-      job.detail = '正在整理书目与问题，拟定大纲…'
+      job.detail = '正在整理书目与问题，拟定研究计划…'
       this.store.save(job)
       return
     }
@@ -274,10 +294,11 @@ export class Runner {
       job.outline = outline
       job.outlineVersion = randomUUID()
       job.status = 'needs_confirmation'
-      job.detail = '请查看大纲，确认后开始写作。'
+      job.detail = '请确认研究主题和要点。开始后可关闭窗口，报告会在后台生成。'
       const calls = ctx.books.length + outline.sections.length * 2
       job.estimatedMinutes = [Math.max(1, Math.ceil(calls / 6)), Math.ceil(calls * 0.75)]
       delete work.feedback
+      delete work.retrying
       this.store.record(job, { stage: 'outline', outlineVersion: job.outlineVersion }, outline)
       return
     }
@@ -290,6 +311,7 @@ export class Runner {
         work.pending = work.researchPending?.[evidence.bookId]
         if (work.researchPending) delete work.researchPending[evidence.bookId]
         if (work.evidence.length === ctx.books.length) {
+          delete work.retrying
           job.stage = 'write'
           job.detail = '研究员已完成取证，正在撰写第 1 节…'
         } else job.detail = `已完成 ${work.evidence.length} / ${ctx.books.length} 本书的取证…`
@@ -309,6 +331,7 @@ export class Runner {
     if (job.stage === 'write') {
       const draft = await writer.compose(ctx, outline, work.evidence, index, work.sections)
       signal.throwIfAborted()
+      delete work.retrying
       work.current = draft
       job.stage = 'verify'
       job.detail = `正在核验第 ${index + 1} 节的论证和出处…`
@@ -317,24 +340,41 @@ export class Runner {
       return
     }
     if (job.stage === 'verify') {
-      if (work.gaps.length) {
-        if (!work.manual && work.attempts >= 2) {
-          awaitDecision(job)
-          this.store.save(job)
-          return
+      if (work.gaps.length && !work.manual && work.attempts >= 2) {
+        acceptGaps(job)
+        this.store.save(job)
+        return
+      }
+      try {
+        if (work.gaps.length) {
+          work.current = await writer.repair(ctx, outline, work.evidence, index, work.current!, work.gaps)
+          if (!work.pending) conflict('本轮没有发出修补请求，请检查模型上下文大小。')
+          work.gaps = writer.checkDraft(ctx, outline, work.evidence, index, work.current)
+        } else {
+          work.gaps = await writer.review(ctx, outline, work.evidence, index, work.current!)
         }
-        work.current = await writer.repair(ctx, outline, work.evidence, index, work.current!, work.gaps)
-        if (!work.pending) conflict('本轮没有发出修补请求，请检查模型上下文大小。')
-        work.gaps = writer.checkDraft(ctx, outline, work.evidence, index, work.current)
-      } else {
-        work.gaps = await writer.review(ctx, outline, work.evidence, index, work.current!)
+      } catch (error) {
+        signal.throwIfAborted()
+        if (!(error instanceof writer.InvalidReply) || !work.pending) throw error
+        // Invalid edits consume their normal attempt. A malformed review gets
+        // one fresh review, never an instruction to rewrite the whole section.
+        if (!work.gaps.length) {
+          if (!work.retrying) {
+            work.retrying = true
+            job.detail = '正在重新核验本节…'
+            this.store.record(job, { stage: 'verify', section, autoRepairs: work.attempts, outlineVersion }, { invalid: true })
+            return
+          }
+          work.gaps = ['[s:audit] 本节未能完成核验。']
+        }
       }
       signal.throwIfAborted()
       const autoRepairs = work.attempts
       const output = { draft: work.current, gaps: work.gaps }
       if (!work.gaps.length) nextSection(job, work.current!)
-      else if (work.manual || autoRepairs >= 2) awaitDecision(job)
-      else job.detail = '发现需要核对的内容，准备局部修补。'
+      else if (work.manual) returnToLegacyReview(job)
+      else if (autoRepairs >= 2 || work.gaps.some(gap => gap.startsWith('[s:audit]'))) acceptGaps(job)
+      else job.detail = '正在根据原著修订本节…'
       this.store.record(job, { stage: 'verify', section, autoRepairs, outlineVersion }, output)
       return
     }
