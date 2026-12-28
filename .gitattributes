@@ -1,0 +1,12 @@
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.png binary
+*.jpg binary
+*.woff2 binary
+
+# Preserve the exact working-tree bytes recorded in the 2.0 release manifest.
+reader/lexicon/b02.json text eol=crlf
+
+# Two trailing spaces are Markdown line breaks between questions and links.
+阅读顺序.md whitespace=-blank-at-eol

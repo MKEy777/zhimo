@@ -1,0 +1,149 @@
+# reading-pipeline configuration
+# Copy to config.yaml and personalize. config.yaml is .gitignored.
+#
+# All paths support ~ expansion and ${variable} interpolation.
+
+# ─── Required ──────────────────────────────────────────────────────────────
+
+# Path to your knowledge vault root (Obsidian / Logseq / plain Markdown).
+# The skill writes L2/L3/L3.5 outputs into this directory.
+vault_path: "~/Documents/Obsidian Vault"
+
+# Path to a scratch workspace for L0 (raw extracts) and L1 (relevance JSON).
+# This is intentionally OUTSIDE the vault — it's transient working data.
+scratch_path: "~/.cache/reading-pipeline/scratch"
+
+# ─── Vault internal layout ─────────────────────────────────────────────────
+
+# The skill needs to know where to put each layer's output inside your vault.
+# These are RELATIVE to vault_path.
+
+paths:
+  l2_reading_notes: "01_Raw/OpenClaw编译记录"          # L2 single-book reading notes
+  l3_concepts: "02_Wiki/概念与模型"                    # L3 wiki-concept pages
+  l3_5_cross_book: "02_Wiki/书籍深度编译"              # L3.5 cross-book topic-maps
+  l4_skill_pointers: "02_Wiki/方法与流程"              # L4 Codex skill pointer cards
+  research_questions: "03_Areas/research-questions"   # your active RQs
+  templates: "07_Templates"                            # template targets
+  schema: "_meta"                                      # schema files
+  routing_index: "_meta/agent-routing-index.md"        # agent route index
+  reading_index: "_meta/reading-index.md"              # reading manifest
+  change_log: "_meta/knowledge-change-log.md"          # change log
+  skipped_archive: "99_Archive/reading-skipped"        # books that failed L1 RQ-match
+  archived: "99_Archive"                                # general archive
+
+# ─── Skills directory (where L4 produces new skill bodies) ─────────────────
+
+# When the pipeline distills a new Codex/Claude/Hermes skill, where does
+# the SKILL.md body go? (The pointer card goes inside the vault per
+# paths.l4_skill_pointers above.)
+
+codex_skills_path: "~/.codex/skills"
+
+# Optional: also push to other runtimes via symlink
+openclaw_skills_path: "~/.openclaw/skills"            # for Hermes auto-sync
+hermes_skills_path: null                              # null = rely on OpenClaw bridge
+
+# ─── Research questions (the L1 focus filter) ──────────────────────────────
+
+# Define the questions that drive your reading focus. New books must match
+# at least one of these (or one of `battlefronts` below) to advance past
+# L1 — otherwise they go to paths.skipped_archive.
+#
+# Loaded from files in paths.research_questions/*.md by default;
+# can also be specified inline here.
+
+research_questions:
+  # Example — replace with your own
+  - id: RQ1-example-growth
+    text: "How can [project X] find its second growth curve?"
+  - id: RQ2-example-market
+    text: "Which adjacent market is most defensible?"
+  # ... 3-7 questions total is a healthy range
+
+# ─── Battlefronts (the L1 secondary filter — broader than RQs) ────────────
+
+# Major work areas. A book that doesn't hit an RQ but hits a battlefront
+# can still pass L1 with `recommended_depth: L2-skim`.
+
+battlefronts:
+  - id: research
+    label: "Research / analysis work"
+    keywords: ["analysis", "research", "study"]
+  # ... define yours
+
+# ─── Canonical domains (the frontmatter `domain:` taxonomy) ────────────────
+
+# Used in every layer's frontmatter `domain:` field. Avoid synonyms across
+# notes — the lint enforces these values exclusively.
+
+canonical_domains:
+  - knowledge_ops
+  - strategy_research
+  - investment_quant
+  - industry_research
+  - brand_research
+  - management_ops
+  - general_learning
+  - ai_tools
+  - writing
+  # ... add your domains, remove ones you don't use
+
+# ─── Tooling preferences (L0 extraction tools) ─────────────────────────────
+
+extraction:
+  epub:
+    primary: "docling"        # skill name or CLI binary
+    fallback: "pandoc"        # `pandoc -f epub -t plain`
+  pdf:
+    primary: "docling"
+    fallback: "pdftotext"     # `pdftotext -layout`
+  scanned_pdf:
+    primary: "docling"        # with OCR
+    fallback: "ocrmypdf"
+
+# ─── Quality gates ─────────────────────────────────────────────────────────
+
+quality_gates:
+  l0:
+    book_min_chars: 50000
+    article_min_chars: 5000
+  l2:
+    require_differential_value: true
+    require_citations: true              # citations_resolved=true unless citations_pending_l0=true
+    forbid_named_entities_in_concepts: true
+  l3:
+    require_synthesis: true              # empty Synthesis = page should not exist (status:draft allowed)
+    require_divergence_section: true     # placeholder OK for single-source
+    require_aliases: true                # both English and Chinese variants if applicable
+  l3_5:
+    require_divergences_row: 1
+    require_authority_matrix: true
+  l4:
+    require_pointer_card: true           # SKILL.md without pointer card = incomplete
+
+# ─── Quarterly re-distillation ─────────────────────────────────────────────
+
+quarterly:
+  enabled: true
+  frequency_days: 90
+  redistill_concepts_with_min_sources: 3  # rebuild Synthesis for concepts with ≥3 sources
+  driver: "manual"                        # "manual" / "cron" / "hermes_schedule"
+
+# ─── Locale / language ──────────────────────────────────────────────────────
+
+locale:
+  primary_language: "en"          # "en" / "zh-CN" / "ja" / ...
+  bilingual_aliases: true         # always include both Chinese and English aliases on L3 pages
+  preferred_concept_naming: "english_when_originated_in_english"
+  # Options:
+  #   "english_when_originated_in_english" — Evidence Matrix (not 证据矩阵)
+  #   "primary_language" — always use locale.primary_language
+  #   "source_language" — use the source book's language
+
+# ─── Optional: notifications / hooks ────────────────────────────────────────
+
+hooks:
+  on_l2_complete: null            # shell command, e.g. "open -a Obsidian"
+  on_cluster_complete: null
+  on_lint_failure: null

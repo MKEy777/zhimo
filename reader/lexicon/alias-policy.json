@@ -1,0 +1,47 @@
+{
+  "c9c4769838d": {
+    "synonyms": ["ascent from the abstract to the concrete", "abstract to concrete method"],
+    "keywords": ["抽象规定导致具体再现", "思维中的具体"]
+  },
+  "c6f965c1a8f": {
+    "terms": ["一般利润率", "生产价格", "average profit", "price of production", "general rate of profit"],
+    "propositions": ["成本价格加平均利润"]
+  },
+  "cb0f4ed50c7": {
+    "terms": ["可变资本", "labour power as commodity", "surplus value", "surplus-value"],
+    "keywords": ["劳动力成为商品", "剩余价值生产"]
+  },
+  "cc39135402a": {
+    "synonyms": ["circuit and turnover"],
+    "terms": ["货币资本循环", "circuit of capital", "turnover of capital", "三个循环的统一"],
+    "keywords": ["固定资本和流动资本"]
+  },
+  "c75ada4512a": {
+    "synonyms": ["reproduction of total social capital"],
+    "terms": ["两大部类", "简单再生产", "扩大再生产", "two departments"],
+    "keywords": ["价值补偿和物质替换"]
+  },
+  "c7e39d3ce4f": {
+    "synonyms": ["distribution relations and production relations"],
+    "terms": ["三位一体公式", "trinity formula"],
+    "keywords": ["生产关系的反面", "各种收入及其源泉"]
+  },
+  "c51ba29f977": {
+    "terms": ["级差地租", "绝对地租", "ground rent", "landed property", "differential rent"],
+    "keywords": ["土地所有权的经济实现"]
+  },
+  "c21c6195963": {
+    "synonyms": ["two factors of the commodity", "使用价值与价值"],
+    "terms": ["价值实体", "社会必要劳动时间", "劳动二重性", "商品拜物教"],
+    "keywords": ["labour theory of value"]
+  },
+  "c48b4fb252a": {
+    "synonyms": ["law of marginal utility"],
+    "terms": ["边际效用", "marginal utility", "戈申定律", "Gossen's law"],
+    "keywords": ["MU×n", "最后一度效用"]
+  },
+  "c965f73ed44": {
+    "synonyms": ["natural value", "natürliche Wert"],
+    "keywords": ["共产主义国家里的价值", "数量与效用的社会关系"]
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "name": "zhimo-local-reader",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "test": "playwright test"
+  },
+  "dependencies": {
+    "react": "^19.2.6",
+    "react-dom": "^19.2.6",
+    "lucide-react": "^0.577.0",
+    "katex": "^0.16.38",
+    "cytoscape": "^3.33.1",
+    "dompurify": "^3.3.1",
+    "marked": "^17.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vite": "^7.3.0",
+    "@vitejs/plugin-react": "^5.1.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@types/katex": "^0.16.7",
+    "@playwright/test": "^1.60.0"
+  }
+}

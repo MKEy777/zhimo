@@ -1,0 +1,2008 @@
+{
+  "product": "知墨",
+  "date": "2026-12-28",
+  "system": "Windows-11-10.0.26200-SP0",
+  "python": "3.12.15",
+  "node": "24.22.0",
+  "browser": "159.0.8154.113",
+  "versions": {
+    "fastapi": "0.168.5",
+    "uvicorn": "0.58.0",
+    "httpx": "0.29.0",
+    "markdown-it-py": "4.4.0",
+    "pywin32": "312",
+    "pytest": "9.2.0",
+    "react": "19.3.1",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "@playwright/test": "1.66.1",
+    "cytoscape": "3.35.1",
+    "katex": "0.16.47"
+  },
+  "assets": [
+    {
+      "file": "index-Dl6lsi39.js",
+      "path": "assets/index-Dl6lsi39.js",
+      "bytes": 453147,
+      "sha256": "152777e2bf86b241461e72263a04bda01e36e4dba917df992ff8845f7bbfac03"
+    },
+    {
+      "file": "index-BQYaHhug.css",
+      "path": "assets/index-BQYaHhug.css",
+      "bytes": 47022,
+      "sha256": "667d2aedb04781dea118e8d9ea74d3a128df928b3971b2f2b04b5f5d3e9e71f3"
+    },
+    {
+      "file": "Graph-AnIDQQbX.js",
+      "path": "assets/Graph-AnIDQQbX.js",
+      "bytes": 456576,
+      "sha256": "a5e4860b568ac423378bc43873c7d5c91a775977e2e9170d6c009444c14481da"
+    },
+    {
+      "file": "katex-BEtMsYId.css",
+      "path": "assets/katex-BEtMsYId.css",
+      "bytes": 24475,
+      "sha256": "28bf3d70859ef059f03fd0702353d2cdd0d2b18f89c6bcfdd43d60a910d7ad95"
+    },
+    {
+      "file": "katex-HP8lGamR.js",
+      "path": "assets/katex-HP8lGamR.js",
+      "bytes": 261313,
+      "sha256": "0b89c21cb463fd8180e300cb79a3e9e538accb78df5bdec67f0cbba4bdb7949e"
+    },
+    {
+      "file": "KaTeX_AMS-Regular-BQhdFMY1.woff2",
+      "path": "assets/KaTeX_AMS-Regular-BQhdFMY1.woff2",
+      "bytes": 28076,
+      "sha256": "0cdd387c9590a1a9f9794560022dbb59654a7d86f187aa0c81495ad42d3a7308"
+    },
+    {
+      "file": "KaTeX_AMS-Regular-DMm9YOAa.woff",
+      "path": "assets/KaTeX_AMS-Regular-DMm9YOAa.woff",
+      "bytes": 33516,
+      "sha256": "30da91e84c893f875e252689faebdc590b2871145e8adc7f9a9d4dbd8ce0b251"
+    },
+    {
+      "file": "KaTeX_AMS-Regular-DRggAlZN.ttf",
+      "path": "assets/KaTeX_AMS-Regular-DRggAlZN.ttf",
+      "bytes": 63632,
+      "sha256": "68534840bcfdd2bffb6f0e8deb48684dd01e7f04ea2813267577afb906de1d13"
+    },
+    {
+      "file": "KaTeX_Caligraphic-Bold-ATXxdsX0.ttf",
+      "path": "assets/KaTeX_Caligraphic-Bold-ATXxdsX0.ttf",
+      "bytes": 12368,
+      "sha256": "07d8e303ce4fc12b4bb54f1004170dd190a1f3db45d400fe68060df3e0897268"
+    },
+    {
+      "file": "KaTeX_Caligraphic-Bold-BEiXGLvX.woff",
+      "path": "assets/KaTeX_Caligraphic-Bold-BEiXGLvX.woff",
+      "bytes": 7716,
+      "sha256": "1ae6bd7475590e97e7f145a89e09ccde322f7a6bc0b91607b1c8b8ee28290fed"
+    },
+    {
+      "file": "KaTeX_Caligraphic-Bold-Dq_IR9rO.woff2",
+      "path": "assets/KaTeX_Caligraphic-Bold-Dq_IR9rO.woff2",
+      "bytes": 6912,
+      "sha256": "de7701e42cf1f4cf0b766c03fb27977207eee2f4fd5d76fa82188406da43ea4c"
+    },
+    {
+      "file": "KaTeX_Caligraphic-Regular-CTRA-rTL.woff",
+      "path": "assets/KaTeX_Caligraphic-Regular-CTRA-rTL.woff",
+      "bytes": 7656,
+      "sha256": "3398dd02302557a793f2863f88e02d96ce10df2abffa07c8e9fa90775116e65c"
+    },
+    {
+      "file": "KaTeX_Caligraphic-Regular-Di6jR-x-.woff2",
+      "path": "assets/KaTeX_Caligraphic-Regular-Di6jR-x-.woff2",
+      "bytes": 6908,
+      "sha256": "5d53e70ad607c2352162dec9e0923fb54ecdafaccbf604cd8dcf7d00facb989b"
+    },
+    {
+      "file": "KaTeX_Caligraphic-Regular-wX97UBjC.ttf",
+      "path": "assets/KaTeX_Caligraphic-Regular-wX97UBjC.ttf",
+      "bytes": 12344,
+      "sha256": "ed0b74372feefcbb9c0666b2e210da37b7e49fa7fbbf3eeb11db5f693dacfbb7"
+    },
+    {
+      "file": "KaTeX_Fraktur-Bold-BdnERNNW.ttf",
+      "path": "assets/KaTeX_Fraktur-Bold-BdnERNNW.ttf",
+      "bytes": 19584,
+      "sha256": "9163df9c7122432e6495b4229fa9071cf9ae86a758ae5efc4924ec2e1a6dbce1"
+    },
+    {
+      "file": "KaTeX_Fraktur-Bold-BsDP51OF.woff",
+      "path": "assets/KaTeX_Fraktur-Bold-BsDP51OF.woff",
+      "bytes": 13296,
+      "sha256": "9be7ceb88004ab8ad124082246fbfcca4091e36385d4ec6ed1df67375dad50fb"
+    },
+    {
+      "file": "KaTeX_Fraktur-Bold-CL6g_b3V.woff2",
+      "path": "assets/KaTeX_Fraktur-Bold-CL6g_b3V.woff2",
+      "bytes": 11348,
+      "sha256": "74444efd593c005e3f4573b44524704c0af0a937fe911cca9e94068d0d140d3f"
+    },
+    {
+      "file": "KaTeX_Fraktur-Regular-CB_wures.ttf",
+      "path": "assets/KaTeX_Fraktur-Regular-CB_wures.ttf",
+      "bytes": 19572,
+      "sha256": "1e6f9579e90e2cac37f8f60a597c436e075c114385652b7cbeb0dec0421291b3"
+    },
+    {
+      "file": "KaTeX_Fraktur-Regular-CTYiF6lA.woff2",
+      "path": "assets/KaTeX_Fraktur-Regular-CTYiF6lA.woff2",
+      "bytes": 11316,
+      "sha256": "51814d270d06ff0255dba0799994fa4d8c84d11f09951d47595f4abb1f3602dc"
+    },
+    {
+      "file": "KaTeX_Fraktur-Regular-Dxdc4cR9.woff",
+      "path": "assets/KaTeX_Fraktur-Regular-Dxdc4cR9.woff",
+      "bytes": 13208,
+      "sha256": "5e28753be717dac97f559f49bc10be9cf3c124ddcabda6659d11cb68febc6463"
+    },
+    {
+      "file": "KaTeX_Main-Bold-Cx986IdX.woff2",
+      "path": "assets/KaTeX_Main-Bold-Cx986IdX.woff2",
+      "bytes": 25324,
+      "sha256": "0f60d1b897938ec918c8ce073092411baf9438f6739465693ff18b0f9d20b021"
+    },
+    {
+      "file": "KaTeX_Main-Bold-Jm3AIy58.woff",
+      "path": "assets/KaTeX_Main-Bold-Jm3AIy58.woff",
+      "bytes": 29912,
+      "sha256": "c76c5d696297d51b9cb1639c7da4334f0e7dec81b42b11213b5e25ef671bb822"
+    },
+    {
+      "file": "KaTeX_Main-Bold-waoOVXN0.ttf",
+      "path": "assets/KaTeX_Main-Bold-waoOVXN0.ttf",
+      "bytes": 51336,
+      "sha256": "138ac28d1663b3037e9c5f52371fa5c63d8324f4a38d22cd573e6ea3a3fd0cf8"
+    },
+    {
+      "file": "KaTeX_Main-BoldItalic-DxDJ3AOS.woff2",
+      "path": "assets/KaTeX_Main-BoldItalic-DxDJ3AOS.woff2",
+      "bytes": 16780,
+      "sha256": "99cd42a3c072d918f2f44984a807cf7aa16e13545fd0875fc07c6c65f99e715b"
+    },
+    {
+      "file": "KaTeX_Main-BoldItalic-DzxPMmG6.ttf",
+      "path": "assets/KaTeX_Main-BoldItalic-DzxPMmG6.ttf",
+      "bytes": 32968,
+      "sha256": "70ee1f64a20f2048c21940ef46d0144fd215baa953ca69afd1e31e98544f708f"
+    },
+    {
+      "file": "KaTeX_Main-BoldItalic-SpSLRI95.woff",
+      "path": "assets/KaTeX_Main-BoldItalic-SpSLRI95.woff",
+      "bytes": 19412,
+      "sha256": "a6f7ec0d846ac7ad975adb8959c37ed49b94acbc4ae436db9ce9e20287e4a64c"
+    },
+    {
+      "file": "KaTeX_Main-Italic-3WenGoN9.ttf",
+      "path": "assets/KaTeX_Main-Italic-3WenGoN9.ttf",
+      "bytes": 33580,
+      "sha256": "0d85ae7cc30f23790a7f1a58c4a112fdca8aae769b6ba11429af1d98b1b6cb3a"
+    },
+    {
+      "file": "KaTeX_Main-Italic-BMLOBm91.woff",
+      "path": "assets/KaTeX_Main-Italic-BMLOBm91.woff",
+      "bytes": 19676,
+      "sha256": "f1d6ef86f3b11a528bd5185199bd2443ecb2b0dead96d88674b5a2c12be24bdf"
+    },
+    {
+      "file": "KaTeX_Main-Italic-NWA7e6Wa.woff2",
+      "path": "assets/KaTeX_Main-Italic-NWA7e6Wa.woff2",
+      "bytes": 16988,
+      "sha256": "97479ca6cce906abc961ecac96faa5f9ca2e61b8e7670d475826bcdee9a7c267"
+    },
+    {
+      "file": "KaTeX_Main-Regular-B22Nviop.woff2",
+      "path": "assets/KaTeX_Main-Regular-B22Nviop.woff2",
+      "bytes": 26272,
+      "sha256": "c2342cd8b869e01752a9321dc17213fc40d4d04c79688c1d43f2cf316abd7866"
+    },
+    {
+      "file": "KaTeX_Main-Regular-Dr94JaBh.woff",
+      "path": "assets/KaTeX_Main-Regular-Dr94JaBh.woff",
+      "bytes": 30772,
+      "sha256": "c6368d87e8a1a3a5d337623d83d8dc4b868f242a9ad476237d6f8d1e0f168cdc"
+    },
+    {
+      "file": "KaTeX_Main-Regular-ypZvNtVU.ttf",
+      "path": "assets/KaTeX_Main-Regular-ypZvNtVU.ttf",
+      "bytes": 53580,
+      "sha256": "d0332f52868370fd83ae7fa46470f90c8f2eab2fcf12bc4f88080b340c95a830"
+    },
+    {
+      "file": "KaTeX_Math-BoldItalic-B3XSjfu4.ttf",
+      "path": "assets/KaTeX_Math-BoldItalic-B3XSjfu4.ttf",
+      "bytes": 31196,
+      "sha256": "f9377ab0271cda59af24bcffbd46a4d0c8a3572ffafdbb38de2ad5ea7b0d5ee5"
+    },
+    {
+      "file": "KaTeX_Math-BoldItalic-CZnvNsCZ.woff2",
+      "path": "assets/KaTeX_Math-BoldItalic-CZnvNsCZ.woff2",
+      "bytes": 16400,
+      "sha256": "dc47344dbb6cb5b655c8460d561f4df5f501b90c804ad3c6cec65fe322351ab1"
+    },
+    {
+      "file": "KaTeX_Math-BoldItalic-iY-2wyZ7.woff",
+      "path": "assets/KaTeX_Math-BoldItalic-iY-2wyZ7.woff",
+      "bytes": 18668,
+      "sha256": "850c0af5c2238497febaf5e461d880bf458c341f42f4f330f1b1ab5698b1998e"
+    },
+    {
+      "file": "KaTeX_Math-Italic-DA0__PXp.woff",
+      "path": "assets/KaTeX_Math-Italic-DA0__PXp.woff",
+      "bytes": 18748,
+      "sha256": "8a8d244581371912b8f3f5a23e2437cb2a59cd9bcaebb0346e722c05737a2571"
+    },
+    {
+      "file": "KaTeX_Math-Italic-flOr_0UB.ttf",
+      "path": "assets/KaTeX_Math-Italic-flOr_0UB.ttf",
+      "bytes": 31308,
+      "sha256": "08ce98e51b04d58945a301e639e02b6998af29fdfd61a7b8afdd07bbfc479d4a"
+    },
+    {
+      "file": "KaTeX_Math-Italic-t53AETM-.woff2",
+      "path": "assets/KaTeX_Math-Italic-t53AETM-.woff2",
+      "bytes": 16440,
+      "sha256": "7af58c5ec8f132a2ddde9027c6d7814decce4d3b822a11192a42a20e2e973264"
+    },
+    {
+      "file": "KaTeX_SansSerif-Bold-CFMepnvq.ttf",
+      "path": "assets/KaTeX_SansSerif-Bold-CFMepnvq.ttf",
+      "bytes": 24504,
+      "sha256": "1ece03f79f95277d57dc7f6b435a74e1379b0d46104a8530286b60ff49369ea0"
+    },
+    {
+      "file": "KaTeX_SansSerif-Bold-D1sUS0GD.woff2",
+      "path": "assets/KaTeX_SansSerif-Bold-D1sUS0GD.woff2",
+      "bytes": 12216,
+      "sha256": "e99ae51144bf1232efcc1bfe5add36262c6866b0faab24fa75740e1b98577a62"
+    },
+    {
+      "file": "KaTeX_SansSerif-Bold-DbIhKOiC.woff",
+      "path": "assets/KaTeX_SansSerif-Bold-DbIhKOiC.woff",
+      "bytes": 14408,
+      "sha256": "ece03cfd83e22c212cdef66feb8442d25a083beb988db3f1883f3f9738d750ba"
+    },
+    {
+      "file": "KaTeX_SansSerif-Italic-C3H0VqGB.woff2",
+      "path": "assets/KaTeX_SansSerif-Italic-C3H0VqGB.woff2",
+      "bytes": 12028,
+      "sha256": "00b26ac825e2095056396e0553b8ac26d3f8ad158c3826e28b4c45b385c4714a"
+    },
+    {
+      "file": "KaTeX_SansSerif-Italic-DN2j7dab.woff",
+      "path": "assets/KaTeX_SansSerif-Italic-DN2j7dab.woff",
+      "bytes": 14112,
+      "sha256": "91ee67500cc0129aa0ace3ac5c61ff1692102f0f31d02b69347fba35dcb75bf2"
+    },
+    {
+      "file": "KaTeX_SansSerif-Italic-YYjJ1zSn.ttf",
+      "path": "assets/KaTeX_SansSerif-Italic-YYjJ1zSn.ttf",
+      "bytes": 22364,
+      "sha256": "3931dd81faed86ba021bb2bbdc36f5bed9a38d6b4f4077aca59b265aa1b02083"
+    },
+    {
+      "file": "KaTeX_SansSerif-Regular-BNo7hRIc.ttf",
+      "path": "assets/KaTeX_SansSerif-Regular-BNo7hRIc.ttf",
+      "bytes": 19436,
+      "sha256": "f36ea897e19f4a2e571d1e900e4e3710e438deb05a842486045ba0a3e616a4ad"
+    },
+    {
+      "file": "KaTeX_SansSerif-Regular-CS6fqUqJ.woff",
+      "path": "assets/KaTeX_SansSerif-Regular-CS6fqUqJ.woff",
+      "bytes": 12316,
+      "sha256": "11e4dc8a6471ff6d6ee561d53d10fde8f7489e798257ff449c5d37c197435605"
+    },
+    {
+      "file": "KaTeX_SansSerif-Regular-DDBCnlJ7.woff2",
+      "path": "assets/KaTeX_SansSerif-Regular-DDBCnlJ7.woff2",
+      "bytes": 10344,
+      "sha256": "68e8c73ef42afd3ccec58bf0fba302cce448938e7fc020a5e31f8a952eee1342"
+    },
+    {
+      "file": "KaTeX_Script-Regular-C5JkGWo-.ttf",
+      "path": "assets/KaTeX_Script-Regular-C5JkGWo-.ttf",
+      "bytes": 16648,
+      "sha256": "1c67f068fea8bb09bf099c088b1cf64bd27516a6e07f4684344873564bb66a67"
+    },
+    {
+      "file": "KaTeX_Script-Regular-D3wIWfF6.woff2",
+      "path": "assets/KaTeX_Script-Regular-D3wIWfF6.woff2",
+      "bytes": 9644,
+      "sha256": "036d4e95149b69ff9bcc0cd55771efeb25ffa3947293e69acd78d5ac328c684b"
+    },
+    {
+      "file": "KaTeX_Script-Regular-D5yQViql.woff",
+      "path": "assets/KaTeX_Script-Regular-D5yQViql.woff",
+      "bytes": 10588,
+      "sha256": "d96cdf2b3bdd4d64a8fd5f74a4c467f123a8a73931cd435889f08ffaf9bf947a"
+    },
+    {
+      "file": "KaTeX_Size1-Regular-C195tn64.woff",
+      "path": "assets/KaTeX_Size1-Regular-C195tn64.woff",
+      "bytes": 6496,
+      "sha256": "c943cc986384f59e86bea5fd7dc50a9c4dfe567a7c05eb40d6790720dead97c9"
+    },
+    {
+      "file": "KaTeX_Size1-Regular-Dbsnue_I.ttf",
+      "path": "assets/KaTeX_Size1-Regular-Dbsnue_I.ttf",
+      "bytes": 12228,
+      "sha256": "95b6d2f1a50173bfedb8c63e1d1c99b10427d0a4df4201cb44513b226951a22b"
+    },
+    {
+      "file": "KaTeX_Size1-Regular-mCD8mA8B.woff2",
+      "path": "assets/KaTeX_Size1-Regular-mCD8mA8B.woff2",
+      "bytes": 5468,
+      "sha256": "6b47c40166b6dbe21a5dfca7718413f2147fd2399be1ba605d8ad39cedf25dfe"
+    },
+    {
+      "file": "KaTeX_Size2-Regular-B7gKUWhC.ttf",
+      "path": "assets/KaTeX_Size2-Regular-B7gKUWhC.ttf",
+      "bytes": 11508,
+      "sha256": "a6b2099fb555c60e3a0db3a08842ebf1d732c6eb4e4bf44913613bed4fc4e39b"
+    },
+    {
+      "file": "KaTeX_Size2-Regular-Dy4dx90m.woff2",
+      "path": "assets/KaTeX_Size2-Regular-Dy4dx90m.woff2",
+      "bytes": 5208,
+      "sha256": "d04c54219f9eaec6d4d4fd42dfb28785975a4794d6b2fc71e566b9cd6db842dd"
+    },
+    {
+      "file": "KaTeX_Size2-Regular-oD1tc_U0.woff",
+      "path": "assets/KaTeX_Size2-Regular-oD1tc_U0.woff",
+      "bytes": 6188,
+      "sha256": "2014c523c3210bcc166648c4d4cc57f05b747df07a24277bf71c51e67dc79e3d"
+    },
+    {
+      "file": "KaTeX_Size3-Regular-CTq5MqoE.woff",
+      "path": "assets/KaTeX_Size3-Regular-CTq5MqoE.woff",
+      "bytes": 4420,
+      "sha256": "6ab6b62e9b62dae2c00dd90f791bd10950be0ecc3490d7d6045f51c2e8fe0949"
+    },
+    {
+      "file": "KaTeX_Size3-Regular-DgpXs0kz.ttf",
+      "path": "assets/KaTeX_Size3-Regular-DgpXs0kz.ttf",
+      "bytes": 7588,
+      "sha256": "500e04d54f0d51666332c9d2089aa803be22aa878eca539e59fa53c6e522b082"
+    },
+    {
+      "file": "KaTeX_Size3-Regular-gV2CO0n9.woff2",
+      "path": "assets/KaTeX_Size3-Regular-gV2CO0n9.woff2",
+      "bytes": 3624,
+      "sha256": "73d591271b1604960cb10bb90fee021670af7297017e0e98480b332d11f51995"
+    },
+    {
+      "file": "KaTeX_Size4-Regular-BF-4gkZK.woff",
+      "path": "assets/KaTeX_Size4-Regular-BF-4gkZK.woff",
+      "bytes": 5980,
+      "sha256": "99f9c6750b489c9462bf04900bd3f939df9b829339daaaaa99ef5495cdddea58"
+    },
+    {
+      "file": "KaTeX_Size4-Regular-Dl5lxZxV.woff2",
+      "path": "assets/KaTeX_Size4-Regular-Dl5lxZxV.woff2",
+      "bytes": 4928,
+      "sha256": "a4af7d414440a1c1790825cfb700cf9cf43b0f2c4b04f0ebc523011ad9853ec0"
+    },
+    {
+      "file": "KaTeX_Size4-Regular-DWFBv043.ttf",
+      "path": "assets/KaTeX_Size4-Regular-DWFBv043.ttf",
+      "bytes": 10364,
+      "sha256": "c647367d1dd4e162468717d020e1fc0f1dc5c26ebfdffbe55261713bf88c5877"
+    },
+    {
+      "file": "KaTeX_Typewriter-Regular-C0xS9mPB.woff",
+      "path": "assets/KaTeX_Typewriter-Regular-C0xS9mPB.woff",
+      "bytes": 16028,
+      "sha256": "e14fed02b1aba7ce9f5afd5844b5d0321b22351febc720e0de8b8723527609f7"
+    },
+    {
+      "file": "KaTeX_Typewriter-Regular-CO6r4hn1.woff2",
+      "path": "assets/KaTeX_Typewriter-Regular-CO6r4hn1.woff2",
+      "bytes": 13568,
+      "sha256": "71d517d67827787cfabdf186914cc3358eda539e37931941f2b2fd4a21f68c0b"
+    },
+    {
+      "file": "KaTeX_Typewriter-Regular-D3Ib7_Hf.ttf",
+      "path": "assets/KaTeX_Typewriter-Regular-D3Ib7_Hf.ttf",
+      "bytes": 27556,
+      "sha256": "f01f3e87d9c6a61c0c081ceb577abd864eb00a612f7ac1620dd6915fad2ef5aa"
+    },
+    {
+      "file": "index.html",
+      "path": "index.html",
+      "bytes": 552,
+      "sha256": "e97219c2215141106f9abd2707936e99e0a0b44bb2e338418978203a7c95df4a"
+    }
+  ],
+  "catalog": {
+    "revision": "cdd6b025cc6ec352",
+    "documents": 120,
+    "types": {
+      "note": 10,
+      "chapter": 14,
+      "concept": 66,
+      "map": 5,
+      "analysis": 1,
+      "method": 2,
+      "book": 14,
+      "essay": 8
+    },
+    "plan": [
+      21,
+      66,
+      12,
+      8
+    ],
+    "guideConceptGroups": [
+      5,
+      3,
+      5,
+      3,
+      4,
+      2,
+      5,
+      3,
+      11,
+      7,
+      8,
+      10
+    ],
+    "topicGroups": [
+      14,
+      18,
+      17,
+      17
+    ],
+    "identicalSet": true,
+    "topicsInDifferentPosition": 55,
+    "chapterOutlineEntries": 32,
+    "originalContents": 526,
+    "books": [
+      {
+        "doc": "b01",
+        "title": "《政治经济学批判》序言与导言",
+        "reference": false,
+        "blocks": 115,
+        "chars": 21983,
+        "toc": 7
+      },
+      {
+        "doc": "b02-1",
+        "title": "资本论 · 第一卷",
+        "reference": false,
+        "blocks": 7070,
+        "chars": 951194,
+        "toc": 47
+      },
+      {
+        "doc": "b02-2",
+        "title": "资本论 · 第二卷",
+        "reference": false,
+        "blocks": 4038,
+        "chars": 464100,
+        "toc": 34
+      },
+      {
+        "doc": "b02-3",
+        "title": "资本论 · 第三卷",
+        "reference": false,
+        "blocks": 7612,
+        "chars": 848948,
+        "toc": 70
+      },
+      {
+        "doc": "b03",
+        "title": "自然价值",
+        "reference": false,
+        "blocks": 1116,
+        "chars": 197529,
+        "toc": 79
+      },
+      {
+        "doc": "b04",
+        "title": "经济发展理论",
+        "reference": false,
+        "blocks": 882,
+        "chars": 217984,
+        "toc": 14
+      },
+      {
+        "doc": "b05",
+        "title": "21世纪资本论",
+        "reference": false,
+        "blocks": 4639,
+        "chars": 532593,
+        "toc": 28
+      },
+      {
+        "doc": "b06",
+        "title": "制度、制度变迁与经济绩效",
+        "reference": false,
+        "blocks": 738,
+        "chars": 120836,
+        "toc": 22
+      },
+      {
+        "doc": "b07",
+        "title": "置身事内",
+        "reference": false,
+        "blocks": 1406,
+        "chars": 205533,
+        "toc": 57
+      },
+      {
+        "doc": "b08",
+        "title": "技术革命与金融资本",
+        "reference": false,
+        "blocks": 1515,
+        "chars": 184997,
+        "toc": 33
+      },
+      {
+        "doc": "b09",
+        "title": "技术陷阱",
+        "reference": false,
+        "blocks": 2506,
+        "chars": 461863,
+        "toc": 26
+      },
+      {
+        "doc": "b10",
+        "title": "权力与进步",
+        "reference": false,
+        "blocks": 2852,
+        "chars": 452727,
+        "toc": 21
+      },
+      {
+        "doc": "b11",
+        "title": "Natural Value · 英文参考版",
+        "reference": true,
+        "blocks": 881,
+        "chars": 625426,
+        "toc": 78
+      },
+      {
+        "doc": "b12",
+        "title": "Theorie der wirtschaftlichen Entwicklung · 德文参考版",
+        "reference": true,
+        "blocks": 612,
+        "chars": 1218378,
+        "toc": 10
+      }
+    ],
+    "mainTextChars": 4660287,
+    "claimVoices": {
+      "author": 271,
+      "reported": 6
+    },
+    "footnotes": 646,
+    "corrections": [
+      {
+        "id": "b02:c9:1",
+        "sourceChapter": 13,
+        "candidates": [
+          {
+            "doc": "b02-1",
+            "sourceChapter": 14,
+            "unit": "第六章 不变资本和可变资本",
+            "line": 2131,
+            "index": 1028
+          }
+        ]
+      },
+      {
+        "id": "b02:c26:0",
+        "sourceChapter": 87,
+        "candidates": [
+          {
+            "doc": "b02-3",
+            "sourceChapter": 88,
+            "unit": "第十四章 起反作用的各种原因",
+            "line": 25149,
+            "index": 1219
+          }
+        ]
+      },
+      {
+        "id": "b02:c26:1",
+        "sourceChapter": 87,
+        "candidates": [
+          {
+            "doc": "b02-3",
+            "sourceChapter": 88,
+            "unit": "第十四章 起反作用的各种原因",
+            "line": 25149,
+            "index": 1219
+          }
+        ]
+      },
+      {
+        "id": "b02:c48:0",
+        "sourceChapter": 112,
+        "candidates": [
+          {
+            "doc": "b02-3",
+            "sourceChapter": 114,
+            "unit": "第四十章 级差地租的第二形式（级差地租II）",
+            "line": 29236,
+            "index": 3189
+          }
+        ]
+      },
+      {
+        "id": "b08:c17:0",
+        "sourceChapter": 24,
+        "candidates": [
+          {
+            "doc": "b08",
+            "sourceChapter": 23,
+            "unit": "11 转折点的反思：调整和彻底转变",
+            "line": 1776,
+            "index": 783
+          }
+        ]
+      }
+    ],
+    "ambiguous": [
+      {
+        "id": "b08:c13:1",
+        "sourceChapter": 19,
+        "candidates": [
+          {
+            "doc": "b08",
+            "sourceChapter": 19,
+            "unit": "07 博弈与协同：金融资本与生产资本",
+            "line": 1178,
+            "index": 524
+          },
+          {
+            "doc": "b08",
+            "sourceChapter": 19,
+            "unit": "07 博弈与协同：金融资本与生产资本",
+            "line": 1198,
+            "index": 533
+          }
+        ]
+      }
+    ]
+  },
+  "claims": {
+    "checked": 598,
+    "corrected": 5,
+    "candidates": 2,
+    "failures": [],
+    "started": "2026-12-28T03:40:51.823Z",
+    "bundle": "/assets/index-Dl6lsi39.js",
+    "claims": 277,
+    "anchors": 597,
+    "completed": "2026-12-28T03:41:44.801Z"
+  },
+  "automatedTests": {
+    "pytest": {
+      "test_chain": 1,
+      "test_maas_ocr": 2,
+      "test_pipeline": 7,
+      "test_search": 5,
+      "test_app": 10,
+      "test_originals": 5,
+      "test_store": 12,
+      "test_tutor": 24
+    },
+    "playwright": {
+      "course": 5,
+      "interaction": 3,
+      "learning": 8,
+      "navigation": 8,
+      "reading": 5,
+      "recovery": 5,
+      "tutor": 1
+    }
+  },
+  "launch": [
+    {
+      "urls": [
+        "http://127.0.0.1:8769/",
+        "http://127.0.0.1:8769/",
+        "http://127.0.0.1:8769/"
+      ],
+      "errors": [],
+      "coldMs": 3255,
+      "bundle": "/assets/index-Dl6lsi39.js",
+      "browser": "159.0.8154.113",
+      "first": "如何读这份精华",
+      "warmMs": 1493,
+      "recovered": {
+        "doc": "ch04",
+        "index": 3,
+        "offset": 258
+      },
+      "launches": 2
+    },
+    {
+      "urls": [
+        "http://127.0.0.1:8769/",
+        "http://127.0.0.1:8769/",
+        "http://127.0.0.1:8769/"
+      ],
+      "errors": [],
+      "coldMs": 1456,
+      "bundle": "/assets/index-Dl6lsi39.js",
+      "browser": "159.0.8154.113",
+      "first": "如何读这份精华",
+      "warmMs": 1455,
+      "recovered": {
+        "doc": "ch04",
+        "index": 3,
+        "offset": 258
+      },
+      "launches": 2
+    },
+    {
+      "urls": [
+        "http://127.0.0.1:8769/",
+        "http://127.0.0.1:8769/",
+        "http://127.0.0.1:8769/"
+      ],
+      "errors": [],
+      "coldMs": 1491,
+      "bundle": "/assets/index-Dl6lsi39.js",
+      "browser": "159.0.8154.113",
+      "first": "如何读这份精华",
+      "warmMs": 1504,
+      "recovered": {
+        "doc": "ch04",
+        "index": 3,
+        "offset": 258
+      },
+      "launches": 2
+    }
+  ],
+  "metrics": {
+    "cachedChapter": {
+      "ms": [
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20
+      ],
+      "median": 20.0,
+      "maximum": 20
+    },
+    "concept": {
+      "ms": [
+        47,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        48,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        48,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20
+      ],
+      "median": 20.0,
+      "maximum": 48
+    },
+    "find": {
+      "ms": [
+        125,
+        90,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        126,
+        89,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        128,
+        100,
+        100,
+        90,
+        100,
+        100,
+        100,
+        100,
+        90,
+        100
+      ],
+      "median": 100.0,
+      "maximum": 128
+    },
+    "autosave": {
+      "ms": [
+        549,
+        502,
+        492,
+        486,
+        557,
+        498,
+        490,
+        506,
+        496,
+        479,
+        491,
+        478,
+        496,
+        491,
+        493
+      ],
+      "median": 493,
+      "maximum": 557
+    }
+  },
+  "zoom": {
+    "started": "2026-12-28T03:38:29.962Z",
+    "cases": [
+      {
+        "percent": 100,
+        "dpr": 1,
+        "width": 1472,
+        "height": 762,
+        "gap": 42,
+        "spreads": 10,
+        "columns": "2",
+        "blank": [],
+        "maxDrift": 0,
+        "worstClipPx": 0.015625,
+        "measuredGlyphs": 707,
+        "returnedTo": "本段 10 / 10"
+      },
+      {
+        "percent": 110,
+        "dpr": 1.100000023841858,
+        "width": 1298.9345703125,
+        "height": 672.6988525390625,
+        "gap": 42,
+        "spreads": 12,
+        "columns": "2",
+        "blank": [],
+        "maxDrift": 0.2802734375,
+        "worstClipPx": 0.269927978515625,
+        "measuredGlyphs": 707,
+        "returnedTo": "本段 12 / 12"
+      },
+      {
+        "percent": 125,
+        "dpr": 1.25,
+        "width": 1091.2000732421875,
+        "height": 565.4000244140625,
+        "gap": 42,
+        "spreads": 17,
+        "columns": "2",
+        "blank": [],
+        "maxDrift": 0.39990234375,
+        "worstClipPx": 0,
+        "measuredGlyphs": 707,
+        "returnedTo": "本段 17 / 17"
+      },
+      {
+        "percent": 150,
+        "dpr": 1.5,
+        "width": 837.3333740234375,
+        "height": 434.3333435058594,
+        "gap": 42,
+        "spreads": 28,
+        "columns": "2",
+        "blank": [],
+        "maxDrift": 0.001708984375,
+        "worstClipPx": 0.0103759765625,
+        "measuredGlyphs": 707,
+        "returnedTo": "本段 28 / 28"
+      },
+      {
+        "percent": 175,
+        "dpr": 1.75,
+        "width": 666,
+        "height": 340.70538330078125,
+        "gap": 42,
+        "spreads": 47,
+        "columns": "2",
+        "blank": [],
+        "maxDrift": 0,
+        "worstClipPx": 0.00897216796875,
+        "measuredGlyphs": 707,
+        "returnedTo": "本段 47 / 47"
+      },
+      {
+        "percent": 200,
+        "dpr": 2,
+        "width": 530,
+        "height": 269.5,
+        "gap": 42,
+        "spreads": 76,
+        "columns": "1",
+        "blank": [],
+        "maxDrift": 0,
+        "worstClipPx": 0.0078125,
+        "measuredGlyphs": 707,
+        "returnedTo": "本段 76 / 76"
+      }
+    ],
+    "errors": [],
+    "bundle": "/assets/index-Dl6lsi39.js",
+    "passed": true
+  },
+  "localSearch": {
+    "queries": [
+      {
+        "query": "社会必要劳动时间",
+        "mode": "hybrid",
+        "ms": 3498,
+        "hits": [
+          {
+            "doc": "ch02",
+            "title": "价值如何形成",
+            "kind": "chapter",
+            "i": 0,
+            "line": 3
+          },
+          {
+            "doc": "c21c6195963",
+            "title": "商品二因素与价值",
+            "kind": "concept",
+            "i": 3,
+            "line": 56
+          },
+          {
+            "doc": "b02-1",
+            "title": "资本论 · 第一卷",
+            "kind": "book",
+            "i": 393,
+            "line": 834
+          }
+        ]
+      },
+      {
+        "query": "社會必要勞動時間",
+        "mode": "hybrid",
+        "ms": 3424,
+        "hits": [
+          {
+            "doc": "ch02",
+            "title": "价值如何形成",
+            "kind": "chapter",
+            "i": 0,
+            "line": 3
+          },
+          {
+            "doc": "c21c6195963",
+            "title": "商品二因素与价值",
+            "kind": "concept",
+            "i": 3,
+            "line": 56
+          },
+          {
+            "doc": "b02-1",
+            "title": "资本论 · 第一卷",
+            "kind": "book",
+            "i": 393,
+            "line": 834
+          }
+        ]
+      },
+      {
+        "query": "工资为什么跟不上生产率",
+        "mode": "hybrid",
+        "ms": 3693,
+        "hits": [
+          {
+            "doc": "ch12",
+            "title": "分享条件与政策菜单",
+            "kind": "chapter",
+            "i": 0,
+            "line": 3
+          },
+          {
+            "doc": "ce52de3a654",
+            "title": "恩格斯停顿",
+            "kind": "concept",
+            "i": 6,
+            "line": 53
+          },
+          {
+            "doc": "b09",
+            "title": "技术陷阱",
+            "kind": "book",
+            "i": 1259,
+            "line": 2576
+          }
+        ]
+      },
+      {
+        "query": "工資為什麼跟不上生產率",
+        "mode": "hybrid",
+        "ms": 3691,
+        "hits": [
+          {
+            "doc": "ch12",
+            "title": "分享条件与政策菜单",
+            "kind": "chapter",
+            "i": 0,
+            "line": 3
+          },
+          {
+            "doc": "ce52de3a654",
+            "title": "恩格斯停顿",
+            "kind": "concept",
+            "i": 6,
+            "line": 53
+          },
+          {
+            "doc": "b09",
+            "title": "技术陷阱",
+            "kind": "book",
+            "i": 1259,
+            "line": 2576
+          }
+        ]
+      },
+      {
+        "query": "土地财政实质是房地产财政",
+        "mode": "hybrid",
+        "ms": 3587,
+        "hits": [
+          {
+            "doc": "ch10",
+            "title": "中国地方政府如何参与生产",
+            "kind": "chapter",
+            "i": 8,
+            "line": 19
+          },
+          {
+            "doc": "cb9221f89a9",
+            "title": "土地财政与土地金融",
+            "kind": "concept",
+            "i": 24,
+            "line": 129
+          },
+          {
+            "doc": "b07",
+            "title": "置身事内",
+            "kind": "book",
+            "i": 293,
+            "line": 646
+          }
+        ]
+      },
+      {
+        "query": "土地財政實質是房地產財政",
+        "mode": "hybrid",
+        "ms": 3381,
+        "hits": [
+          {
+            "doc": "ch10",
+            "title": "中国地方政府如何参与生产",
+            "kind": "chapter",
+            "i": 8,
+            "line": 19
+          },
+          {
+            "doc": "cb9221f89a9",
+            "title": "土地财政与土地金融",
+            "kind": "concept",
+            "i": 24,
+            "line": 129
+          },
+          {
+            "doc": "b07",
+            "title": "置身事内",
+            "kind": "book",
+            "i": 293,
+            "line": 646
+          }
+        ]
+      }
+    ],
+    "errors": [],
+    "date": "2026-12-28T03:41:47.373Z",
+    "bundle": "/assets/index-Dl6lsi39.js",
+    "cancelAndSearch": true,
+    "passed": true
+  },
+  "localModel": {
+    "modelId": "qmd-query-expansion-1.7B-q4_k_m",
+    "gpu": "vulkan",
+    "requests": [
+      {
+        "model": "qmd-query-expansion-1.7B-q4_k_m",
+        "stream": false,
+        "verifiedAuthentication": true,
+        "privateExcluded": true,
+        "removedExcluded": true,
+        "chars": 76
+      },
+      {
+        "model": "qmd-query-expansion-1.7B-q4_k_m",
+        "stream": true,
+        "verifiedAuthentication": true,
+        "privateExcluded": true,
+        "removedExcluded": true,
+        "chars": 310
+      }
+    ],
+    "errors": [],
+    "time": "2026-12-28T03:42:13.838Z",
+    "bundle": "/assets/index-Dl6lsi39.js",
+    "materials": [
+      "选中的文字选中文字",
+      "〔1〕价值如何形成出处",
+      "〔2〕商品二因素与价值出处",
+      "〔3〕资本论 · 第一卷原著",
+      "〔4〕边际效用定律出处",
+      "〔5〕资本论 · 第一卷原著",
+      "〔6〕资本论 · 第一卷原著",
+      "〔7〕自然价值出处",
+      "〔8〕交叉验证与未决问题出处",
+      "阅读进度 · 价值如何形成阅读记录",
+      "笔记学习记录"
+    ],
+    "answer": "社会必要劳动时间指社会平均的劳动熟练程度和劳动强度下制造某种使用价值所需要的劳动时间。〔3〕",
+    "references": [
+      "3\n资本论 · 第一卷 · 第一章 商品\n原著"
+    ],
+    "problems": [],
+    "persisted": true,
+    "returned": "资本论 · 第一卷",
+    "historyRestored": true,
+    "syntheticKeyRemoved": true
+  },
+  "queryCancellation": {
+    "events": [
+      {
+        "pid": 70664,
+        "action": "start"
+      },
+      {
+        "pid": 103288,
+        "action": "start"
+      },
+      {
+        "pid": 99136,
+        "action": "start"
+      }
+    ],
+    "tests": [
+      {
+        "mode": "preview",
+        "calls": [
+          "/api/tutor/context"
+        ],
+        "ms": 251,
+        "workerStopped": true
+      },
+      {
+        "mode": "search",
+        "calls": [
+          "/api/search"
+        ],
+        "ms": 262,
+        "workerStopped": true
+      },
+      {
+        "mode": "preview",
+        "calls": [
+          "/api/tutor/context"
+        ],
+        "ms": 216,
+        "workerStopped": true
+      }
+    ],
+    "errors": [],
+    "bundle": "/assets/index-Dl6lsi39.js",
+    "passed": true
+  },
+  "shutdown": {
+    "date": "2026-12-28T03:42:29.086Z",
+    "exits": [
+      {
+        "mode": "normal",
+        "ms": 674,
+        "alive": false
+      },
+      {
+        "mode": "aborted-preview-1",
+        "ms": 702,
+        "alive": false
+      },
+      {
+        "mode": "aborted-preview-2",
+        "ms": 712,
+        "alive": false
+      },
+      {
+        "mode": "aborted-preview-3",
+        "ms": 743,
+        "alive": false
+      },
+      {
+        "mode": "during-query",
+        "ms": 747,
+        "alive": false
+      },
+      {
+        "mode": "during-stream",
+        "ms": 723,
+        "alive": false
+      }
+    ],
+    "bundle": "/assets/index-Dl6lsi39.js",
+    "search": "cancelled",
+    "closedStream": true,
+    "passed": true
+  },
+  "knowledge": {
+    "started": "2026-12-28T05:48:48.928Z",
+    "reviews": [
+      {
+        "doc": "ch01",
+        "question": 1,
+        "evidence": "ch01",
+        "concepts": 5,
+        "claims": 8
+      },
+      {
+        "doc": "ch01",
+        "question": 2,
+        "evidence": "ch01",
+        "concepts": 5,
+        "claims": 8
+      },
+      {
+        "doc": "ch02",
+        "question": 1,
+        "evidence": "ch02",
+        "concepts": 3,
+        "claims": 16
+      },
+      {
+        "doc": "ch02",
+        "question": 2,
+        "evidence": "ch02",
+        "concepts": 3,
+        "claims": 16
+      },
+      {
+        "doc": "ch03",
+        "question": 1,
+        "evidence": "ch03",
+        "concepts": 5,
+        "claims": 16
+      },
+      {
+        "doc": "ch03",
+        "question": 2,
+        "evidence": "ch03",
+        "concepts": 5,
+        "claims": 16
+      },
+      {
+        "doc": "ch04",
+        "question": 1,
+        "evidence": "ch04",
+        "concepts": 3,
+        "claims": 16
+      },
+      {
+        "doc": "ch04",
+        "question": 2,
+        "evidence": "ch04",
+        "concepts": 3,
+        "claims": 16
+      },
+      {
+        "doc": "ch05",
+        "question": 1,
+        "evidence": "ch05",
+        "concepts": 4,
+        "claims": 18
+      },
+      {
+        "doc": "ch05",
+        "question": 2,
+        "evidence": "ch05",
+        "concepts": 4,
+        "claims": 18
+      },
+      {
+        "doc": "ch06",
+        "question": 1,
+        "evidence": "ch06",
+        "concepts": 2,
+        "claims": 5
+      },
+      {
+        "doc": "ch06",
+        "question": 2,
+        "evidence": "ch06",
+        "concepts": 2,
+        "claims": 5
+      },
+      {
+        "doc": "ch07",
+        "question": 1,
+        "evidence": "ch07",
+        "concepts": 5,
+        "claims": 11
+      },
+      {
+        "doc": "ch07",
+        "question": 2,
+        "evidence": "ch07",
+        "concepts": 5,
+        "claims": 11
+      },
+      {
+        "doc": "ch08",
+        "question": 1,
+        "evidence": "ch08",
+        "concepts": 3,
+        "claims": 10
+      },
+      {
+        "doc": "ch08",
+        "question": 2,
+        "evidence": "ch08",
+        "concepts": 3,
+        "claims": 10
+      },
+      {
+        "doc": "ch09",
+        "question": 1,
+        "evidence": "ch09",
+        "concepts": 11,
+        "claims": 18
+      },
+      {
+        "doc": "ch09",
+        "question": 2,
+        "evidence": "ch09",
+        "concepts": 11,
+        "claims": 18
+      },
+      {
+        "doc": "ch10",
+        "question": 1,
+        "evidence": "ch10",
+        "concepts": 7,
+        "claims": 11
+      },
+      {
+        "doc": "ch10",
+        "question": 2,
+        "evidence": "ch10",
+        "concepts": 7,
+        "claims": 11
+      },
+      {
+        "doc": "ch11",
+        "question": 1,
+        "evidence": "ch11",
+        "concepts": 8,
+        "claims": 18
+      },
+      {
+        "doc": "ch11",
+        "question": 2,
+        "evidence": "ch11",
+        "concepts": 8,
+        "claims": 18
+      },
+      {
+        "doc": "ch12",
+        "question": 1,
+        "evidence": "ch12",
+        "concepts": 10,
+        "claims": 18
+      },
+      {
+        "doc": "ch12",
+        "question": 2,
+        "evidence": "ch12",
+        "concepts": 10,
+        "claims": 18
+      },
+      {
+        "doc": "ch13",
+        "question": 1,
+        "evidence": "ch01",
+        "concepts": 5,
+        "claims": 8
+      },
+      {
+        "doc": "ch13",
+        "question": 2,
+        "evidence": "ch02",
+        "concepts": 3,
+        "claims": 16
+      },
+      {
+        "doc": "ch13",
+        "question": 3,
+        "evidence": "ch03",
+        "concepts": 5,
+        "claims": 16
+      },
+      {
+        "doc": "ch13",
+        "question": 4,
+        "evidence": "ch04",
+        "concepts": 3,
+        "claims": 16
+      },
+      {
+        "doc": "ch13",
+        "question": 5,
+        "evidence": "ch05",
+        "concepts": 4,
+        "claims": 18
+      },
+      {
+        "doc": "ch13",
+        "question": 6,
+        "evidence": "ch06",
+        "concepts": 2,
+        "claims": 5
+      },
+      {
+        "doc": "ch13",
+        "question": 7,
+        "evidence": "ch07",
+        "concepts": 5,
+        "claims": 11
+      },
+      {
+        "doc": "ch13",
+        "question": 8,
+        "evidence": "ch08",
+        "concepts": 3,
+        "claims": 10
+      },
+      {
+        "doc": "ch13",
+        "question": 9,
+        "evidence": "ch09",
+        "concepts": 11,
+        "claims": 18
+      },
+      {
+        "doc": "ch13",
+        "question": 10,
+        "evidence": "ch10",
+        "concepts": 7,
+        "claims": 11
+      },
+      {
+        "doc": "ch13",
+        "question": 11,
+        "evidence": "ch11",
+        "concepts": 8,
+        "claims": 18
+      },
+      {
+        "doc": "ch13",
+        "question": 12,
+        "evidence": "ch12",
+        "concepts": 10,
+        "claims": 18
+      }
+    ],
+    "errors": [],
+    "revision": "cdd6b025cc6ec352",
+    "bundle": "/assets/index-Dl6lsi39.js",
+    "graph": {
+      "nodes": 76,
+      "layer1": 9,
+      "layer2": 25,
+      "edges": 239,
+      "arrows": 103,
+      "bookEdges": 69,
+      "conflictEdges": 20
+    },
+    "passed": true
+  },
+  "stress": {
+    "minutes": 120,
+    "started": "2026-12-28T03:38:54.675Z",
+    "samples": [
+      {
+        "seconds": 0,
+        "step": 1,
+        "id": "b02-1",
+        "i": "6",
+        "slices": 1,
+        "pos": 580,
+        "height": 2647,
+        "jsMB": 9,
+        "domNodes": 5832,
+        "visibleBlocks": 30,
+        "p95ms": 51
+      },
+      {
+        "seconds": 301,
+        "step": 172,
+        "id": "b02-1",
+        "i": "558",
+        "slices": 7,
+        "pos": 47309,
+        "height": 49303,
+        "jsMB": 7,
+        "domNodes": 1946,
+        "visibleBlocks": 210,
+        "p95ms": 41
+      },
+      {
+        "seconds": 601,
+        "step": 343,
+        "id": "b02-1",
+        "i": "937",
+        "slices": 7,
+        "pos": 45507,
+        "height": 51845,
+        "jsMB": 8,
+        "domNodes": 2300,
+        "visibleBlocks": 210,
+        "p95ms": 41
+      },
+      {
+        "seconds": 900,
+        "step": 513,
+        "id": "b02-1",
+        "i": "1274",
+        "slices": 7,
+        "pos": 57567,
+        "height": 61400,
+        "jsMB": 8,
+        "domNodes": 2164,
+        "visibleBlocks": 210,
+        "p95ms": 40
+      },
+      {
+        "seconds": 1201,
+        "step": 684,
+        "id": "b02-1",
+        "i": "1636",
+        "slices": 7,
+        "pos": 67379,
+        "height": 76854,
+        "jsMB": 8,
+        "domNodes": 1908,
+        "visibleBlocks": 210,
+        "p95ms": 35
+      },
+      {
+        "seconds": 1500,
+        "step": 854,
+        "id": "b02-1",
+        "i": "2072",
+        "slices": 7,
+        "pos": 36373,
+        "height": 47289,
+        "jsMB": 8,
+        "domNodes": 1618,
+        "visibleBlocks": 210,
+        "p95ms": 34
+      },
+      {
+        "seconds": 1801,
+        "step": 1025,
+        "id": "b02-1",
+        "i": "2520",
+        "slices": 7,
+        "pos": 40841,
+        "height": 52832,
+        "jsMB": 9,
+        "domNodes": 2577,
+        "visibleBlocks": 210,
+        "p95ms": 32
+      },
+      {
+        "seconds": 2102,
+        "step": 1196,
+        "id": "b02-1",
+        "i": "2900",
+        "slices": 7,
+        "pos": 43976,
+        "height": 48264,
+        "jsMB": 8,
+        "domNodes": 2540,
+        "visibleBlocks": 210,
+        "p95ms": 32
+      },
+      {
+        "seconds": 2401,
+        "step": 1366,
+        "id": "b02-1",
+        "i": "3578",
+        "slices": 7,
+        "pos": 44149,
+        "height": 51318,
+        "jsMB": 8,
+        "domNodes": 2334,
+        "visibleBlocks": 210,
+        "p95ms": 32
+      },
+      {
+        "seconds": 2701,
+        "step": 1537,
+        "id": "b02-1",
+        "i": "4190",
+        "slices": 7,
+        "pos": 26887,
+        "height": 28062,
+        "jsMB": 8,
+        "domNodes": 2141,
+        "visibleBlocks": 210,
+        "p95ms": 32
+      },
+      {
+        "seconds": 3000,
+        "step": 1707,
+        "id": "b02-1",
+        "i": "5072",
+        "slices": 7,
+        "pos": 22987,
+        "height": 27611,
+        "jsMB": 8,
+        "domNodes": 1499,
+        "visibleBlocks": 210,
+        "p95ms": 38
+      },
+      {
+        "seconds": 3301,
+        "step": 1878,
+        "id": "b02-1",
+        "i": "5870",
+        "slices": 7,
+        "pos": 10587,
+        "height": 12891,
+        "jsMB": 8,
+        "domNodes": 2352,
+        "visibleBlocks": 210,
+        "p95ms": 32
+      },
+      {
+        "seconds": 3600,
+        "step": 2048,
+        "id": "b02-2",
+        "i": "190",
+        "slices": 7,
+        "pos": 24302,
+        "height": 27720,
+        "jsMB": 8,
+        "domNodes": 1366,
+        "visibleBlocks": 210,
+        "p95ms": 33
+      },
+      {
+        "seconds": 3901,
+        "step": 2219,
+        "id": "b02-2",
+        "i": "606",
+        "slices": 7,
+        "pos": 42899,
+        "height": 51882,
+        "jsMB": 7,
+        "domNodes": 1313,
+        "visibleBlocks": 210,
+        "p95ms": 41
+      },
+      {
+        "seconds": 4200,
+        "step": 2389,
+        "id": "b02-2",
+        "i": "1026",
+        "slices": 7,
+        "pos": 43685,
+        "height": 51140,
+        "jsMB": 8,
+        "domNodes": 2011,
+        "visibleBlocks": 210,
+        "p95ms": 32
+      },
+      {
+        "seconds": 4501,
+        "step": 2560,
+        "id": "b02-2",
+        "i": "1583",
+        "slices": 7,
+        "pos": 43627,
+        "height": 50210,
+        "jsMB": 9,
+        "domNodes": 2005,
+        "visibleBlocks": 210,
+        "p95ms": 33
+      },
+      {
+        "seconds": 4802,
+        "step": 2731,
+        "id": "b02-2",
+        "i": "2045",
+        "slices": 7,
+        "pos": 43662,
+        "height": 50097,
+        "jsMB": 8,
+        "domNodes": 1720,
+        "visibleBlocks": 210,
+        "p95ms": 33
+      },
+      {
+        "seconds": 5101,
+        "step": 2901,
+        "id": "b02-2",
+        "i": "2674",
+        "slices": 7,
+        "pos": 19680,
+        "height": 22403,
+        "jsMB": 8,
+        "domNodes": 2151,
+        "visibleBlocks": 210,
+        "p95ms": 32
+      },
+      {
+        "seconds": 5401,
+        "step": 3072,
+        "id": "b02-2",
+        "i": "3988",
+        "slices": 7,
+        "pos": 14294,
+        "height": 16145,
+        "jsMB": 8,
+        "domNodes": 1707,
+        "visibleBlocks": 210,
+        "p95ms": 32
+      },
+      {
+        "seconds": 5700,
+        "step": 3242,
+        "id": "b02-3",
+        "i": "652",
+        "slices": 7,
+        "pos": 29023,
+        "height": 30508,
+        "jsMB": 8,
+        "domNodes": 1507,
+        "visibleBlocks": 210,
+        "p95ms": 33
+      },
+      {
+        "seconds": 6001,
+        "step": 3413,
+        "id": "b02-3",
+        "i": "1090",
+        "slices": 7,
+        "pos": 42963,
+        "height": 46410,
+        "jsMB": 7,
+        "domNodes": 1306,
+        "visibleBlocks": 210,
+        "p95ms": 33
+      },
+      {
+        "seconds": 6302,
+        "step": 3584,
+        "id": "b02-3",
+        "i": "1434",
+        "slices": 7,
+        "pos": 63291,
+        "height": 64916,
+        "jsMB": 8,
+        "domNodes": 1765,
+        "visibleBlocks": 210,
+        "p95ms": 38
+      },
+      {
+        "seconds": 6601,
+        "step": 3754,
+        "id": "b02-3",
+        "i": "1800",
+        "slices": 7,
+        "pos": 46084,
+        "height": 50790,
+        "jsMB": 8,
+        "domNodes": 1957,
+        "visibleBlocks": 210,
+        "p95ms": 40
+      },
+      {
+        "seconds": 6901,
+        "step": 3925,
+        "id": "b02-3",
+        "i": "2252",
+        "slices": 7,
+        "pos": 42438,
+        "height": 49969,
+        "jsMB": 8,
+        "domNodes": 1755,
+        "visibleBlocks": 210,
+        "p95ms": 34
+      },
+      {
+        "seconds": 7200,
+        "step": 4095,
+        "id": "b02-3",
+        "i": "2830",
+        "slices": 7,
+        "pos": 40314,
+        "height": 44568,
+        "jsMB": 9,
+        "domNodes": 1526,
+        "visibleBlocks": 210,
+        "p95ms": 38
+      }
+    ],
+    "errors": [],
+    "steps": 4095,
+    "bundle": "/assets/index-Dl6lsi39.js",
+    "browser": "159.0.8154.113",
+    "revision": "cdd6b025cc6ec352",
+    "documents": [
+      "b02-1",
+      "b02-2",
+      "b02-3"
+    ],
+    "completed": "2026-12-28T05:38:57.364Z",
+    "lastDoc": "b02-3",
+    "lastBlock": 2830
+  },
+  "stressAnalysis": {
+    "integrity": "ok",
+    "saved": {
+      "b02-1": {
+        "percent": 100,
+        "block": 7069,
+        "offset": 0
+      },
+      "b02-2": {
+        "percent": 100,
+        "block": 4037,
+        "offset": 0
+      },
+      "b02-3": {
+        "percent": 55,
+        "block": 2830,
+        "offset": 74
+      }
+    },
+    "intervalsPerHour": 12,
+    "hourlyMedianP95ms": [
+      33.5,
+      33.0
+    ],
+    "hourlyMedianHeapMiB": [
+      8.0,
+      8.0
+    ],
+    "reopened": {
+      "bundle": "/assets/index-Dl6lsi39.js",
+      "bundleSha256": "152777e2bf86b241461e72263a04bda01e36e4dba917df992ff8845f7bbfac03",
+      "screen": {
+        "viewport": [
+          1366,
+          850
+        ],
+        "dpr": 1,
+        "doc": "b02-3",
+        "block": 2830,
+        "hash": "1f87428ff525fdb3",
+        "blockVisible": true,
+        "offset": 74,
+        "characterSha256": "ad9464da161a8d5ae3709ec94baad99de11664bfadb5d02d94caf72fa3bea203",
+        "glyphRect": [
+          429.53,
+          125,
+          20.56,
+          29
+        ],
+        "paperRect": [
+          280,
+          114,
+          1018,
+          685
+        ],
+        "visible": true,
+        "fullyInPaper": true,
+        "unobstructed": true,
+        "relativeTop": 11,
+        "meter": "本篇 55%",
+        "breadcrumb": "原著资本论第三十六章 资本主义以前的状态"
+      },
+      "matchesSavedCharacter": true,
+      "persistedAfter": {
+        "lastDoc": "b02-3",
+        "percent": 55,
+        "doc": "b02-3",
+        "block": 2830,
+        "offset": 74,
+        "dy": 11,
+        "hash": "1f87428ff525fdb3"
+      },
+      "passed": true
+    }
+  },
+  "logs": {
+    "anchors": ".runtime/anchors-1798429250459/result.json",
+    "benchmark": [
+      ".runtime/benchmark-1798429375413/report.json",
+      ".runtime/benchmark-1798429439971/report.json",
+      ".runtime/benchmark-1798429478746/report.json"
+    ],
+    "launch": [
+      ".runtime/launch-1798429367624/report.json",
+      ".runtime/launch-1798429434320/report.json",
+      ".runtime/launch-1798429472923/report.json"
+    ],
+    "zoom": ".runtime/zoom-1798429108429/report.json",
+    "knowledge": ".runtime/knowledge-1798436927440/report.json",
+    "qmd": ".runtime/qmd-1798429305889/report.json",
+    "inference": ".runtime/inference-1798429331625/ai-run.json",
+    "cancel": ".runtime/cancel-1798429344157/report.json",
+    "exit": ".runtime/exit-1798429349086/report.json",
+    "soak": ".runtime/soak-1798429134675/result.json",
+    "reopen": [
+      ".runtime/readingcheck/soak-reopen-task_99d1b57b5641/browser-evidence.json",
+      ".runtime/readingcheck/soak-reopen-task_99d1b57b5641/copy-proof.json"
+    ]
+  }
+}

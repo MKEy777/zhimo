@@ -1,0 +1,3015 @@
+{
+  "version": "2.0-capital",
+  "date": "2026-12-28T07:05:50.753229+00:00",
+  "bundle": "/assets/index-D4xhg3np.js",
+  "lexicon": {
+    "revision": "8d0dfd35d52272f8",
+    "terms": 116,
+    "books": {
+      "b02": 100,
+      "b03": 16
+    },
+    "byVolume": {
+      "b02-1": 116,
+      "b02-2": 59,
+      "b02-3": 73,
+      "b03": 50
+    },
+    "primaryVolumes": {
+      "b02-1": 45,
+      "b02-2": 25,
+      "b02-3": 30,
+      "b03": 16
+    },
+    "topics": 10,
+    "aliases": {
+      "synonyms": 10,
+      "keywords": 14,
+      "terms": 32,
+      "propositions": 1
+    },
+    "sensePairs": 4,
+    "links": 144,
+    "citations": 298,
+    "claimsWithTerms": 56,
+    "problems": []
+  },
+  "assets": [
+    {
+      "path": "assets/Graph-u2fn-u_F.js",
+      "bytes": 459857,
+      "sha256": "3378ee765bfa978ed839a722d4914ebb5e4b313f2173f41a5a45119dcec0009a"
+    },
+    {
+      "path": "assets/index-D4xhg3np.js",
+      "bytes": 482037,
+      "sha256": "e7b02665315e383cfc9addaa05723b2295762fbe478c76887c48e6a4af138b9f"
+    },
+    {
+      "path": "assets/index-ZuryNUIM.css",
+      "bytes": 53054,
+      "sha256": "63aaba253dc85f25541985b4c824162910943d80a2b5eca5611c046965743a77"
+    },
+    {
+      "path": "assets/katex-BEtMsYId.css",
+      "bytes": 24475,
+      "sha256": "28bf3d70859ef059f03fd0702353d2cdd0d2b18f89c6bcfdd43d60a910d7ad95"
+    },
+    {
+      "path": "assets/katex-HP8lGamR.js",
+      "bytes": 261313,
+      "sha256": "0b89c21cb463fd8180e300cb79a3e9e538accb78df5bdec67f0cbba4bdb7949e"
+    },
+    {
+      "path": "assets/KaTeX_AMS-Regular-BQhdFMY1.woff2",
+      "bytes": 28076,
+      "sha256": "0cdd387c9590a1a9f9794560022dbb59654a7d86f187aa0c81495ad42d3a7308"
+    },
+    {
+      "path": "assets/KaTeX_AMS-Regular-DMm9YOAa.woff",
+      "bytes": 33516,
+      "sha256": "30da91e84c893f875e252689faebdc590b2871145e8adc7f9a9d4dbd8ce0b251"
+    },
+    {
+      "path": "assets/KaTeX_AMS-Regular-DRggAlZN.ttf",
+      "bytes": 63632,
+      "sha256": "68534840bcfdd2bffb6f0e8deb48684dd01e7f04ea2813267577afb906de1d13"
+    },
+    {
+      "path": "assets/KaTeX_Caligraphic-Bold-ATXxdsX0.ttf",
+      "bytes": 12368,
+      "sha256": "07d8e303ce4fc12b4bb54f1004170dd190a1f3db45d400fe68060df3e0897268"
+    },
+    {
+      "path": "assets/KaTeX_Caligraphic-Bold-BEiXGLvX.woff",
+      "bytes": 7716,
+      "sha256": "1ae6bd7475590e97e7f145a89e09ccde322f7a6bc0b91607b1c8b8ee28290fed"
+    },
+    {
+      "path": "assets/KaTeX_Caligraphic-Bold-Dq_IR9rO.woff2",
+      "bytes": 6912,
+      "sha256": "de7701e42cf1f4cf0b766c03fb27977207eee2f4fd5d76fa82188406da43ea4c"
+    },
+    {
+      "path": "assets/KaTeX_Caligraphic-Regular-CTRA-rTL.woff",
+      "bytes": 7656,
+      "sha256": "3398dd02302557a793f2863f88e02d96ce10df2abffa07c8e9fa90775116e65c"
+    },
+    {
+      "path": "assets/KaTeX_Caligraphic-Regular-Di6jR-x-.woff2",
+      "bytes": 6908,
+      "sha256": "5d53e70ad607c2352162dec9e0923fb54ecdafaccbf604cd8dcf7d00facb989b"
+    },
+    {
+      "path": "assets/KaTeX_Caligraphic-Regular-wX97UBjC.ttf",
+      "bytes": 12344,
+      "sha256": "ed0b74372feefcbb9c0666b2e210da37b7e49fa7fbbf3eeb11db5f693dacfbb7"
+    },
+    {
+      "path": "assets/KaTeX_Fraktur-Bold-BdnERNNW.ttf",
+      "bytes": 19584,
+      "sha256": "9163df9c7122432e6495b4229fa9071cf9ae86a758ae5efc4924ec2e1a6dbce1"
+    },
+    {
+      "path": "assets/KaTeX_Fraktur-Bold-BsDP51OF.woff",
+      "bytes": 13296,
+      "sha256": "9be7ceb88004ab8ad124082246fbfcca4091e36385d4ec6ed1df67375dad50fb"
+    },
+    {
+      "path": "assets/KaTeX_Fraktur-Bold-CL6g_b3V.woff2",
+      "bytes": 11348,
+      "sha256": "74444efd593c005e3f4573b44524704c0af0a937fe911cca9e94068d0d140d3f"
+    },
+    {
+      "path": "assets/KaTeX_Fraktur-Regular-CB_wures.ttf",
+      "bytes": 19572,
+      "sha256": "1e6f9579e90e2cac37f8f60a597c436e075c114385652b7cbeb0dec0421291b3"
+    },
+    {
+      "path": "assets/KaTeX_Fraktur-Regular-CTYiF6lA.woff2",
+      "bytes": 11316,
+      "sha256": "51814d270d06ff0255dba0799994fa4d8c84d11f09951d47595f4abb1f3602dc"
+    },
+    {
+      "path": "assets/KaTeX_Fraktur-Regular-Dxdc4cR9.woff",
+      "bytes": 13208,
+      "sha256": "5e28753be717dac97f559f49bc10be9cf3c124ddcabda6659d11cb68febc6463"
+    },
+    {
+      "path": "assets/KaTeX_Main-Bold-Cx986IdX.woff2",
+      "bytes": 25324,
+      "sha256": "0f60d1b897938ec918c8ce073092411baf9438f6739465693ff18b0f9d20b021"
+    },
+    {
+      "path": "assets/KaTeX_Main-Bold-Jm3AIy58.woff",
+      "bytes": 29912,
+      "sha256": "c76c5d696297d51b9cb1639c7da4334f0e7dec81b42b11213b5e25ef671bb822"
+    },
+    {
+      "path": "assets/KaTeX_Main-Bold-waoOVXN0.ttf",
+      "bytes": 51336,
+      "sha256": "138ac28d1663b3037e9c5f52371fa5c63d8324f4a38d22cd573e6ea3a3fd0cf8"
+    },
+    {
+      "path": "assets/KaTeX_Main-BoldItalic-DxDJ3AOS.woff2",
+      "bytes": 16780,
+      "sha256": "99cd42a3c072d918f2f44984a807cf7aa16e13545fd0875fc07c6c65f99e715b"
+    },
+    {
+      "path": "assets/KaTeX_Main-BoldItalic-DzxPMmG6.ttf",
+      "bytes": 32968,
+      "sha256": "70ee1f64a20f2048c21940ef46d0144fd215baa953ca69afd1e31e98544f708f"
+    },
+    {
+      "path": "assets/KaTeX_Main-BoldItalic-SpSLRI95.woff",
+      "bytes": 19412,
+      "sha256": "a6f7ec0d846ac7ad975adb8959c37ed49b94acbc4ae436db9ce9e20287e4a64c"
+    },
+    {
+      "path": "assets/KaTeX_Main-Italic-3WenGoN9.ttf",
+      "bytes": 33580,
+      "sha256": "0d85ae7cc30f23790a7f1a58c4a112fdca8aae769b6ba11429af1d98b1b6cb3a"
+    },
+    {
+      "path": "assets/KaTeX_Main-Italic-BMLOBm91.woff",
+      "bytes": 19676,
+      "sha256": "f1d6ef86f3b11a528bd5185199bd2443ecb2b0dead96d88674b5a2c12be24bdf"
+    },
+    {
+      "path": "assets/KaTeX_Main-Italic-NWA7e6Wa.woff2",
+      "bytes": 16988,
+      "sha256": "97479ca6cce906abc961ecac96faa5f9ca2e61b8e7670d475826bcdee9a7c267"
+    },
+    {
+      "path": "assets/KaTeX_Main-Regular-B22Nviop.woff2",
+      "bytes": 26272,
+      "sha256": "c2342cd8b869e01752a9321dc17213fc40d4d04c79688c1d43f2cf316abd7866"
+    },
+    {
+      "path": "assets/KaTeX_Main-Regular-Dr94JaBh.woff",
+      "bytes": 30772,
+      "sha256": "c6368d87e8a1a3a5d337623d83d8dc4b868f242a9ad476237d6f8d1e0f168cdc"
+    },
+    {
+      "path": "assets/KaTeX_Main-Regular-ypZvNtVU.ttf",
+      "bytes": 53580,
+      "sha256": "d0332f52868370fd83ae7fa46470f90c8f2eab2fcf12bc4f88080b340c95a830"
+    },
+    {
+      "path": "assets/KaTeX_Math-BoldItalic-B3XSjfu4.ttf",
+      "bytes": 31196,
+      "sha256": "f9377ab0271cda59af24bcffbd46a4d0c8a3572ffafdbb38de2ad5ea7b0d5ee5"
+    },
+    {
+      "path": "assets/KaTeX_Math-BoldItalic-CZnvNsCZ.woff2",
+      "bytes": 16400,
+      "sha256": "dc47344dbb6cb5b655c8460d561f4df5f501b90c804ad3c6cec65fe322351ab1"
+    },
+    {
+      "path": "assets/KaTeX_Math-BoldItalic-iY-2wyZ7.woff",
+      "bytes": 18668,
+      "sha256": "850c0af5c2238497febaf5e461d880bf458c341f42f4f330f1b1ab5698b1998e"
+    },
+    {
+      "path": "assets/KaTeX_Math-Italic-DA0__PXp.woff",
+      "bytes": 18748,
+      "sha256": "8a8d244581371912b8f3f5a23e2437cb2a59cd9bcaebb0346e722c05737a2571"
+    },
+    {
+      "path": "assets/KaTeX_Math-Italic-flOr_0UB.ttf",
+      "bytes": 31308,
+      "sha256": "08ce98e51b04d58945a301e639e02b6998af29fdfd61a7b8afdd07bbfc479d4a"
+    },
+    {
+      "path": "assets/KaTeX_Math-Italic-t53AETM-.woff2",
+      "bytes": 16440,
+      "sha256": "7af58c5ec8f132a2ddde9027c6d7814decce4d3b822a11192a42a20e2e973264"
+    },
+    {
+      "path": "assets/KaTeX_SansSerif-Bold-CFMepnvq.ttf",
+      "bytes": 24504,
+      "sha256": "1ece03f79f95277d57dc7f6b435a74e1379b0d46104a8530286b60ff49369ea0"
+    },
+    {
+      "path": "assets/KaTeX_SansSerif-Bold-D1sUS0GD.woff2",
+      "bytes": 12216,
+      "sha256": "e99ae51144bf1232efcc1bfe5add36262c6866b0faab24fa75740e1b98577a62"
+    },
+    {
+      "path": "assets/KaTeX_SansSerif-Bold-DbIhKOiC.woff",
+      "bytes": 14408,
+      "sha256": "ece03cfd83e22c212cdef66feb8442d25a083beb988db3f1883f3f9738d750ba"
+    },
+    {
+      "path": "assets/KaTeX_SansSerif-Italic-C3H0VqGB.woff2",
+      "bytes": 12028,
+      "sha256": "00b26ac825e2095056396e0553b8ac26d3f8ad158c3826e28b4c45b385c4714a"
+    },
+    {
+      "path": "assets/KaTeX_SansSerif-Italic-DN2j7dab.woff",
+      "bytes": 14112,
+      "sha256": "91ee67500cc0129aa0ace3ac5c61ff1692102f0f31d02b69347fba35dcb75bf2"
+    },
+    {
+      "path": "assets/KaTeX_SansSerif-Italic-YYjJ1zSn.ttf",
+      "bytes": 22364,
+      "sha256": "3931dd81faed86ba021bb2bbdc36f5bed9a38d6b4f4077aca59b265aa1b02083"
+    },
+    {
+      "path": "assets/KaTeX_SansSerif-Regular-BNo7hRIc.ttf",
+      "bytes": 19436,
+      "sha256": "f36ea897e19f4a2e571d1e900e4e3710e438deb05a842486045ba0a3e616a4ad"
+    },
+    {
+      "path": "assets/KaTeX_SansSerif-Regular-CS6fqUqJ.woff",
+      "bytes": 12316,
+      "sha256": "11e4dc8a6471ff6d6ee561d53d10fde8f7489e798257ff449c5d37c197435605"
+    },
+    {
+      "path": "assets/KaTeX_SansSerif-Regular-DDBCnlJ7.woff2",
+      "bytes": 10344,
+      "sha256": "68e8c73ef42afd3ccec58bf0fba302cce448938e7fc020a5e31f8a952eee1342"
+    },
+    {
+      "path": "assets/KaTeX_Script-Regular-C5JkGWo-.ttf",
+      "bytes": 16648,
+      "sha256": "1c67f068fea8bb09bf099c088b1cf64bd27516a6e07f4684344873564bb66a67"
+    },
+    {
+      "path": "assets/KaTeX_Script-Regular-D3wIWfF6.woff2",
+      "bytes": 9644,
+      "sha256": "036d4e95149b69ff9bcc0cd55771efeb25ffa3947293e69acd78d5ac328c684b"
+    },
+    {
+      "path": "assets/KaTeX_Script-Regular-D5yQViql.woff",
+      "bytes": 10588,
+      "sha256": "d96cdf2b3bdd4d64a8fd5f74a4c467f123a8a73931cd435889f08ffaf9bf947a"
+    },
+    {
+      "path": "assets/KaTeX_Size1-Regular-C195tn64.woff",
+      "bytes": 6496,
+      "sha256": "c943cc986384f59e86bea5fd7dc50a9c4dfe567a7c05eb40d6790720dead97c9"
+    },
+    {
+      "path": "assets/KaTeX_Size1-Regular-Dbsnue_I.ttf",
+      "bytes": 12228,
+      "sha256": "95b6d2f1a50173bfedb8c63e1d1c99b10427d0a4df4201cb44513b226951a22b"
+    },
+    {
+      "path": "assets/KaTeX_Size1-Regular-mCD8mA8B.woff2",
+      "bytes": 5468,
+      "sha256": "6b47c40166b6dbe21a5dfca7718413f2147fd2399be1ba605d8ad39cedf25dfe"
+    },
+    {
+      "path": "assets/KaTeX_Size2-Regular-B7gKUWhC.ttf",
+      "bytes": 11508,
+      "sha256": "a6b2099fb555c60e3a0db3a08842ebf1d732c6eb4e4bf44913613bed4fc4e39b"
+    },
+    {
+      "path": "assets/KaTeX_Size2-Regular-Dy4dx90m.woff2",
+      "bytes": 5208,
+      "sha256": "d04c54219f9eaec6d4d4fd42dfb28785975a4794d6b2fc71e566b9cd6db842dd"
+    },
+    {
+      "path": "assets/KaTeX_Size2-Regular-oD1tc_U0.woff",
+      "bytes": 6188,
+      "sha256": "2014c523c3210bcc166648c4d4cc57f05b747df07a24277bf71c51e67dc79e3d"
+    },
+    {
+      "path": "assets/KaTeX_Size3-Regular-CTq5MqoE.woff",
+      "bytes": 4420,
+      "sha256": "6ab6b62e9b62dae2c00dd90f791bd10950be0ecc3490d7d6045f51c2e8fe0949"
+    },
+    {
+      "path": "assets/KaTeX_Size3-Regular-DgpXs0kz.ttf",
+      "bytes": 7588,
+      "sha256": "500e04d54f0d51666332c9d2089aa803be22aa878eca539e59fa53c6e522b082"
+    },
+    {
+      "path": "assets/KaTeX_Size3-Regular-gV2CO0n9.woff2",
+      "bytes": 3624,
+      "sha256": "73d591271b1604960cb10bb90fee021670af7297017e0e98480b332d11f51995"
+    },
+    {
+      "path": "assets/KaTeX_Size4-Regular-BF-4gkZK.woff",
+      "bytes": 5980,
+      "sha256": "99f9c6750b489c9462bf04900bd3f939df9b829339daaaaa99ef5495cdddea58"
+    },
+    {
+      "path": "assets/KaTeX_Size4-Regular-Dl5lxZxV.woff2",
+      "bytes": 4928,
+      "sha256": "a4af7d414440a1c1790825cfb700cf9cf43b0f2c4b04f0ebc523011ad9853ec0"
+    },
+    {
+      "path": "assets/KaTeX_Size4-Regular-DWFBv043.ttf",
+      "bytes": 10364,
+      "sha256": "c647367d1dd4e162468717d020e1fc0f1dc5c26ebfdffbe55261713bf88c5877"
+    },
+    {
+      "path": "assets/KaTeX_Typewriter-Regular-C0xS9mPB.woff",
+      "bytes": 16028,
+      "sha256": "e14fed02b1aba7ce9f5afd5844b5d0321b22351febc720e0de8b8723527609f7"
+    },
+    {
+      "path": "assets/KaTeX_Typewriter-Regular-CO6r4hn1.woff2",
+      "bytes": 13568,
+      "sha256": "71d517d67827787cfabdf186914cc3358eda539e37931941f2b2fd4a21f68c0b"
+    },
+    {
+      "path": "assets/KaTeX_Typewriter-Regular-D3Ib7_Hf.ttf",
+      "bytes": 27556,
+      "sha256": "f01f3e87d9c6a61c0c081ceb577abd864eb00a612f7ac1620dd6915fad2ef5aa"
+    },
+    {
+      "path": "index.html",
+      "bytes": 552,
+      "sha256": "84c1cd0e7c461e624f409fd089312001598297bde049e581c718950ffd2c4a03"
+    }
+  ],
+  "sources": [
+    {
+      "path": "lexicon/alias-policy.json",
+      "bytes": 2006,
+      "sha256": "231abf011c889aafe6bdff3c5cb215dd8baec2813a0302ac8fdce347b7f8b607"
+    },
+    {
+      "path": "lexicon/b02.json",
+      "bytes": 134229,
+      "sha256": "24844c98349f917f62d677bf38313bccf6f93b108f7e0d9089b826707fb29f08"
+    },
+    {
+      "path": "lexicon/b03.json",
+      "bytes": 21156,
+      "sha256": "9fb089c50f40557a1b406c2edd1c53892c6a047ba130fb62f37c155aaf092804"
+    },
+    {
+      "path": "backend/__init__.py",
+      "bytes": 55,
+      "sha256": "3b6309c601123eb4eb7343da17899f75b62b0bfd1a81871d15709eab1977557a"
+    },
+    {
+      "path": "backend/app.py",
+      "bytes": 12532,
+      "sha256": "90f519647817f41f38f69f66fa88cb6717151dbef3a7ee289562b1cc34f9fbc8"
+    },
+    {
+      "path": "backend/catalog.py",
+      "bytes": 25991,
+      "sha256": "f8b6bcbb10db3a3e0d3b777ec313d09ce145eee5507f80be73342986c31c1448"
+    },
+    {
+      "path": "backend/guides.py",
+      "bytes": 8539,
+      "sha256": "18a5cea67cc169a85454b07c82fc42d697ea3605d64d8da0b54c0487283288dc"
+    },
+    {
+      "path": "backend/lexicon.py",
+      "bytes": 11680,
+      "sha256": "f3cf9aa6c0c65152775eb9c22ce7bb4e1075cddbbb0e9b988933ec7149576b2e"
+    },
+    {
+      "path": "backend/originals.py",
+      "bytes": 18691,
+      "sha256": "ddaa12f6dfd70d88286c50ed3aa4a182e49309988650a5ec78a99958aad43546"
+    },
+    {
+      "path": "backend/originals_outlines.py",
+      "bytes": 16784,
+      "sha256": "f74fe3110844a92b141e2c02ab5dd9eb7cfb6c485dccff374db41d31e121736d"
+    },
+    {
+      "path": "backend/retrieval.py",
+      "bytes": 15996,
+      "sha256": "cabfc3c4a6910565d39e0f49712441a15460900db1d07b060a759a5043b7e9f4"
+    },
+    {
+      "path": "backend/store.py",
+      "bytes": 29492,
+      "sha256": "4bca06731dd8c7e72c3cd09f094cce3aee6135a6983994c43f606c9f50bdfe8d"
+    },
+    {
+      "path": "backend/tutor.py",
+      "bytes": 12850,
+      "sha256": "b6fa09fb2b7f5188bfcc3631eb47df48ded050b3f113ad84240e8b818e9b5c39"
+    },
+    {
+      "path": "backend/tutor_context.py",
+      "bytes": 9095,
+      "sha256": "f9cbb943100f92da69b0b2a7145895e0c4f4071732016e30f6f1df350cf8432e"
+    },
+    {
+      "path": "backend/tutor_stream.py",
+      "bytes": 17431,
+      "sha256": "13aa6617f0f936accd99c30ba9bb5097a7ce1ee0a507cf53134c0d34ee3b0a07"
+    },
+    {
+      "path": "backend/types.py",
+      "bytes": 1246,
+      "sha256": "84ef8872a2319c1c280bcc992bcdae58b9d7d1976d23aaef3589b8eb8e9963cd"
+    },
+    {
+      "path": "frontend/src/api.ts",
+      "bytes": 2865,
+      "sha256": "587c1eac9f3769bb7b676eded6a382150161e998e09495b8adb80f3632d733e9"
+    },
+    {
+      "path": "frontend/src/Article.tsx",
+      "bytes": 15839,
+      "sha256": "b0b9740c1cc94f1a48b2290114d648fd81782f7e4877d1aabca270a97f9dc0c4"
+    },
+    {
+      "path": "frontend/src/Course.tsx",
+      "bytes": 16543,
+      "sha256": "e9a3fca9b037b84bd993231279c590d05c006c85352d5e166f1b28c4eaaac509"
+    },
+    {
+      "path": "frontend/src/Graph.tsx",
+      "bytes": 11137,
+      "sha256": "791b12232f3eedafb9b7a1de4b45a5f9124498070b312c4db4f27c6e5c0168fd"
+    },
+    {
+      "path": "frontend/src/Knowledge.tsx",
+      "bytes": 23838,
+      "sha256": "346973ab1ee72572029014d4b7c6d496bde3fdd04b16f82d054bfad5cb9c9839"
+    },
+    {
+      "path": "frontend/src/Lookup.tsx",
+      "bytes": 17246,
+      "sha256": "c51d0b7c1f89f6e78d165ce753e642a43d57b11f843521fa257182ad836b57a5"
+    },
+    {
+      "path": "frontend/src/main.tsx",
+      "bytes": 21265,
+      "sha256": "6994488d22d3825c0501f07454de39f23fe8b7d3472c843e79cd360754d4d7c8"
+    },
+    {
+      "path": "frontend/src/model.ts",
+      "bytes": 10448,
+      "sha256": "b0cec6b85cfec1e77db95fcb9b11f6c1657d7da3acf8ad498179b2fb1cc58920"
+    },
+    {
+      "path": "frontend/src/Notes.tsx",
+      "bytes": 11646,
+      "sha256": "dcdd2176cb57e80c3ea60043ebdd5a7b867c05a0df460955d833c0e236712839"
+    },
+    {
+      "path": "frontend/src/panels.css",
+      "bytes": 20703,
+      "sha256": "f8a9a69cbb11b80df8debac9b6195acfc364a1f0aaf315d386bd213277c2d751"
+    },
+    {
+      "path": "frontend/src/ReadingPane.tsx",
+      "bytes": 20988,
+      "sha256": "602f6f8afeb9c6dbfd0e94d0474587d926d478d2d07c5009423c9d70877c9c45"
+    },
+    {
+      "path": "frontend/src/Settings.tsx",
+      "bytes": 11764,
+      "sha256": "3f0bca3810bd42fed07ba92f7426414579a751be617d7457bb5e5390b99f632d"
+    },
+    {
+      "path": "frontend/src/state.tsx",
+      "bytes": 20236,
+      "sha256": "802ee5fa357d56deed1fce4cf0d20da2cec7e6d2d2051bd49004b986086e882b"
+    },
+    {
+      "path": "frontend/src/style.css",
+      "bytes": 20242,
+      "sha256": "19ea6ffa5167ae48c847dc2720e178fd6072e7659ee389c39f4bd702e56dfc23"
+    },
+    {
+      "path": "frontend/src/TermCard.tsx",
+      "bytes": 9344,
+      "sha256": "83b0727de90a206854a331106a0162ab2f8d302dc17ca404d8ed25a1987640d4"
+    },
+    {
+      "path": "frontend/src/termMatching.ts",
+      "bytes": 9190,
+      "sha256": "10887333386c5c5ba3bf94138a1b4461297cb4b46b0270d5f0907bee075b42a2"
+    },
+    {
+      "path": "frontend/src/TermPreview.tsx",
+      "bytes": 4376,
+      "sha256": "5f6ae6af640b13835f5a0b4908329033fa7eb2638f3b39e5978c46f466cff2c3"
+    },
+    {
+      "path": "frontend/src/termReader.css",
+      "bytes": 5131,
+      "sha256": "4e946ab486b055fd3d13c32835609f838ae42b8001ab778a67a966c97b1a41c1"
+    },
+    {
+      "path": "frontend/src/text.ts",
+      "bytes": 16253,
+      "sha256": "cbe94c2f6fd6003495331d26d84ed47d566bd85a89752dc4ca7f7f87d2659452"
+    },
+    {
+      "path": "frontend/src/tutor.css",
+      "bytes": 11391,
+      "sha256": "9ccff2a6b23596f9efea98046bee232cd72665308ec57cdcd22d8ab9c3fdfe88"
+    },
+    {
+      "path": "frontend/src/Tutor.tsx",
+      "bytes": 33094,
+      "sha256": "68bb9612d864e57b2f013f44712ef37a05140a781c2bf42442aa83c6f009d8ce"
+    },
+    {
+      "path": "frontend/src/vite-env.d.ts",
+      "bytes": 38,
+      "sha256": "65996936fbb042915f7b74a200fcdde7e410f32a669b1ab9597cfaa4b0faddb5"
+    },
+    {
+      "path": "frontend/src/writes.ts",
+      "bytes": 2017,
+      "sha256": "88f1d42f0b978523ddc1f075a48826e45b1dec22d1b8fbc8b075b008bb4a0b0e"
+    }
+  ],
+  "tests": {
+    "python": {
+      "passed": 72,
+      "failed": 0,
+      "skipped": 0,
+      "evidenceFile": ".runtime/v2/python.xml"
+    },
+    "browser": {
+      "passed": 41,
+      "failed": 0,
+      "skipped": 0,
+      "evidenceFile": ".runtime/v2/browser.xml"
+    }
+  },
+  "capitalIndex": {
+    "t02-commodity": {
+      "title": "商品",
+      "locations": [
+        [
+          "b02-1",
+          415,
+          878
+        ],
+        [
+          "b02-1",
+          396,
+          840
+        ],
+        [
+          "b02-1",
+          378,
+          804
+        ]
+      ]
+    },
+    "t02-use-value": {
+      "title": "使用价值",
+      "locations": [
+        [
+          "b02-1",
+          381,
+          810
+        ],
+        [
+          "b02-1",
+          381,
+          810
+        ],
+        [
+          "b02-1",
+          381,
+          810
+        ],
+        [
+          "b02-1",
+          396,
+          840
+        ]
+      ]
+    },
+    "t02-exchange-value": {
+      "title": "交换价值",
+      "locations": [
+        [
+          "b02-1",
+          382,
+          812
+        ],
+        [
+          "b02-1",
+          383,
+          814
+        ],
+        [
+          "b02-1",
+          391,
+          830
+        ],
+        [
+          "b02-1",
+          425,
+          898
+        ]
+      ]
+    },
+    "t02-value": {
+      "title": "价值",
+      "locations": [
+        [
+          "b02-1",
+          390,
+          828
+        ],
+        [
+          "b02-1",
+          392,
+          832
+        ],
+        [
+          "b02-1",
+          416,
+          880
+        ],
+        [
+          "b02-1",
+          396,
+          840
+        ]
+      ]
+    },
+    "t02-value-substance": {
+      "title": "价值实体",
+      "locations": [
+        [
+          "b02-1",
+          393,
+          834
+        ],
+        [
+          "b02-1",
+          408,
+          864
+        ],
+        [
+          "b02-1",
+          429,
+          906
+        ]
+      ]
+    },
+    "t02-value-magnitude": {
+      "title": "价值量",
+      "locations": [
+        [
+          "b02-1",
+          394,
+          836
+        ],
+        [
+          "b02-1",
+          395,
+          838
+        ],
+        [
+          "b02-1",
+          444,
+          936
+        ]
+      ]
+    },
+    "t02-concrete-labor": {
+      "title": "具体劳动",
+      "locations": [
+        [
+          "b02-1",
+          400,
+          848
+        ],
+        [
+          "b02-1",
+          400,
+          848
+        ],
+        [
+          "b02-1",
+          404,
+          856
+        ]
+      ]
+    },
+    "t02-abstract-labor": {
+      "title": "抽象劳动",
+      "locations": [
+        [
+          "b02-1",
+          389,
+          826
+        ],
+        [
+          "b02-1",
+          413,
+          874
+        ],
+        [
+          "b02-1",
+          549,
+          1146
+        ]
+      ]
+    },
+    "t02-dual-character": {
+      "title": "劳动二重性",
+      "locations": [
+        [
+          "b02-1",
+          413,
+          874
+        ],
+        [
+          "b02-1",
+          398,
+          844
+        ]
+      ]
+    },
+    "t02-social-time": {
+      "title": "社会必要劳动时间",
+      "locations": [
+        [
+          "b02-1",
+          393,
+          834
+        ],
+        [
+          "b02-1",
+          394,
+          836
+        ],
+        [
+          "b02-1",
+          393,
+          834
+        ]
+      ]
+    },
+    "t02-individual-time": {
+      "title": "个别劳动时间",
+      "locations": [
+        [
+          "b02-1",
+          393,
+          834
+        ],
+        [
+          "b02-1",
+          394,
+          836
+        ]
+      ]
+    },
+    "t02-productivity": {
+      "title": "劳动生产力",
+      "locations": [
+        [
+          "b02-1",
+          412,
+          872
+        ],
+        [
+          "b02-1",
+          395,
+          838
+        ],
+        [
+          "b02-1",
+          395,
+          838
+        ],
+        [
+          "b02-1",
+          412,
+          872
+        ]
+      ]
+    },
+    "t02-commodity-fetishism": {
+      "title": "商品拜物教",
+      "locations": [
+        [
+          "b02-1",
+          545,
+          1138
+        ],
+        [
+          "b02-1",
+          545,
+          1138
+        ],
+        [
+          "b02-1",
+          547,
+          1142
+        ],
+        [
+          "b02-1",
+          549,
+          1146
+        ]
+      ]
+    },
+    "t02-necessary-time": {
+      "title": "必要劳动时间",
+      "locations": [
+        [
+          "b02-1",
+          1050,
+          2180
+        ],
+        [
+          "b02-1",
+          1050,
+          2180
+        ],
+        [
+          "b02-1",
+          1050,
+          2180
+        ],
+        [
+          "b02-1",
+          1051,
+          2182
+        ]
+      ]
+    },
+    "t02-money": {
+      "title": "货币",
+      "locations": [
+        [
+          "b02-1",
+          524,
+          1096
+        ],
+        [
+          "b02-1",
+          642,
+          1342
+        ],
+        [
+          "b02-1",
+          647,
+          1352
+        ]
+      ]
+    },
+    "t02-relative-value-form": {
+      "title": "相对价值形式",
+      "locations": [
+        [
+          "b02-1",
+          423,
+          894
+        ],
+        [
+          "b02-1",
+          424,
+          896
+        ]
+      ]
+    },
+    "t02-power-of-abstraction": {
+      "title": "抽象力",
+      "locations": [
+        [
+          "b02-1",
+          190,
+          396
+        ],
+        [
+          "b02-1",
+          190,
+          396
+        ]
+      ]
+    },
+    "t02-capital": {
+      "title": "资本",
+      "locations": [
+        [
+          "b02-1",
+          3676,
+          7580
+        ],
+        [
+          "b02-1",
+          860,
+          1784
+        ],
+        [
+          "b02-1",
+          3495,
+          7213
+        ]
+      ]
+    },
+    "t02-capital-formula": {
+      "title": "资本的总公式",
+      "locations": [
+        [
+          "b02-1",
+          862,
+          1788
+        ],
+        [
+          "b02-1",
+          894,
+          1852
+        ]
+      ]
+    },
+    "t02-labour-power": {
+      "title": "劳动力",
+      "locations": [
+        [
+          "b02-1",
+          899,
+          1862
+        ],
+        [
+          "b02-1",
+          903,
+          1870
+        ],
+        [
+          "b02-1",
+          903,
+          1870
+        ]
+      ]
+    },
+    "t02-labour-power-value": {
+      "title": "劳动力价值",
+      "locations": [
+        [
+          "b02-1",
+          908,
+          1880
+        ],
+        [
+          "b02-1",
+          908,
+          1880
+        ],
+        [
+          "b02-1",
+          984,
+          2039
+        ]
+      ]
+    },
+    "t02-surplus-value": {
+      "title": "剩余价值",
+      "locations": [
+        [
+          "b02-1",
+          1028,
+          2131
+        ],
+        [
+          "b02-1",
+          984,
+          2039
+        ],
+        [
+          "b02-1",
+          1051,
+          2182
+        ]
+      ]
+    },
+    "t02-constant-capital": {
+      "title": "不变资本",
+      "locations": [
+        [
+          "b02-1",
+          1029,
+          2133
+        ],
+        [
+          "b02-1",
+          1029,
+          2133
+        ]
+      ]
+    },
+    "t02-variable-capital": {
+      "title": "可变资本",
+      "locations": [
+        [
+          "b02-1",
+          1030,
+          2135
+        ],
+        [
+          "b02-1",
+          1030,
+          2135
+        ]
+      ]
+    },
+    "t02-surplus-rate": {
+      "title": "剩余价值率",
+      "locations": [
+        [
+          "b02-1",
+          1049,
+          2178
+        ],
+        [
+          "b02-1",
+          1053,
+          2186
+        ],
+        [
+          "b02-1",
+          1052,
+          2184
+        ]
+      ]
+    },
+    "t02-absolute-surplus-value": {
+      "title": "绝对剩余价值",
+      "locations": [
+        [
+          "b02-1",
+          1482,
+          3105
+        ],
+        [
+          "b02-1",
+          2278,
+          4730
+        ]
+      ]
+    },
+    "t02-relative-surplus-value": {
+      "title": "相对剩余价值",
+      "locations": [
+        [
+          "b02-1",
+          1482,
+          3105
+        ],
+        [
+          "b02-1",
+          1483,
+          3107
+        ],
+        [
+          "b02-1",
+          1631,
+          3418
+        ]
+      ]
+    },
+    "t02-organic-composition": {
+      "title": "资本有机构成",
+      "locations": [
+        [
+          "b02-1",
+          2684,
+          5591
+        ],
+        [
+          "b02-1",
+          2684,
+          5591
+        ]
+      ]
+    },
+    "t02-accumulation": {
+      "title": "资本积累",
+      "locations": [
+        [
+          "b02-1",
+          2554,
+          5326
+        ],
+        [
+          "b02-2",
+          2252,
+          19028
+        ]
+      ]
+    },
+    "t02-primitive-accumulation": {
+      "title": "原始积累",
+      "locations": [
+        [
+          "b02-1",
+          3495,
+          7213
+        ],
+        [
+          "b02-1",
+          3495,
+          7213
+        ],
+        [
+          "b02-1",
+          3500,
+          7223
+        ]
+      ]
+    },
+    "t02-relative-surplus-population": {
+      "title": "相对过剩人口",
+      "locations": [
+        [
+          "b02-1",
+          2720,
+          5663
+        ],
+        [
+          "b02-1",
+          2720,
+          5663
+        ],
+        [
+          "b02-1",
+          2747,
+          5717
+        ]
+      ]
+    },
+    "t02-wages": {
+      "title": "工资",
+      "locations": [
+        [
+          "b02-1",
+          2409,
+          5009
+        ],
+        [
+          "b02-1",
+          2421,
+          5033
+        ]
+      ]
+    },
+    "t02-surplus-labor-time": {
+      "title": "剩余劳动时间",
+      "locations": [
+        [
+          "b02-1",
+          1051,
+          2182
+        ],
+        [
+          "b02-1",
+          1051,
+          2182
+        ]
+      ]
+    },
+    "t02-working-day": {
+      "title": "工作日",
+      "locations": [
+        [
+          "b02-1",
+          1111,
+          2307
+        ],
+        [
+          "b02-1",
+          1250,
+          2633
+        ]
+      ]
+    },
+    "t02-extra-surplus-value": {
+      "title": "超额剩余价值",
+      "locations": [
+        [
+          "b02-1",
+          1486,
+          3113
+        ],
+        [
+          "b02-1",
+          1487,
+          3115
+        ]
+      ]
+    },
+    "t02-capital-circuit": {
+      "title": "资本循环",
+      "locations": [
+        [
+          "b02-2",
+          231,
+          14884
+        ],
+        [
+          "b02-2",
+          235,
+          14892
+        ],
+        [
+          "b02-2",
+          517,
+          15471
+        ]
+      ]
+    },
+    "t02-money-capital": {
+      "title": "货币资本",
+      "locations": [
+        [
+          "b02-2",
+          249,
+          14920
+        ],
+        [
+          "b02-2",
+          235,
+          14892
+        ],
+        [
+          "b02-2",
+          249,
+          14920
+        ]
+      ]
+    },
+    "t02-productive-capital": {
+      "title": "生产资本",
+      "locations": [
+        [
+          "b02-2",
+          271,
+          14964
+        ],
+        [
+          "b02-2",
+          350,
+          15127
+        ],
+        [
+          "b02-2",
+          1406,
+          17310
+        ]
+      ]
+    },
+    "t02-commodity-capital": {
+      "title": "商品资本",
+      "locations": [
+        [
+          "b02-2",
+          280,
+          14982
+        ],
+        [
+          "b02-2",
+          481,
+          15394
+        ]
+      ]
+    },
+    "t02-three-circuits": {
+      "title": "三个循环的统一",
+      "locations": [
+        [
+          "b02-2",
+          517,
+          15471
+        ],
+        [
+          "b02-2",
+          514,
+          15465
+        ]
+      ]
+    },
+    "t02-capital-turnover": {
+      "title": "资本周转",
+      "locations": [
+        [
+          "b02-2",
+          668,
+          15789
+        ],
+        [
+          "b02-2",
+          575,
+          15592
+        ],
+        [
+          "b02-2",
+          671,
+          15795
+        ]
+      ]
+    },
+    "t02-circulation-time": {
+      "title": "流通时间",
+      "locations": [
+        [
+          "b02-2",
+          575,
+          15592
+        ],
+        [
+          "b02-2",
+          582,
+          15606
+        ]
+      ]
+    },
+    "t02-fixed-capital": {
+      "title": "固定资本",
+      "locations": [
+        [
+          "b02-2",
+          675,
+          15808
+        ],
+        [
+          "b02-2",
+          678,
+          15814
+        ],
+        [
+          "b02-2",
+          682,
+          15822
+        ]
+      ]
+    },
+    "t02-circulating-capital": {
+      "title": "流动资本",
+      "locations": [
+        [
+          "b02-2",
+          696,
+          15850
+        ],
+        [
+          "b02-2",
+          694,
+          15846
+        ]
+      ]
+    },
+    "t02-pure-circulation-costs": {
+      "title": "纯粹流通费用",
+      "locations": [
+        [
+          "b02-2",
+          635,
+          15717
+        ],
+        [
+          "b02-2",
+          638,
+          15723
+        ]
+      ]
+    },
+    "t02-annual-surplus-rate": {
+      "title": "年剩余价值率",
+      "locations": [
+        [
+          "b02-2",
+          1396,
+          17290
+        ],
+        [
+          "b02-2",
+          1396,
+          17290
+        ]
+      ]
+    },
+    "t02-social-reproduction": {
+      "title": "社会总资本再生产",
+      "locations": [
+        [
+          "b02-2",
+          1783,
+          18085
+        ],
+        [
+          "b02-2",
+          1605,
+          17719
+        ],
+        [
+          "b02-2",
+          1789,
+          18097
+        ]
+      ]
+    },
+    "t02-two-departments": {
+      "title": "两大部类",
+      "locations": [
+        [
+          "b02-2",
+          1789,
+          18097
+        ],
+        [
+          "b02-2",
+          1790,
+          18099
+        ],
+        [
+          "b02-2",
+          1791,
+          18101
+        ]
+      ]
+    },
+    "t02-simple-reproduction": {
+      "title": "简单再生产",
+      "locations": [
+        [
+          "b02-2",
+          1787,
+          18093
+        ],
+        [
+          "b02-2",
+          2463,
+          19450
+        ],
+        [
+          "b02-2",
+          1810,
+          18139
+        ]
+      ]
+    },
+    "t02-expanded-reproduction": {
+      "title": "扩大再生产",
+      "locations": [
+        [
+          "b02-2",
+          2252,
+          19028
+        ],
+        [
+          "b02-2",
+          2416,
+          19356
+        ]
+      ]
+    },
+    "t02-value-and-material-replacement": {
+      "title": "价值补偿与物质补偿",
+      "locations": [
+        [
+          "b02-2",
+          1786,
+          18091
+        ]
+      ]
+    },
+    "t02-cost-price": {
+      "title": "成本价格",
+      "locations": [
+        [
+          "b02-3",
+          233,
+          23107
+        ],
+        [
+          "b02-3",
+          282,
+          23210
+        ]
+      ]
+    },
+    "t02-profit": {
+      "title": "利润",
+      "locations": [
+        [
+          "b02-3",
+          259,
+          23159
+        ],
+        [
+          "b02-3",
+          300,
+          23251
+        ]
+      ]
+    },
+    "t02-profit-rate": {
+      "title": "利润率",
+      "locations": [
+        [
+          "b02-3",
+          284,
+          23214
+        ],
+        [
+          "b02-3",
+          283,
+          23212
+        ]
+      ]
+    },
+    "t02-general-profit-rate": {
+      "title": "一般利润率",
+      "locations": [
+        [
+          "b02-3",
+          958,
+          24600
+        ],
+        [
+          "b02-3",
+          959,
+          24602
+        ]
+      ]
+    },
+    "t02-average-profit": {
+      "title": "平均利润",
+      "locations": [
+        [
+          "b02-3",
+          958,
+          24600
+        ],
+        [
+          "b02-3",
+          958,
+          24600
+        ]
+      ]
+    },
+    "t02-production-price": {
+      "title": "生产价格",
+      "locations": [
+        [
+          "b02-3",
+          958,
+          24600
+        ],
+        [
+          "b02-3",
+          957,
+          24598
+        ],
+        [
+          "b02-3",
+          1012,
+          24713
+        ]
+      ]
+    },
+    "t02-extra-profit": {
+      "title": "超额利润",
+      "locations": [
+        [
+          "b02-3",
+          1077,
+          24843
+        ],
+        [
+          "b02-3",
+          2928,
+          28696
+        ],
+        [
+          "b02-3",
+          2951,
+          28747
+        ]
+      ]
+    },
+    "t02-profit-rate-tendency": {
+      "title": "利润率趋向下降",
+      "locations": [
+        [
+          "b02-3",
+          1219,
+          25149
+        ],
+        [
+          "b02-3",
+          1219,
+          25149
+        ],
+        [
+          "b02-3",
+          1196,
+          25103
+        ],
+        [
+          "b02-3",
+          1207,
+          25125
+        ]
+      ]
+    },
+    "t02-capitalist-crisis": {
+      "title": "资本主义危机",
+      "locations": [
+        [
+          "b02-3",
+          1246,
+          25208
+        ],
+        [
+          "b02-3",
+          1251,
+          25218
+        ],
+        [
+          "b02-2",
+          775,
+          16013
+        ]
+      ]
+    },
+    "t02-commercial-capital": {
+      "title": "商业资本",
+      "locations": [
+        [
+          "b02-3",
+          1308,
+          25341
+        ],
+        [
+          "b02-3",
+          1318,
+          25361
+        ],
+        [
+          "b02-3",
+          1347,
+          25424
+        ]
+      ]
+    },
+    "t02-interest-bearing-capital": {
+      "title": "生息资本",
+      "locations": [
+        [
+          "b02-3",
+          1509,
+          25770
+        ],
+        [
+          "b02-3",
+          1509,
+          25770
+        ],
+        [
+          "b02-3",
+          1706,
+          26179
+        ]
+      ]
+    },
+    "t02-interest": {
+      "title": "利息",
+      "locations": [
+        [
+          "b02-3",
+          1510,
+          25772
+        ],
+        [
+          "b02-3",
+          1637,
+          26036
+        ]
+      ]
+    },
+    "t02-profit-of-enterprise": {
+      "title": "企业主收入",
+      "locations": [
+        [
+          "b02-3",
+          1652,
+          26066
+        ],
+        [
+          "b02-3",
+          1687,
+          26136
+        ],
+        [
+          "b02-3",
+          1649,
+          26060
+        ]
+      ]
+    },
+    "t02-credit": {
+      "title": "信用",
+      "locations": [
+        [
+          "b02-3",
+          1745,
+          26262
+        ],
+        [
+          "b02-3",
+          1754,
+          26280
+        ],
+        [
+          "b02-3",
+          1950,
+          26682
+        ],
+        [
+          "b02-3",
+          1747,
+          26266
+        ],
+        [
+          "b02-3",
+          1950,
+          26682
+        ]
+      ]
+    },
+    "t02-fictitious-capital": {
+      "title": "虚拟资本",
+      "locations": [
+        [
+          "b02-3",
+          2058,
+          26908
+        ],
+        [
+          "b02-3",
+          1747,
+          26266
+        ],
+        [
+          "b02-3",
+          2060,
+          26912
+        ]
+      ]
+    },
+    "t02-ground-rent": {
+      "title": "地租",
+      "locations": [
+        [
+          "b02-3",
+          2852,
+          28539
+        ],
+        [
+          "b02-3",
+          2853,
+          28541
+        ]
+      ]
+    },
+    "t02-landed-property": {
+      "title": "土地所有权",
+      "locations": [
+        [
+          "b02-3",
+          2851,
+          28537
+        ],
+        [
+          "b02-3",
+          2852,
+          28539
+        ]
+      ]
+    },
+    "t02-differential-rent": {
+      "title": "级差地租",
+      "locations": [
+        [
+          "b02-3",
+          3189,
+          29236
+        ],
+        [
+          "b02-3",
+          2951,
+          28747
+        ],
+        [
+          "b02-3",
+          3189,
+          29236
+        ]
+      ]
+    },
+    "t02-absolute-rent": {
+      "title": "绝对地租",
+      "locations": [
+        [
+          "b02-3",
+          4680,
+          32263
+        ],
+        [
+          "b02-3",
+          4680,
+          32263
+        ],
+        [
+          "b02-3",
+          4684,
+          32271
+        ]
+      ]
+    },
+    "t02-trinity-formula": {
+      "title": "三位一体公式",
+      "locations": [
+        [
+          "b02-3",
+          4802,
+          32524
+        ],
+        [
+          "b02-3",
+          4844,
+          32613
+        ]
+      ]
+    },
+    "t02-distribution-relations": {
+      "title": "分配关系",
+      "locations": [
+        [
+          "b02-3",
+          4955,
+          32845
+        ],
+        [
+          "b02-3",
+          4952,
+          32839
+        ]
+      ]
+    },
+    "t02-equivalent-form": {
+      "title": "等价形式",
+      "locations": [
+        [
+          "b02-1",
+          450,
+          948
+        ],
+        [
+          "b02-1",
+          423,
+          894
+        ]
+      ]
+    },
+    "t02-universal-equivalent": {
+      "title": "一般等价物",
+      "locations": [
+        [
+          "b02-1",
+          612,
+          1277
+        ],
+        [
+          "b02-1",
+          612,
+          1277
+        ]
+      ]
+    },
+    "t02-measure-of-value": {
+      "title": "价值尺度",
+      "locations": [
+        [
+          "b02-1",
+          642,
+          1342
+        ],
+        [
+          "b02-1",
+          647,
+          1352
+        ]
+      ]
+    },
+    "t02-price-standard": {
+      "title": "价格标准",
+      "locations": [
+        [
+          "b02-1",
+          647,
+          1352
+        ],
+        [
+          "b02-1",
+          647,
+          1352
+        ]
+      ]
+    },
+    "t02-price": {
+      "title": "价格",
+      "locations": [
+        [
+          "b02-1",
+          657,
+          1372
+        ],
+        [
+          "b02-1",
+          658,
+          1374
+        ]
+      ]
+    },
+    "t02-simple-circulation": {
+      "title": "简单商品流通",
+      "locations": [
+        [
+          "b02-1",
+          842,
+          1748
+        ],
+        [
+          "b02-1",
+          838,
+          1740
+        ]
+      ]
+    },
+    "t02-medium-of-circulation": {
+      "title": "流通手段",
+      "locations": [
+        [
+          "b02-1",
+          690,
+          1438
+        ],
+        [
+          "b02-1",
+          696,
+          1450
+        ]
+      ]
+    },
+    "t02-hoard": {
+      "title": "贮藏货币",
+      "locations": [
+        [
+          "b02-1",
+          744,
+          1546
+        ],
+        [
+          "b02-1",
+          746,
+          1550
+        ]
+      ]
+    },
+    "t02-means-of-payment": {
+      "title": "支付手段",
+      "locations": [
+        [
+          "b02-1",
+          750,
+          1558
+        ],
+        [
+          "b02-1",
+          750,
+          1558
+        ]
+      ]
+    },
+    "t02-world-money": {
+      "title": "世界货币",
+      "locations": [
+        [
+          "b02-1",
+          775,
+          1608
+        ],
+        [
+          "b02-1",
+          775,
+          1608
+        ]
+      ]
+    },
+    "t02-money-circuit": {
+      "title": "货币资本循环",
+      "locations": [
+        [
+          "b02-2",
+          235,
+          14892
+        ],
+        [
+          "b02-2",
+          291,
+          15004
+        ]
+      ]
+    },
+    "t02-productive-circuit": {
+      "title": "生产资本循环",
+      "locations": [
+        [
+          "b02-2",
+          350,
+          15127
+        ],
+        [
+          "b02-2",
+          350,
+          15127
+        ]
+      ]
+    },
+    "t02-commodity-circuit": {
+      "title": "商品资本循环",
+      "locations": [
+        [
+          "b02-2",
+          499,
+          15430
+        ],
+        [
+          "b02-2",
+          431,
+          15294
+        ]
+      ]
+    },
+    "t02-production-time": {
+      "title": "生产时间",
+      "locations": [
+        [
+          "b02-2",
+          576,
+          15594
+        ],
+        [
+          "b02-2",
+          1005,
+          16493
+        ]
+      ]
+    },
+    "t02-working-period": {
+      "title": "劳动期间",
+      "locations": [
+        [
+          "b02-2",
+          975,
+          16428
+        ],
+        [
+          "b02-2",
+          975,
+          16428
+        ]
+      ]
+    },
+    "t02-transport-cost": {
+      "title": "运输费用",
+      "locations": [
+        [
+          "b02-2",
+          638,
+          15723
+        ],
+        [
+          "b02-2",
+          641,
+          15729
+        ]
+      ]
+    },
+    "t02-renewal-cycle": {
+      "title": "固定资本更新周期",
+      "locations": [
+        [
+          "b02-2",
+          775,
+          16013
+        ],
+        [
+          "b02-2",
+          775,
+          16013
+        ]
+      ]
+    },
+    "t02-department-one": {
+      "title": "第一部类",
+      "locations": [
+        [
+          "b02-2",
+          1790,
+          18099
+        ],
+        [
+          "b02-2",
+          1789,
+          18097
+        ]
+      ]
+    },
+    "t02-department-two": {
+      "title": "第二部类",
+      "locations": [
+        [
+          "b02-2",
+          1791,
+          18101
+        ],
+        [
+          "b02-2",
+          2463,
+          19450
+        ]
+      ]
+    },
+    "t02-market-value": {
+      "title": "市场价值",
+      "locations": [
+        [
+          "b02-3",
+          1033,
+          24755
+        ],
+        [
+          "b02-3",
+          1031,
+          24751
+        ]
+      ]
+    },
+    "t02-market-price": {
+      "title": "市场价格",
+      "locations": [
+        [
+          "b02-3",
+          1033,
+          24755
+        ],
+        [
+          "b02-3",
+          1025,
+          24739
+        ]
+      ]
+    },
+    "t02-commercial-profit": {
+      "title": "商业利润",
+      "locations": [
+        [
+          "b02-3",
+          1355,
+          25440
+        ],
+        [
+          "b02-3",
+          1348,
+          25426
+        ]
+      ]
+    },
+    "t02-joint-stock-company": {
+      "title": "股份公司",
+      "locations": [
+        [
+          "b02-3",
+          1954,
+          26690
+        ],
+        [
+          "b02-3",
+          1687,
+          26136
+        ]
+      ]
+    },
+    "t02-income-capitalization": {
+      "title": "收入资本化",
+      "locations": [
+        [
+          "b02-3",
+          2058,
+          26908
+        ],
+        [
+          "b02-3",
+          2058,
+          26908
+        ]
+      ]
+    },
+    "t02-differential-rent-one": {
+      "title": "级差地租Ⅰ",
+      "locations": [
+        [
+          "b02-3",
+          3194,
+          29246
+        ],
+        [
+          "b02-3",
+          3189,
+          29236
+        ]
+      ]
+    },
+    "t02-differential-rent-two": {
+      "title": "级差地租Ⅱ",
+      "locations": [
+        [
+          "b02-3",
+          4630,
+          32158
+        ],
+        [
+          "b02-3",
+          3201,
+          29260
+        ]
+      ]
+    },
+    "t02-production-relations": {
+      "title": "生产关系",
+      "locations": [
+        [
+          "b02-3",
+          4955,
+          32845
+        ],
+        [
+          "b02-3",
+          4955,
+          32845
+        ]
+      ]
+    },
+    "t02-three-classes": {
+      "title": "三大阶级",
+      "locations": [
+        [
+          "b02-3",
+          4975,
+          32890
+        ],
+        [
+          "b02-3",
+          4976,
+          32892
+        ]
+      ]
+    }
+  },
+  "distinctCapitalQuotes": 224,
+  "knowledge": {
+    "started": "2026-12-28T07:03:55.777Z",
+    "reviews": [
+      {
+        "doc": "ch01",
+        "question": 1,
+        "evidence": "ch01",
+        "concepts": 5,
+        "claims": 8
+      },
+      {
+        "doc": "ch01",
+        "question": 2,
+        "evidence": "ch01",
+        "concepts": 5,
+        "claims": 8
+      },
+      {
+        "doc": "ch02",
+        "question": 1,
+        "evidence": "ch02",
+        "concepts": 3,
+        "claims": 16
+      },
+      {
+        "doc": "ch02",
+        "question": 2,
+        "evidence": "ch02",
+        "concepts": 3,
+        "claims": 16
+      },
+      {
+        "doc": "ch03",
+        "question": 1,
+        "evidence": "ch03",
+        "concepts": 5,
+        "claims": 16
+      },
+      {
+        "doc": "ch03",
+        "question": 2,
+        "evidence": "ch03",
+        "concepts": 5,
+        "claims": 16
+      },
+      {
+        "doc": "ch04",
+        "question": 1,
+        "evidence": "ch04",
+        "concepts": 3,
+        "claims": 16
+      },
+      {
+        "doc": "ch04",
+        "question": 2,
+        "evidence": "ch04",
+        "concepts": 3,
+        "claims": 16
+      },
+      {
+        "doc": "ch05",
+        "question": 1,
+        "evidence": "ch05",
+        "concepts": 4,
+        "claims": 18
+      },
+      {
+        "doc": "ch05",
+        "question": 2,
+        "evidence": "ch05",
+        "concepts": 4,
+        "claims": 18
+      },
+      {
+        "doc": "ch06",
+        "question": 1,
+        "evidence": "ch06",
+        "concepts": 2,
+        "claims": 5
+      },
+      {
+        "doc": "ch06",
+        "question": 2,
+        "evidence": "ch06",
+        "concepts": 2,
+        "claims": 5
+      },
+      {
+        "doc": "ch07",
+        "question": 1,
+        "evidence": "ch07",
+        "concepts": 5,
+        "claims": 11
+      },
+      {
+        "doc": "ch07",
+        "question": 2,
+        "evidence": "ch07",
+        "concepts": 5,
+        "claims": 11
+      },
+      {
+        "doc": "ch08",
+        "question": 1,
+        "evidence": "ch08",
+        "concepts": 3,
+        "claims": 10
+      },
+      {
+        "doc": "ch08",
+        "question": 2,
+        "evidence": "ch08",
+        "concepts": 3,
+        "claims": 10
+      },
+      {
+        "doc": "ch09",
+        "question": 1,
+        "evidence": "ch09",
+        "concepts": 11,
+        "claims": 18
+      },
+      {
+        "doc": "ch09",
+        "question": 2,
+        "evidence": "ch09",
+        "concepts": 11,
+        "claims": 18
+      },
+      {
+        "doc": "ch10",
+        "question": 1,
+        "evidence": "ch10",
+        "concepts": 7,
+        "claims": 11
+      },
+      {
+        "doc": "ch10",
+        "question": 2,
+        "evidence": "ch10",
+        "concepts": 7,
+        "claims": 11
+      },
+      {
+        "doc": "ch11",
+        "question": 1,
+        "evidence": "ch11",
+        "concepts": 8,
+        "claims": 18
+      },
+      {
+        "doc": "ch11",
+        "question": 2,
+        "evidence": "ch11",
+        "concepts": 8,
+        "claims": 18
+      },
+      {
+        "doc": "ch12",
+        "question": 1,
+        "evidence": "ch12",
+        "concepts": 10,
+        "claims": 18
+      },
+      {
+        "doc": "ch12",
+        "question": 2,
+        "evidence": "ch12",
+        "concepts": 10,
+        "claims": 18
+      },
+      {
+        "doc": "ch13",
+        "question": 1,
+        "evidence": "ch01",
+        "concepts": 5,
+        "claims": 8
+      },
+      {
+        "doc": "ch13",
+        "question": 2,
+        "evidence": "ch02",
+        "concepts": 3,
+        "claims": 16
+      },
+      {
+        "doc": "ch13",
+        "question": 3,
+        "evidence": "ch03",
+        "concepts": 5,
+        "claims": 16
+      },
+      {
+        "doc": "ch13",
+        "question": 4,
+        "evidence": "ch04",
+        "concepts": 3,
+        "claims": 16
+      },
+      {
+        "doc": "ch13",
+        "question": 5,
+        "evidence": "ch05",
+        "concepts": 4,
+        "claims": 18
+      },
+      {
+        "doc": "ch13",
+        "question": 6,
+        "evidence": "ch06",
+        "concepts": 2,
+        "claims": 5
+      },
+      {
+        "doc": "ch13",
+        "question": 7,
+        "evidence": "ch07",
+        "concepts": 5,
+        "claims": 11
+      },
+      {
+        "doc": "ch13",
+        "question": 8,
+        "evidence": "ch08",
+        "concepts": 3,
+        "claims": 10
+      },
+      {
+        "doc": "ch13",
+        "question": 9,
+        "evidence": "ch09",
+        "concepts": 11,
+        "claims": 18
+      },
+      {
+        "doc": "ch13",
+        "question": 10,
+        "evidence": "ch10",
+        "concepts": 7,
+        "claims": 11
+      },
+      {
+        "doc": "ch13",
+        "question": 11,
+        "evidence": "ch11",
+        "concepts": 8,
+        "claims": 18
+      },
+      {
+        "doc": "ch13",
+        "question": 12,
+        "evidence": "ch12",
+        "concepts": 10,
+        "claims": 18
+      }
+    ],
+    "errors": [],
+    "revision": "8d0dfd35d52272f8",
+    "bundle": "/assets/index-D4xhg3np.js",
+    "graph": {
+      "nodes": 76,
+      "layer1": 9,
+      "layer2": 25,
+      "edges": 239,
+      "arrows": 103,
+      "bookEdges": 69,
+      "conflictEdges": 20
+    },
+    "passed": true,
+    "evidenceFile": ".runtime/knowledge-1798441433523/report.json"
+  },
+  "claims": {
+    "checked": 598,
+    "corrected": 5,
+    "candidates": 2,
+    "failures": [],
+    "started": "2026-12-28T07:04:34.325Z",
+    "bundle": "/assets/index-D4xhg3np.js",
+    "claims": 277,
+    "anchors": 597,
+    "completed": "2026-12-28T07:05:37.928Z",
+    "evidenceFile": ".runtime/anchors-1798441472440/result.json"
+  },
+  "localSearch": {
+    "queries": [
+      {
+        "query": "社会必要劳动时间",
+        "mode": "hybrid",
+        "ms": 7687,
+        "hits": [
+          {
+            "doc": "t02-social-time",
+            "title": "社会必要劳动时间",
+            "kind": "term",
+            "i": 0,
+            "line": 1
+          },
+          {
+            "doc": "ch02",
+            "title": "价值如何形成",
+            "kind": "chapter",
+            "i": 0,
+            "line": 3
+          },
+          {
+            "doc": "c21c6195963",
+            "title": "商品二因素与价值",
+            "kind": "concept",
+            "i": 3,
+            "line": 56
+          },
+          {
+            "doc": "b02-1",
+            "title": "资本论 · 第一卷",
+            "kind": "book",
+            "i": 393,
+            "line": 834
+          }
+        ]
+      },
+      {
+        "query": "社會必要勞動時間",
+        "mode": "hybrid",
+        "ms": 5610,
+        "hits": [
+          {
+            "doc": "t02-social-time",
+            "title": "社会必要劳动时间",
+            "kind": "term",
+            "i": 0,
+            "line": 1
+          },
+          {
+            "doc": "ch02",
+            "title": "价值如何形成",
+            "kind": "chapter",
+            "i": 0,
+            "line": 3
+          },
+          {
+            "doc": "c21c6195963",
+            "title": "商品二因素与价值",
+            "kind": "concept",
+            "i": 3,
+            "line": 56
+          },
+          {
+            "doc": "b02-1",
+            "title": "资本论 · 第一卷",
+            "kind": "book",
+            "i": 393,
+            "line": 834
+          }
+        ]
+      },
+      {
+        "query": "工资为什么跟不上生产率",
+        "mode": "hybrid",
+        "ms": 5920,
+        "hits": [
+          {
+            "doc": "ch12",
+            "title": "分享条件与政策菜单",
+            "kind": "chapter",
+            "i": 0,
+            "line": 3
+          },
+          {
+            "doc": "ce52de3a654",
+            "title": "恩格斯停顿",
+            "kind": "concept",
+            "i": 6,
+            "line": 53
+          },
+          {
+            "doc": "b09",
+            "title": "技术陷阱",
+            "kind": "book",
+            "i": 1259,
+            "line": 2576
+          },
+          {
+            "doc": "b02-3",
+            "title": "资本论 · 第三卷",
+            "kind": "book",
+            "i": 4802,
+            "line": 32524
+          }
+        ]
+      },
+      {
+        "query": "工資為什麼跟不上生產率",
+        "mode": "hybrid",
+        "ms": 5995,
+        "hits": [
+          {
+            "doc": "ch12",
+            "title": "分享条件与政策菜单",
+            "kind": "chapter",
+            "i": 0,
+            "line": 3
+          },
+          {
+            "doc": "ce52de3a654",
+            "title": "恩格斯停顿",
+            "kind": "concept",
+            "i": 6,
+            "line": 53
+          },
+          {
+            "doc": "b09",
+            "title": "技术陷阱",
+            "kind": "book",
+            "i": 1259,
+            "line": 2576
+          },
+          {
+            "doc": "b02-3",
+            "title": "资本论 · 第三卷",
+            "kind": "book",
+            "i": 4802,
+            "line": 32524
+          }
+        ]
+      },
+      {
+        "query": "土地财政实质是房地产财政",
+        "mode": "hybrid",
+        "ms": 5956,
+        "hits": [
+          {
+            "doc": "ch10",
+            "title": "中国地方政府如何参与生产",
+            "kind": "chapter",
+            "i": 8,
+            "line": 19
+          },
+          {
+            "doc": "cb9221f89a9",
+            "title": "土地财政与土地金融",
+            "kind": "concept",
+            "i": 24,
+            "line": 129
+          },
+          {
+            "doc": "b07",
+            "title": "置身事内",
+            "kind": "book",
+            "i": 293,
+            "line": 646
+          },
+          {
+            "doc": "map2",
+            "title": "资本、分配与危机",
+            "kind": "map",
+            "i": 3,
+            "line": 48
+          }
+        ]
+      },
+      {
+        "query": "土地財政實質是房地產財政",
+        "mode": "hybrid",
+        "ms": 4489,
+        "hits": [
+          {
+            "doc": "ch10",
+            "title": "中国地方政府如何参与生产",
+            "kind": "chapter",
+            "i": 8,
+            "line": 19
+          },
+          {
+            "doc": "cb9221f89a9",
+            "title": "土地财政与土地金融",
+            "kind": "concept",
+            "i": 24,
+            "line": 129
+          },
+          {
+            "doc": "b07",
+            "title": "置身事内",
+            "kind": "book",
+            "i": 293,
+            "line": 646
+          },
+          {
+            "doc": "map2",
+            "title": "资本、分配与危机",
+            "kind": "map",
+            "i": 3,
+            "line": 48
+          }
+        ]
+      }
+    ],
+    "errors": [],
+    "date": "2026-12-28T07:03:48.656Z",
+    "bundle": "/assets/index-D4xhg3np.js",
+    "cancelAndSearch": true,
+    "passed": true,
+    "evidenceFile": ".runtime/qmd-1798441426704/report.json"
+  },
+  "citations": {
+    "started": "2026-12-28T07:03:29.739Z",
+    "entries": 116,
+    "expected": 298,
+    "checked": 298,
+    "failures": [],
+    "revision": "8d0dfd35d52272f8",
+    "bundle": "/assets/index-D4xhg3np.js",
+    "completed": "2026-12-28T07:03:50.937Z",
+    "evidenceFile": ".runtime/terms-1798441408123/sources.json"
+  },
+  "reading": {
+    "started": "2026-12-28T07:03:54.470Z",
+    "samples": [
+      {
+        "doc": "b02-1",
+        "i": 990,
+        "mode": "scroll",
+        "initial": {
+          "inView": true,
+          "y": 45,
+          "first": "989",
+          "last": "990",
+          "x": 0,
+          "width": 1312,
+          "total": 1312
+        },
+        "before": [
+          990,
+          960,
+          930,
+          1020
+        ],
+        "target": {
+          "index": 14,
+          "id": "t02-concrete-labor",
+          "label": "有用劳动"
+        },
+        "nearby": {
+          "i": 989,
+          "offset": 45
+        },
+        "returned": {
+          "inView": true,
+          "y": 45,
+          "first": "989",
+          "last": "990",
+          "x": 0,
+          "width": 1312,
+          "total": 1312
+        }
+      },
+      {
+        "doc": "b02-2",
+        "i": 2273,
+        "mode": "single",
+        "initial": {
+          "inView": true,
+          "y": 178,
+          "first": "2272",
+          "last": "2274",
+          "x": 9624,
+          "width": 760,
+          "total": 11988
+        },
+        "before": [
+          2250,
+          2190,
+          2220,
+          2280
+        ],
+        "target": {
+          "index": 39,
+          "id": "t02-surplus-value",
+          "label": "剩余价值"
+        },
+        "nearby": {
+          "i": 2272,
+          "offset": 5
+        },
+        "returned": {
+          "inView": true,
+          "y": 524,
+          "first": "2269",
+          "last": "2272",
+          "x": 8020,
+          "width": 760,
+          "total": 11988
+        }
+      },
+      {
+        "doc": "b02-3",
+        "i": 3342,
+        "mode": "double",
+        "initial": {
+          "inView": true,
+          "y": 490,
+          "first": "3341",
+          "last": "3343",
+          "x": 2580,
+          "width": 1248,
+          "total": 8988
+        },
+        "before": [
+          3330,
+          3270,
+          3300,
+          3360
+        ],
+        "target": {
+          "index": 0,
+          "id": "t02-constant-capital",
+          "label": "不变资本"
+        },
+        "nearby": {
+          "i": 3342,
+          "offset": 20
+        },
+        "returned": {
+          "inView": true,
+          "y": 490,
+          "first": "3341",
+          "last": "3343",
+          "x": 2580,
+          "width": 1248,
+          "total": 8988
+        }
+      }
+    ],
+    "errors": [],
+    "revision": "8d0dfd35d52272f8",
+    "terms": 100,
+    "bundle": "/assets/index-D4xhg3np.js",
+    "passed": true,
+    "evidenceFile": ".runtime/capital-1798441432329/result.json"
+  },
+  "performance": {
+    "browser": "159.0.8154.113",
+    "date": "2026-12-28T07:05:40.830Z",
+    "errors": [],
+    "timings": {
+      "cachedChapter": [
+        15,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20
+      ],
+      "concept": [
+        60,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20
+      ],
+      "find": [
+        128,
+        90,
+        100,
+        100,
+        90,
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "autosave": [
+        491,
+        490,
+        486,
+        492,
+        485
+      ]
+    },
+    "bundle": "/assets/index-D4xhg3np.js",
+    "revision": "8d0dfd35d52272f8",
+    "evidenceFile": ".runtime/benchmark-1798441539232/report.json"
+  }
+}
