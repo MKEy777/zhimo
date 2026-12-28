@@ -11,10 +11,10 @@ export function configured(model?: ModelInfo) {
   } catch { return false }
 }
 
-async function request(path: string, options: RequestInit) {
+export async function request(path: string, options: RequestInit = {}) {
   const headers = new Headers(options.headers)
   headers.set('X-Zhimo', 'studio')
-  if (options.body) headers.set('Content-Type', 'application/json')
+  if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
   const response = await fetch(path, { ...options, headers, credentials: 'same-origin' })
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { error?: string } | null
@@ -28,7 +28,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   return response.json() as Promise<T>
 }
 
-export function change<T>(path: string, method: 'POST' | 'PUT', data: unknown, options: RequestInit = {}) {
+export function change<T>(path: string, method: 'POST' | 'PUT' | 'PATCH', data: unknown, options: RequestInit = {}) {
   return api<T>(path, { ...options, method, body: JSON.stringify(data) })
 }
 

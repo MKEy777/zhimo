@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, BookOpen, ChevronRight, List, Network, Search, X
 import type { Citation, Concept, ReaderGroup } from '../shared/types'
 import { api, groupApi, messageOf } from './api'
 import type { SourcePage } from '../shared/types'
+import { SourceImage } from './source-image'
 import { Dialog, Trouble } from './ui'
 
 const ConceptGraph = lazy(() => import('./graph'))
@@ -165,6 +166,7 @@ export function ConceptIndex({ group, initial, onClose, onSource, onJump, places
 export function SourceView({ group, citation, fromLookup, onClose }: { group: ReaderGroup; citation: Citation; fromLookup: boolean; onClose: () => void }) {
   const [at, setAt] = useState(citation.block)
   const [pages, setPages] = useState<SourcePage[]>([])
+  const [image, setImage] = useState<number>()
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [retry, setRetry] = useState(0)
@@ -220,7 +222,9 @@ export function SourceView({ group, citation, fromLookup, onClose }: { group: Re
       <div className="source-paper"><p className="eyebrow">{book?.author || '原著'}</p><h3>{page?.title || citation.label}</h3>
         {first > 0 && <button className="quiet source-more" disabled={loading} onClick={loadEarlier}>加载上文</button>}
         {ordered.map(([index, block]) => <div key={index} data-source-block={index} className={`source-block${citation.block === index ? ' source-target' : ''}`}>
-          {block.label && <small>{block.label}</small>}<p>{textAt(index, block.text)}</p>
+          {(block.label || block.page || block.ocr) && <small>{[block.label, block.page && `第 ${block.page} 页`, block.ocr && 'OCR 识别'].filter(Boolean).join(' · ')}</small>}
+          <p>{textAt(index, block.text)}</p>
+          {block.page && <button className="quiet" onClick={() => setImage(block.page)}>看原页</button>}
         </div>)}
         {page && end < page.total && <button className="quiet source-more" disabled={loading} onClick={() => setAt(end)}>加载下文</button>}
         {loading && <p className="subtle" role="status">正在读取原文…</p>}
@@ -228,5 +232,6 @@ export function SourceView({ group, citation, fromLookup, onClose }: { group: Re
       </div>
     </div>
     <footer className="source-footer"><button className="quiet" onClick={onClose}><ArrowLeft size={16} />返回{fromLookup ? '查阅' : '读本'}</button>{page && <small>原文第 {citation.block + 1} 段 / {page.total} 段</small>}</footer>
+    {image !== undefined && <SourceImage id={group.id} bookId={citation.bookId} page={image} onClose={() => setImage(undefined)} />}
   </Dialog>
 }

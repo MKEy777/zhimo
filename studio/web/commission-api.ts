@@ -1,0 +1,105 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Commission, CommissionAction } from '../shared/commission'
+import { api, change, request } from './api'
+
+const path = '/api/commissions'
+export const commissionApi = (id: string) => `${path}/${encodeURIComponent(id)}`
+
+export function createCommission(question: string, title: string) {
+  return change<Commission>(path, 'POST', { title: title.trim() || undefined, question: question.trim() || undefined })
+}
+
+export function sendCommissionAction(commission: Commission, action: CommissionAction) {
+  return change<Commission | { ok: true }>(`${commissionApi(commission.id)}/actions`, 'POST',
+    { ...action, revision: commission.revision, operationId: crypto.randomUUID() })
+}
+
+export function uploadManuscript(id: string, file: File, replace?: string) {
+  const location = `${commissionApi(id)}/books${replace ? `?replace=${encodeURIComponent(replace)}` : ''}`
+  return api<Commission>(location, {
+    method: 'POST', body: file,
+    headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) },
+  })
+}
+
+async function stream(signal: AbortSignal, receive: (items: Commission[]) => void) {
+  const result = await request(`${path}/events`, { signal, headers: { Accept: 'text/event-stream' } })
+  if (!result.body || !result.headers.get('content-type')?.includes('text/event-stream')) return
+  const reader = result.body.pipeThrough(new TextDecoderStream()).getReader()
+  try {
+    let pending = ''
+    while (!signal.aborted) {
+      const packet = await reader.read()
+      if (packet.done) return
+      pending += packet.value
+      const frames = pending.split(/\r?\n\r?\n/)
+      pending = frames.pop() ?? ''
+      for (const frame of frames) {
+        const value = frame.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n')
+        if (value) receive(JSON.parse(value) as Commission[])
+      }
+    }
+  } finally {
+    void reader.cancel().catch(() => undefined)
+    reader.releaseLock()
+  }
+}
+
+export function useCommissions(enabled: boolean, onPublish: (items: Commission[]) => void) {
+  const [items, setItems] = useState<Commission[]>([])
+  const [loaded, setLoaded] = useState(false)
+  const [issue, setIssue] = useState('')
+  const current = useRef<Commission[]>([])
+  const epoch = useRef(0)
+  const initialized = useRef(false)
+  const showPublished = useRef(onPublish)
+  showPublished.current = onPublish
+  const sync = useCallback((next: Commission[]) => {
+    const old = current.current
+    const byId = new Map(old.map(item => [item.id, item]))
+    const merged = next.map(item => {
+      const held = byId.get(item.id)
+      return held && held.revision > item.revision ? held : item
+    })
+    current.current = merged
+    epoch.current++
+    setItems(merged)
+    if (initialized.current) {
+      const published = merged.filter(item => item.status === 'published' && byId.get(item.id)?.status !== 'published')
+      if (published.length) showPublished.current(published)
+    }
+    initialized.current = true
+    setLoaded(true)
+    setIssue('')
+  }, [])
+  const upsert = useCallback((item: Commission) => {
+    const old = current.current
+    sync(old.some(existing => existing.id === item.id) ? old.map(existing => existing.id === item.id ? item : existing) : [item, ...old])
+  }, [sync])
+  const remove = useCallback((id: string) => sync(current.current.filter(item => item.id !== id)), [sync])
+  const refresh = useCallback(async (signal?: AbortSignal) => {
+    const before = epoch.current
+    const result = await api<Commission[]>(path, { signal })
+    if (!signal?.aborted && epoch.current === before) sync(result)
+  }, [sync])
+  useEffect(() => {
+    if (!enabled) return
+    const controller = new AbortController()
+    const { signal } = controller
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const connect = async () => {
+      try {
+        await refresh(signal)
+        if (!signal.aborted) await stream(signal, sync)
+      } catch {
+        if (!signal.aborted && !initialized.current) setIssue('暂时无法读取委托。')
+      }
+      if (!signal.aborted) timer = setTimeout(() => void connect(), 2500)
+    }
+    void connect()
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [enabled, refresh, sync])
+  return { items, loaded, issue, refresh, upsert, remove, find: (id: string) => current.current.find(item => item.id === id) }
+}
+
+export type Commissions = ReturnType<typeof useCommissions>

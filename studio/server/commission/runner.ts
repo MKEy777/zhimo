@@ -1,0 +1,319 @@
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { selectedOcrPages, type CompositionContext, type Material } from '../../shared/commission.js'
+import type { registerReader } from '../reader.js'
+import { AgentProblem } from '../agent/problem.js'
+import { validateReferences } from '../library/index.js'
+import { ocrBlocks, renderPage } from '../ingest/index.js'
+import * as writer from '../composition/index.js'
+import { bookPath, inspect, updateInspection } from './materials.js'
+import { generate, ocrIdentity, profileOf, transcribe, type Settings } from './model.js'
+import { conflict, includeBook, type Job, type Store } from './store.js'
+import { EvidenceIndex } from './search.js'
+
+export function pendingPages(job: Job) {
+  return job.materials.filter(includeBook).flatMap(book => {
+    const pages = selectedOcrPages(book)
+    for (const done of book.recognized) pages.delete(done)
+    return Array.from(pages, page => ({ book, page }))
+  })
+}
+
+function progress(job: Job) {
+  const outline = job.outline!
+  job.total = outline.books.length + outline.sections.length * 2 + 1
+  job.completed = job.work.evidence.length + job.work.sections.length * 2 + Number(Boolean(job.work.current))
+}
+
+export function beginWriting(job: Job) {
+  job.status = 'running'
+  job.stage = 'evidence'
+  job.detail = '按大纲查找各书证据…'
+  progress(job)
+}
+
+function nextSection(job: Job, draft: writer.SectionDraft) {
+  job.work.sections.push(draft)
+  job.work.attempts = 0
+  delete job.work.current
+  delete job.work.manual
+  delete job.review
+  job.work.gaps = []
+  job.status = 'running'
+  if (job.work.sections.length === job.outline!.sections.length) {
+    job.stage = 'publish'
+    job.detail = '正在组装概念图并核对全部出处…'
+  } else {
+    job.stage = 'write'
+    job.detail = '正在撰写第 ' + (job.work.sections.length + 1) + ' 节…'
+  }
+  progress(job)
+}
+
+function awaitDecision(job: Job) {
+  const { current, gaps, attempts, sections } = job.work
+  const { paragraphs } = writer.redact(current!, gaps)
+  job.status = 'needs_review'
+  job.detail = '自动修补已用完，请查看带有缺口的草稿。'
+  const clues = gaps.map(gap => gap.replace(/^\[([\w-]+):\w+\] /, (_, id: string) => {
+    const position = current!.paragraphs.findIndex(row => row.id === id)
+    if (position >= 0) return '第 ' + (position + 1) + ' 段，'
+    const card = current!.concepts.find(node => node.id === id)
+    if (card) return '「' + card.term + '」词卡，'
+    if (current!.links.some(link => link.id === id)) return '概念关系，'
+    return ''
+  }))
+  job.review = { section: sections.length, paragraphs, gaps: [...new Set(clues)], autoRepairs: attempts }
+  delete job.work.manual
+}
+
+export function acceptGaps(job: Job) {
+  nextSection(job, writer.redact(job.work.current!, job.work.gaps).draft)
+}
+
+function problemText(error: unknown) {
+  if (error instanceof AgentProblem) return error.message
+  if (error instanceof Error && /[\u4e00-\u9fff]/u.test(error.message) &&
+    !/[\\/{}\[\]]/.test(error.message) && error.message.length < 200) return error.message
+  return '未能完成当前步骤，请检查材料或模型输出后重试。'
+}
+
+export function halt(job: Job, error: string) {
+  job.error = error
+  delete job.work.pending
+  if (job.work.gaps.length && job.work.attempts >= 2) {
+    awaitDecision(job)
+    return
+  }
+  job.status = 'paused'
+  job.detail = '已保留完成的步骤。'
+}
+
+export function isActive(job: Job) {
+  return job.status === 'running' || job.status === 'preparing'
+}
+
+// UI actions and workers use the same optimistic revision. A stale result can
+// never commit over a cancellation, a replaced input or a later decision.
+export class Runner {
+  private active?: { id: string; controller: AbortController }
+  private draining?: Promise<void>
+  private closing = false
+
+  constructor(private store: Store, private settings: Settings, private directory: string,
+    private reader: ReturnType<typeof registerReader>, private notify: () => void) {}
+
+  recover() {
+    for (const job of this.store.list().filter(isActive)) {
+      if (job.work.pending) {
+        halt(job, '上次请求已发出，但结果尚未确认。请决定是否重试。')
+        this.store.save(job)
+      }
+    }
+    this.wake()
+  }
+
+  wake() {
+    if (this.closing || this.draining) return
+    this.draining = this.drain().finally(() => {
+      this.draining = undefined
+      if (!this.closing && this.store.list().some(isActive)) this.wake()
+    })
+  }
+
+  interrupt(id: string) {
+    if (this.active?.id === id) this.active.controller.abort()
+  }
+
+  async stop() {
+    this.closing = true
+    this.active?.controller.abort()
+    await this.draining
+  }
+
+  private async drain() {
+    while (!this.closing) {
+      const pending = this.store.list().filter(isActive).reverse()
+      const job = pending.find(item => item.stage === 'inspect') ?? pending[0]
+      if (!job) return
+      const controller = new AbortController()
+      this.active = { id: job.id, controller }
+      try {
+        await this.step(job, controller.signal)
+      } catch (error) {
+        if (controller.signal.aborted) continue
+        const latest = this.store.list().find(other => other.id === job.id)
+        if (!latest || !isActive(latest)) continue
+        if (job.stage === 'inspect') {
+          const current = job.materials.find(book => book.status === 'inspecting')
+          const target = latest.materials.find(book => book.id === current?.id && book.status === 'inspecting')
+          if (!target) continue
+          target.status = 'error'
+          target.issues = [{ id: randomUUID(), kind: 'invalid', message: problemText(error) }]
+          updateInspection(latest)
+        } else {
+          if (latest.revision !== job.revision) continue
+          latest.usage = job.usage
+          halt(latest, problemText(error))
+        }
+        this.store.save(latest)
+      } finally {
+        this.active = undefined
+        this.notify()
+      }
+    }
+  }
+
+  private async recognize(job: Job, book: Material, page: number, signal: AbortSignal) {
+    const { work } = job
+    if (work.ocrProfile !== ocrIdentity(this.settings)) conflict('OCR 配置已改变，请返回材料重新委托。')
+    const key = this.store.pageKey(job, book.id, page)
+    let blocks = this.store.cached(job, key)
+    if (!blocks) {
+      const image = await renderPage(bookPath(this.directory, job, book.id), page, signal)
+      const active = await this.settings.activeOcr(signal)
+      if (work.ocrProfile !== ocrIdentity(this.settings)) conflict('OCR 配置已改变，请重新委托。')
+      this.beforeRequest(job, signal)
+      const text = await transcribe(active, image, signal, tokens => { job.usage += tokens || 0 })
+      blocks = ocrBlocks(text, page)
+      if (!blocks.length) throw new AgentProblem(422, '识别结果为空，请检查原页或跳过该页。')
+    }
+    signal.throwIfAborted()
+    book.recognized.push(page)
+    job.completed++
+    job.detail = `《${book.title}》第 ${page} 页已识别。`
+    this.store.record(job, { stage: 'ocr', bookId: book.id }, { page, blocks }, () => this.store.putPage(job, key, blocks))
+  }
+
+  private beforeRequest(job: Job, signal: AbortSignal) {
+    signal.throwIfAborted()
+    if (job.work.pending) conflict('此步骤已有请求。')
+    job.work.pending = randomUUID()
+    if (job.work.gaps.length) {
+      if (!job.work.manual) {
+        if (job.work.attempts >= 2) conflict('自动修补已达上限。')
+        job.work.attempts++
+      }
+      job.detail = job.work.manual ? '正在按你的要求修补此处…' : `正在局部修补（${job.work.attempts} / 2）…`
+    }
+    this.store.save(job)
+    this.notify()
+  }
+
+  private context(job: Job, signal: AbortSignal): CompositionContext {
+    const { value, model, hash } = profileOf(this.settings, job.selection)
+    if (hash !== job.work.profile) conflict('本次委托的模型配置已更改，请恢复原配置或重新委托。')
+    const materials = job.materials.filter(includeBook)
+    const sources = materials.map(book => this.store.source(job, book))
+    const indexes = new Map(sources.map(source => [source.id,
+      new EvidenceIndex(join(this.directory, 'materials', job.id, 'index'), source)]))
+    if (sources.some(source => !source.blocks.length)) conflict('存在没有可用正文的书稿，请更换或跳过。')
+    return {
+      id: job.id, question: job.question, books: materials.map(({ id, title, author }) => ({ id, title, author })), sources,
+      maxInputChars: Math.floor((model.contextWindow - model.maxTokens - 512) * 0.8), maxTokens: model.maxTokens,
+      search: async (bookId, query, limit) => {
+        const index = indexes.get(bookId)
+        if (!index) conflict('找不到大纲对应的书稿。')
+        return index.search(query, limit, signal)
+      },
+      complete: async (system, prompt) => {
+        const active = await this.settings.active(signal, value)
+        if (profileOf(this.settings, value).hash !== hash) conflict('模型配置已变更。')
+        this.beforeRequest(job, signal)
+        return generate(active, value, this.directory, system, prompt, signal, tokens => { job.usage += tokens || 0 })
+      },
+    }
+  }
+
+  private async step(job: Job, interrupted: AbortSignal) {
+    const { work } = job
+    const signal = AbortSignal.any([interrupted, AbortSignal.timeout(180_000)])
+    if (job.stage === 'inspect') {
+      const book = job.materials.find(item => item.status === 'inspecting')
+      if (book) return inspect(this.store, this.directory, job, book, signal)
+      updateInspection(job)
+      this.store.save(job)
+      return
+    }
+    if (job.stage === 'ocr') {
+      const next = pendingPages(job)[0]
+      if (next) return this.recognize(job, next.book, next.page, signal)
+      job.stage = 'outline'
+      job.detail = '正在整理书目与问题，拟定大纲…'
+      this.store.save(job)
+      return
+    }
+    const ctx = this.context(job, signal)
+    if (job.stage === 'outline') {
+      const outline = await writer.propose(ctx, job.outline, work.feedback)
+      signal.throwIfAborted()
+      job.outline = outline
+      job.outlineVersion = randomUUID()
+      job.status = 'needs_confirmation'
+      job.detail = '请查看大纲，确认后开始写作。'
+      const calls = ctx.books.length + outline.sections.length * 2
+      job.estimatedMinutes = [Math.max(1, Math.ceil(calls / 6)), Math.ceil(calls * 0.75)]
+      delete work.feedback
+      this.store.record(job, { stage: 'outline', outlineVersion: job.outlineVersion }, outline)
+      return
+    }
+    const outline = job.outline!
+    const outlineVersion = job.outlineVersion!
+    if (job.stage === 'evidence') {
+      const book = ctx.books[work.evidence.length]
+      const evidence = await writer.extract(ctx, outline, book.id)
+      signal.throwIfAborted()
+      if (!evidence.citations.length) {
+        throw new AgentProblem(422, '《' + book.title + '》没有可逐字定位的证据。请重试本书，或返回材料检查正文。')
+      }
+      work.evidence.push(evidence)
+      if (work.evidence.length === ctx.books.length) {
+        job.stage = 'write'
+        job.detail = '正在撰写第 1 节…'
+      } else job.detail = `正在提取《${ctx.books[work.evidence.length].title}》的证据…`
+      progress(job)
+      this.store.record(job, { stage: 'evidence', bookId: book.id, outlineVersion }, evidence)
+      return
+    }
+    const index = work.sections.length
+    const section = { chapterId: 'light', sectionId: String(index + 1) }
+    if (job.stage === 'write') {
+      const draft = await writer.compose(ctx, outline, work.evidence, index, work.sections)
+      signal.throwIfAborted()
+      work.current = draft
+      job.stage = 'verify'
+      job.detail = `正在核验第 ${index + 1} 节的论证和出处…`
+      progress(job)
+      this.store.record(job, { stage: 'write', section, autoRepairs: 0, outlineVersion }, draft)
+      return
+    }
+    if (job.stage === 'verify') {
+      if (work.gaps.length) {
+        if (!work.manual && work.attempts >= 2) {
+          awaitDecision(job)
+          this.store.save(job)
+          return
+        }
+        work.current = await writer.repair(ctx, outline, work.evidence, index, work.current!, work.gaps)
+        if (!work.pending) conflict('本轮没有发出修补请求，请检查模型上下文大小。')
+        work.gaps = writer.checkDraft(ctx, outline, work.evidence, index, work.current)
+      } else {
+        work.gaps = await writer.review(ctx, outline, work.evidence, index, work.current!)
+      }
+      signal.throwIfAborted()
+      const autoRepairs = work.attempts
+      const output = { draft: work.current, gaps: work.gaps }
+      if (!work.gaps.length) nextSection(job, work.current!)
+      else if (work.manual || autoRepairs >= 2) awaitDecision(job)
+      else job.detail = '发现需要核对的内容，准备局部修补。'
+      this.store.record(job, { stage: 'verify', section, autoRepairs, outlineVersion }, output)
+      return
+    }
+    const bundle = writer.publish(ctx, outline, work.evidence, work.sections)
+    if (bundle.group.id !== job.id || this.reader(job.id)) conflict('读本编号冲突。')
+    bundle.group.light = true
+    validateReferences(bundle)
+    this.store.publish(job, bundle)
+    this.reader.install(bundle)
+  }
+}

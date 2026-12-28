@@ -98,6 +98,8 @@ progress::-moz-progress-bar { background:var(--accent); }
 .cover-series { position:absolute; top:8.2%; left:18%; right:13%; text-align:center; font:700 9px/1 var(--serif); letter-spacing:.14em; }
 .cover-title { position:absolute; z-index:1; top:22%; left:15%; right:10%; display:grid; gap:4px; text-align:center; font:700 clamp(19px,2.1vw,28px)/1.14 var(--serif); letter-spacing:.045em; }
 .cover-title strong { font-size:1.46em; letter-spacing:.18em; }
+.cover-custom { text-wrap:balance; min-width:0; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; font-size:min(.84em,2.8vh); }
+.cover-window .cover-credit { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .window-red .cover-title { top:20%; gap:3px; }
 .cover-engraving { position:absolute; height:26%; left:25%; right:18%; bottom:17%; color:var(--book-gold); opacity:.76; overflow:hidden; }
 .cover-engraving i { position:absolute; left:50%; bottom:0; width:calc(99% - var(--line-index) * 8.6%); height:calc(79% - var(--line-index) * 6.6%); transform:translateX(-50%); border:1px solid; border-radius:70% 70% 1px 1px / 100% 100% 1px 1px; }
@@ -310,6 +312,73 @@ progress::-moz-progress-bar { background:var(--accent); }
 .source-more { display:flex; margin:7px auto 13px; border:1px solid var(--line); }
 .source-footer { display:flex; flex:none; justify-content:space-between; align-items:center; gap:9px; padding:8px 13px; border-top:1px solid var(--line); color:var(--muted); }
 .source-footer small { font-size:11px; }
+.shelf-commission { margin-bottom:16px; }
+.commission-dialog { width:680px; }
+.commission-confirm { width:410px; }
+.commission-body { flex:1; min-height:0; overflow:auto; padding:18px 22px; display:grid; gap:14px; overflow-wrap:anywhere; }
+.commission-body h3 { font:700 22px/1.4 var(--serif); }
+.commission-body h4 { font-size:14px; }
+.commission-section { display:grid; gap:10px; border-top:1px solid var(--line); padding-top:13px; }
+.commission-section-head, .commission-list > li { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
+.commission-task { display:grid; gap:6px; }
+.commission-task > .quiet, .commission-back { justify-self:start; }
+.commission-back { margin:-5px 0 0 -8px; }
+.commission-section-head > .commission-tag { flex:none; }
+.commission-progress { display:grid; gap:6px; }
+.commission-progress progress { height:5px; }
+.commission-actions, .commission-batch { display:flex; align-items:center; flex-wrap:wrap; gap:6px 8px; }
+.commission-actions > .subtle { margin-right:5px; }
+.commission-drop { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; padding:12px; border:1px dashed var(--line-strong); border-radius:5px; background:var(--panel); }
+.commission-fields { display:grid; gap:10px; }
+.commission-fields label, .commission-page-picker { display:grid; gap:5px; color:var(--muted); font-size:13px; }
+.commission-fields input, .commission-fields textarea, .commission-page-picker input {
+  width:100%; border:1px solid var(--line-strong); background:var(--panel); color:var(--ink); border-radius:5px; padding:8px 10px;
+}
+.commission-fields textarea { resize:vertical; min-height:54px; }
+.commission-page-picker { display:flex; align-items:center; }
+.commission-page-picker input { width:88px; }
+.commission-actions.commission-fields { display:flex; align-items:end; }
+.commission-list, .commission-materials, .commission-issues, .agent-attachments ul { list-style:none; margin:0; padding:0; }
+.commission-list > li, .commission-materials > li { padding:10px 0; border-bottom:1px solid var(--line); }
+.commission-material-head { display:flex; gap:8px; align-items:flex-start; flex-wrap:wrap; }
+.commission-material-head > svg { margin-top:4px; color:var(--accent); }
+.commission-material-head > .commission-actions { margin-left:auto; }
+.commission-material-name { flex:1 1 200px; min-width:0; }
+.commission-material-name strong, .commission-list strong { font-size:14px; }
+.commission-material-details summary { cursor:pointer; color:var(--accent); font-size:13px; padding-bottom:8px; }
+.commission-batch, .commission-issues { font-size:13px; }
+.commission-batch label, .commission-issue-line { display:flex; align-items:flex-start; gap:7px; }
+.commission-batch input, .commission-issue-line input { accent-color:var(--accent); flex:none; }
+.commission-issues { margin:7px 0 0 17px; border-left:2px solid var(--line); padding-left:9px; }
+.commission-issues > li { padding:5px 0; }
+.commission-issues > li + li { border-top:1px solid var(--line); }
+.commission-issue-line span:first-of-type { flex:1; }
+.commission-tag { display:inline-block; padding:2px 7px; border-radius:4px; color:var(--accent); background:var(--accent-light); font-size:12px; }
+.commission-outline ul, .commission-outline ol, .commission-review ul { margin:0; padding-left:22px; font-size:14px; line-height:1.6; }
+.commission-outline li + li { margin-top:5px; }
+.commission-footer { justify-content:flex-end; }
+.commission-preview-text { background:var(--panel); border:1px solid var(--line); border-radius:5px; padding:12px; font:16px/1.7 var(--serif); white-space:pre-wrap; }
+.commission-preview-text > p + p { margin-top:9px; }
+.commission-finding { font-size:14px; line-height:1.6; overflow-wrap:anywhere; }
+.commission-finding summary { cursor:pointer; color:var(--accent); }
+.commission-finding p { margin:6px 0 0 15px; color:var(--muted); }
+.commission-preview-text .source-block:last-child { margin:0; }
+.original-image { width:760px; }
+.original-image img { width:100%; max-width:100%; display:block; }
+.commission-notice { position:fixed; z-index:12; right:15px; bottom:15px; width:max-content; max-width:calc(100vw - 30px);
+  max-height:35dvh; overflow:auto; display:flex; align-items:start; padding:7px 9px; background:var(--paper);
+  border:1px solid var(--line-strong); border-radius:6px; box-shadow:var(--shadow); font-size:13px; }
+.commission-notice [role='status'] > div { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.commission-notice svg { color:var(--accent); }
+.agent-attachments { padding-bottom:5px; }
+.agent-attachments ul { display:flex; flex-wrap:wrap; gap:4px; }
+.agent-attachments li { min-width:0; display:flex; align-items:center; gap:4px; padding-left:7px; background:var(--surface); border-radius:4px; font-size:12px; }
+.agent-attachments li span { overflow-wrap:anywhere; }
+@media (max-width:540px) {
+  .commission-body { padding:13px; }
+  .commission-material-head > .commission-actions { margin-left:20px; }
+  .commission-actions.commission-fields label { flex:1 0 100%; }
+}
 
 .agent-panel { height:100%; min-height:0; display:flex; flex-direction:column; background:var(--panel); }
 .agent-bar { flex:none; min-height:61px; padding:9px 10px; display:flex; justify-content:space-between; gap:5px; align-items:center; border-bottom:1px solid var(--line); }
@@ -470,6 +539,9 @@ progress::-moz-progress-bar { background:var(--accent); }
   .shelf-agent { gap:7px; padding:8px; }
   .shelf-agent .agent-symbol { width:29px; height:29px; }
   .shelf-agent h2 { font-size:12px; }
+  .shelf-agent button { white-space:nowrap; flex-shrink:0; }
+  .shelf-agent:has(.shelf-agent-open) p { display:none; }
+  .shelf-agent .quiet { font-size:11px; padding-inline:5px; }
   .shelf-agent p { font-size:11px; }
   .shelf-config { display:none; }
   .shelf-config + .shelf-agent-open:last-child { margin-left:auto; }

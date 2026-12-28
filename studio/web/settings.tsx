@@ -66,8 +66,8 @@ const sections = [
 type Section = typeof sections[number]['id']
 type FormActions = { onEdit: () => void; onSaved: () => void }
 
-export function SettingsDialog({ prefs, onPrefs, main, models, ocr, agent, onClose }: SettingsProps & { onClose: () => void }) {
-  const [section, setSection] = useState<Section>('model')
+export function SettingsDialog({ prefs, onPrefs, main, models, ocr, agent, onClose, initial = 'model' }: SettingsProps & { onClose: () => void; initial?: Section }) {
+  const [section, setSection] = useState<Section>(initial)
   const [modified, setModified] = useState<Section[]>([])
   const selected = useRef(section)
   selected.current = section

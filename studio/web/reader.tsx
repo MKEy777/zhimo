@@ -10,6 +10,7 @@ import { Markdown } from './markdown'
 import { ReadingControls, SettingsButton, SettingsDialog } from './settings'
 import type { Preferences, SettingsProps } from './settings'
 import { chapterCount, chapterLabel } from './volume'
+import type { CommissionSeed } from './commission-files'
 
 const localProgress = new Map<string, ReadingPosition>()
 const progressWrites = new Map<string, Promise<unknown>>()
@@ -134,16 +135,17 @@ const ParagraphView = memo(function ParagraphView({ block, chapterId, located, c
 })
 
 type ReaderProps = { id: string; work: boolean; initialAgent: boolean; settings: SettingsProps;
+  light?: boolean; onCommission?: (seed: CommissionSeed) => void; onTasks?: () => void;
   onWork: () => void; onRead: () => void; onProgress: (id: string, position: ReadingPosition) => void }
 
 export function ReaderSpace(props: ReaderProps) {
-  const [group, setGroup] = useState<ReaderGroup>()
+  const [group, setGroup] = useState<ReaderGroup & { light?: boolean }>()
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
     setError('')
-    api<ReaderGroup>(groupApi(props.id), { signal: controller.signal })
+    api<ReaderGroup & { light?: boolean }>(groupApi(props.id), { signal: controller.signal })
       .then(data => setGroup({ ...data, progress: localProgress.get(props.id) || data.progress }))
       .catch(error => { if (!controller.signal.aborted) setError(messageOf(error)) })
     return () => controller.abort()
@@ -155,8 +157,8 @@ export function ReaderSpace(props: ReaderProps) {
   return <Reader {...props} group={group} setGroup={setGroup} />
 }
 
-function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onRead, onProgress }:
-  ReaderProps & { group: ReaderGroup; setGroup: React.Dispatch<React.SetStateAction<ReaderGroup | undefined>> }) {
+function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onRead, onProgress, onCommission, onTasks, light }:
+  ReaderProps & { group: ReaderGroup & { light?: boolean }; setGroup: React.Dispatch<React.SetStateAction<(ReaderGroup & { light?: boolean }) | undefined>> }) {
   const { main, prefs, onPrefs } = settings
   const [settingsOpen, setSettingsOpen] = useState(false)
   const agent = useAgent(id, settings.agent.value, settings.models.value)
@@ -384,8 +386,9 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
   }
   const undo = useCallback((chapterId: string, block: Paragraph) => { void edit('undo', chapterId, block).catch(failure => setError(messageOf(failure))) }, [edit])
 
+  const volume = { ...group, light: group.light ?? light }
   const tocList = <nav className="chapter-nav" aria-label="正文目录">{group.chapters.map((item, index) => <button key={item.id} aria-current={active === item.id ? 'location' : undefined} onClick={() => chapter(item)}>
-    <span>{chapterLabel(group, index)}</span>{item.title}</button>)}</nav>
+    <span>{chapterLabel(volume, index)}</span>{item.title}</button>)}</nav>
   const changePrefs = (next: Preferences) => { keepLayout(); onPrefs(next) }
   function openSettings() {
     if (frame.current) refreshPosition.current()
@@ -394,7 +397,7 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
     setSettingsOpen(true)
   }
   const toggleToc = () => { keepLayout(); setToc(value => !value) }
-  const commonAgent = { group, model: main.value, modelError: settings.models.error || main.error || settings.agent.error, state: agent, chapterId: active, onExpand: onWork, onSettings: openSettings, onSource: openSource,
+  const commonAgent = { group, model: main.value, modelError: settings.models.error || main.error || settings.agent.error, state: agent, chapterId: active, onExpand: onWork, onSettings: openSettings, onSource: openSource, onCommission, onTasks,
     onReplace: replace, onRead: (passage: Passage) => jump(passage, passage.from) }
   return <div className={`reader-screen${work ? ' work-mode' : ''}`} style={{ '--reading-size': `${prefs.size}px` } as React.CSSProperties}>
     <div className="reader-frame" inert={work}>
@@ -419,10 +422,10 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
         <main ref={scroller} className="reading-scroll" onScroll={scroll} tabIndex={0} aria-label="读本正文">
           <article className="reading-article">
             <div className="reading-title"><div className="eyebrow"><BookOpen size={15} />{group.sample ? '试读卷' : '综合读本'}</div><h1>{group.title}</h1><p>{group.description}</p>
-              <div className="reading-meta">{group.sample ? group.books.map(item => `${item.author}《${item.title}》`).join(' × ') : `据 ${group.books.length} 部原著编排`}<span /><span>{chapterCount(group)}</span></div>
+              <div className="reading-meta">{group.sample ? group.books.map(item => `${item.author}《${item.title}》`).join(' × ') : `据 ${group.books.length} 部原著编排`}<span /><span>{chapterCount(volume)}</span></div>
             </div>
             {group.chapters.map((part, index) => <section className="reading-chapter" key={part.id}>
-              <h2 data-chapter-heading={part.id} tabIndex={-1}><span>{chapterLabel(group, index)}</span>{part.title}</h2>
+              <h2 data-chapter-heading={part.id} tabIndex={-1}><span>{chapterLabel(volume, index)}</span>{part.title}</h2>
               {part.blocks.map(block => <ParagraphView key={block.id} block={block} chapterId={part.id} located={focusMark?.chapterId === part.id && focusMark.blockId === block.id} citations={citations} onConcept={openPeek} onSource={openSource} onUndo={undo} />)}
             </section>)}
             <footer className="reading-end"><span>卷末</span><a className="quiet" href="#" onClick={flush}>返回书架<ArrowUpRight size={15} /></a></footer>

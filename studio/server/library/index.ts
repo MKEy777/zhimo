@@ -43,7 +43,7 @@ function index<T extends { id: string }>(items: T[], name: string) {
   return result
 }
 
-function validateReferences({ group, sources }: ReadingBundle) {
+export function validateReferences({ group, sources }: ReadingBundle) {
   const books = index(group.books, '书目')
   const originals = index(sources, '原著')
   const terms = index(group.concepts, '词义')

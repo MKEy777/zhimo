@@ -1,8 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { ArrowLeft, ArrowUp, BookOpen, Check, ChevronDown, CircleStop, Cpu, History, Maximize2, Plus, Settings2, Sparkles, X } from 'lucide-react'
-import { thinkingLevels, type AgentPreferences, type AgentRequest, type Compaction, type Message, type ModelCatalog,
-  type ContextUsage, type ModelInfo, type ModelProfile, type ModelSelection, type Passage, type ReaderGroup, type ThinkingLevel, type Thread, type TurnContext } from '../shared/types'
+import { ArrowLeft, ArrowUp, BookOpen, Check, ChevronDown, CircleStop, Cpu, History, Maximize2, Paperclip, Plus, Settings2, Sparkles, X } from 'lucide-react'
+import { type AgentPreferences, type AgentRequest, type Compaction, type Message, type ModelCatalog,
+  type ContextUsage, type ModelInfo, type ModelSelection, type Passage, type ReaderGroup, type Thread, type TurnContext } from '../shared/types'
 import { api, change, configured, groupApi, messageOf, streamAgent } from './api'
 import { CitationLinks } from './concepts'
 import type { OpenCitation } from './concepts'
@@ -10,6 +10,8 @@ import { Dialog, Trouble } from './ui'
 import { answerStyles, SettingsButton } from './settings'
 import { Markdown } from './markdown'
 import { thinkingLabels } from './model-profiles'
+import { ModelPicker } from './model-picker'
+import { ACCEPT_BOOKS, allowBookDrop, filesFromDrop, type CommissionSeed } from './commission-files'
 
 const Compare = lazy(() => import('./compare'))
 const Transcript = lazy(() => import('./transcript'))
@@ -25,6 +27,7 @@ const fromMessages = (messages: Message[]): Turn[] => {
 
 export function useAgent(groupId: string, prefs?: AgentPreferences, catalog?: ModelCatalog) {
   const [draft, setDraft] = useState('')
+  const [attachments, setAttachments] = useState<File[]>([])
   const [passage, setPassage] = useState<Passage>()
   const [intent, setIntent] = useState<AgentRequest['intent']>('ask')
   const [threads, setThreads] = useState<Thread[]>([])
@@ -90,6 +93,7 @@ export function useAgent(groupId: string, prefs?: AgentPreferences, catalog?: Mo
     setCompactionError('')
     setError('')
     setDraft('')
+    setAttachments([])
     attach(undefined)
     setHistoryOpen(false)
   }
@@ -181,7 +185,7 @@ export function useAgent(groupId: string, prefs?: AgentPreferences, catalog?: Mo
     }
   }
   function showHistory() { setHistoryOpen(open => !open); void refreshHistory() }
-  return { draft, setDraft, passage, attach, intent, setIntent, historyOpen, showHistory, threads, historyError, refreshHistory,
+  return { draft, setDraft, attachments, setAttachments, passage, attach, intent, setIntent, historyOpen, showHistory, threads, historyError, refreshHistory,
     threadId, turns, summary, contextWindow, contextTokens, error, sending, send, openThread, prefs, context, omit, setOmit, profile, selection, catalog, chooseModel, switchingModel,
     compactThread, compacting, compactionError, stopCompaction: () => compression.current?.abort(), cancel: () => pending.current?.abort() }
 }
@@ -192,7 +196,7 @@ export type EditAction = (passage: Passage, replacement: string) => Promise<void
 type AgentProps = {
   kind: 'side' | 'work'; group: ReaderGroup; model?: ModelInfo; modelError: string; state: AgentState; chapterId?: string;
   onClose: () => void; onExpand: () => void; onSettings: () => void; onSource: OpenCitation; onReplace: EditAction;
-  onRead: (passage: Passage) => void; closeRef?: React.Ref<HTMLButtonElement>; composerRef?: React.RefObject<HTMLTextAreaElement | null>;
+  onCommission?: (seed: CommissionSeed) => void; onTasks?: () => void; onRead: (passage: Passage) => void; closeRef?: React.Ref<HTMLButtonElement>; composerRef?: React.RefObject<HTMLTextAreaElement | null>;
 }
 
 function ContextDialog({ state, group, ready, onClose }: { state: AgentState; group: ReaderGroup; ready: boolean; onClose: () => void }) {
@@ -263,47 +267,7 @@ function HistoryList({ state, workspace, onOpen }: { state: AgentState; workspac
   </div>
 }
 
-function ModelPicker({ state, onClose, onSettings }: { state: AgentState; onClose(): void; onSettings(): void }) {
-  const [id, setId] = useState(state.selection?.profileId || state.catalog?.defaultId || '')
-  const [level, setLevel] = useState<ThinkingLevel>(state.selection?.thinking ?? 'off')
-  const [error, setError] = useState('')
-  const models = state.catalog?.profiles || []
-  const profile = models.find(item => item.id === id)
-  const levels = thinkingLevels.filter(key => key === 'off' || profile?.levels[key])
-  function selectModel(next?: ModelProfile) {
-    setId(next?.id || '')
-    setLevel(next?.defaultThinking ?? 'off')
-    setError('')
-  }
-  return <Dialog title="会话模型" className="turn-context" onClose={() => { if (!state.switchingModel) onClose() }}>
-    <form className="context-options model-picker" onSubmit={event => {
-      event.preventDefault()
-      void state.chooseModel({ profileId: id, thinking: level }).then(onClose, failure => setError(messageOf(failure)))
-    }}>
-      <div className="model-menu-list" role="group" aria-label="模型列表">
-        {models.map(item => <button type="button" key={item.id} aria-pressed={item.id === id} disabled={state.switchingModel}
-          onClick={() => selectModel(item)}>
-          <Cpu size={16} /><span className="model-menu-name"><strong>{item.name}</strong>
-            <small>{item.model !== item.name && `${item.model} · `}{item.contextWindow.toLocaleString('zh-CN')} tokens</small></span>
-          {item.id === id && <Check size={16} aria-hidden="true" />}
-        </button>)}
-      </div>
-      <label>思考等级<select disabled={state.switchingModel} value={level} onChange={event => setLevel(event.target.value as ThinkingLevel)}>
-        {levels.map(item => <option key={item} value={item}>{item === 'off' && !profile?.levels.off ? '服务默认' : thinkingLabels[item]}</option>)}
-      </select></label>
-      {profile && <p className="subtle model-window">上下文 {profile.contextWindow.toLocaleString('zh-CN')} tokens · 最大输出 {profile.maxTokens.toLocaleString('zh-CN')} tokens</p>}
-      <p className="subtle">继续发送消息时，默认会把此会话的上下文交给所选服务。</p>
-      {error && <Trouble>{error}</Trouble>}
-      <div className="form-buttons">
-        <button type="button" className="quiet" disabled={state.switchingModel} onClick={() => { onClose(); onSettings() }}>管理模型服务</button>
-        <button type="submit" className="solid" disabled={!configured(profile) || !levels.includes(level) || state.switchingModel}>
-          {state.switchingModel ? '正在切换…' : '应用到当前会话'}</button>
-      </div>
-    </form>
-  </Dialog>
-}
-
-export function AgentPanel({ kind, group, model, modelError, state, chapterId, onClose, onExpand, onSettings, onSource, onReplace, onRead, closeRef, composerRef }: AgentProps) {
+export function AgentPanel({ kind, group, model, modelError, state, chapterId, onClose, onExpand, onSettings, onSource, onReplace, onCommission, onTasks, onRead, closeRef, composerRef }: AgentProps) {
   const selected = state.profile ?? model
   const ready = configured(state.profile)
   const workspace = kind === 'work'
@@ -313,6 +277,9 @@ export function AgentPanel({ kind, group, model, modelError, state, chapterId, o
     state.openThread(thread)
     inputRef.current?.focus({ preventScroll: true })
   }
+  const { attachments, setAttachments } = state
+  const filePicker = useRef<HTMLInputElement>(null)
+  const locked = state.sending || state.compacting || state.switchingModel
   const [contextOpen, setContextOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const reduced = state.omit.lookup || state.omit.history || state.omit.preferences
@@ -320,7 +287,17 @@ export function AgentPanel({ kind, group, model, modelError, state, chapterId, o
   const [picked, pick] = useState<string>()
   const latest = state.turns.findLast(turn => turn.message.role === 'assistant' && !turn.pending && (turn.message.replacement || turn.message.citations?.length))
   const view = state.turns.find(turn => turn.message.id === picked) || latest
-  function submit(event: FormEvent) { event.preventDefault(); if (ready) void state.send(chapterId) }
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    if (locked) return
+    if (onCommission && attachments.length) {
+      onCommission({ question: state.draft.trim(), files: attachments, selection: state.selection })
+      setAttachments([])
+      state.setDraft('')
+      return
+    }
+    if (ready) void state.send(chapterId)
+  }
   function renderCompare(turn: Turn): ReactNode {
     return turn.message.replacement && turn.passage && <Suspense fallback={<p role="status">正在对比修改…</p>}><Compare key={turn.message.id} group={group} passage={turn.passage} replacement={turn.message.replacement} onReplace={onReplace} /></Suspense>
   }
@@ -335,6 +312,7 @@ export function AgentPanel({ kind, group, model, modelError, state, chapterId, o
         {!workspace && <><button className="icon-btn" aria-label="历史会话" aria-expanded={state.historyOpen} onClick={state.showHistory}><History size={17} /></button>
           <button className="icon-btn" aria-label="展开 Agent 工作台" onClick={onExpand}><Maximize2 size={16} /></button>
           <button className="icon-btn" aria-label="收起 Agent" ref={closeRef} onClick={onClose}><X size={20} /></button></>}
+        {workspace && onTasks && <button className="quiet" onClick={onTasks}>编书委托</button>}
         {workspace && <SettingsButton onClick={onSettings} />}
       </div>
     </header>
@@ -361,7 +339,19 @@ export function AgentPanel({ kind, group, model, modelError, state, chapterId, o
           </article>}
           </Transcript>
         </Suspense>
-        <form className="composer" onSubmit={submit}>
+        <form className="composer" onSubmit={submit} onDragOver={onCommission ? allowBookDrop : undefined} onDrop={onCommission ? event => {
+          const files = filesFromDrop(event)
+          if (!locked && files.length) setAttachments(current => [...current, ...files])
+        } : undefined}>
+          {onCommission && <input hidden ref={filePicker} type="file" accept={ACCEPT_BOOKS} multiple aria-label="选择原著附件" onChange={event => {
+            const files = Array.from(event.currentTarget.files ?? [])
+            setAttachments(current => [...current, ...files])
+            event.currentTarget.value = ''
+          }} />}
+          {attachments.length > 0 && <div className="agent-attachments"><p className="subtle">附件将另开委托。当前读本、选区和会话保留在这里。</p>
+            <ul>{attachments.map((file, index) => <li key={index}><span>{file.name}</span><button type="button" className="icon-btn small"
+              aria-label={`移除附件 ${file.name}`} onClick={() => setAttachments(current => current.filter((_, at) => at !== index))}><X size={14} /></button></li>)}</ul>
+          </div>}
           {state.passage && <div className="draft-passage"><BookOpen size={15} /><button type="button" className="quiet" onClick={() => { if (state.passage) onRead(state.passage) }} title={state.passage.text}>{state.passage.text}</button>
             <button type="button" className="icon-btn small" aria-label="移除选区" onClick={() => state.attach()}><X size={16} /></button></div>}
           {state.passage && <div className="segmented intent" aria-label="选段操作"><button type="button" aria-pressed={state.intent === 'ask'} onClick={() => state.setIntent('ask')}>问这段</button><button type="button" aria-pressed={state.intent === 'rewrite'} onClick={() => state.setIntent('rewrite')}>改写选段</button></div>}
@@ -369,6 +359,8 @@ export function AgentPanel({ kind, group, model, modelError, state, chapterId, o
             placeholder={state.intent === 'rewrite' ? '想怎样改写这段？' : '关于这本读本，你想问什么？'}
             onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); event.currentTarget.form?.requestSubmit() } }} />
           <div className="composer-foot">
+            {onCommission && <button type="button" className="icon-btn small" aria-label="添加原著附件" title="添加原著附件" disabled={locked}
+              onClick={() => filePicker.current?.click()}><Paperclip size={16} /></button>}
             {state.catalog?.profiles.length ? <button type="button" className="quiet model-link select-session-model" aria-label="切换模型与思考等级"
               aria-haspopup="dialog" disabled={state.sending || state.compacting} onClick={() => setPickerOpen(true)}>
               <Cpu size={15} aria-hidden="true" /><span>{state.profile?.name ?? selected?.model ?? '选择模型'}</span>
@@ -384,10 +376,13 @@ export function AgentPanel({ kind, group, model, modelError, state, chapterId, o
                 style={{ '--context-percent': `${fraction}%` } as React.CSSProperties} aria-hidden="true" /> : '本次上下文'}
             </button>}
             {state.sending ? <button className="send-btn stop-btn" type="button" aria-label="停止回复" onClick={state.cancel}><CircleStop size={19} /></button>
-              : <button className="send-btn" type="submit" aria-label="发送消息" disabled={!ready || !state.prefs || state.compacting || state.switchingModel || (!state.draft.trim() && state.intent !== 'rewrite')}><ArrowUp size={20} /></button>}
+              : <button className="send-btn" type="submit" aria-label={attachments.length ? '另开委托' : '发送消息'}
+                disabled={locked || (!attachments.length && (!ready || !state.prefs || (!state.draft.trim() && state.intent !== 'rewrite')))}><ArrowUp size={20} /></button>}
           </div>
         </form>
-        {pickerOpen && <ModelPicker state={state} onSettings={onSettings} onClose={() => setPickerOpen(false)} />}
+        {pickerOpen && <ModelPicker catalog={state.catalog} selection={state.selection} title="会话模型" applyLabel="应用到当前会话"
+          note="继续发送消息时，默认会把此会话的上下文交给所选服务。"
+          onApply={state.chooseModel} onSettings={onSettings} onClose={() => setPickerOpen(false)} />}
         {contextOpen && <ContextDialog state={state} group={group} ready={ready} onClose={() => {
           if (!state.compacting) setContextOpen(false)
         }} />}

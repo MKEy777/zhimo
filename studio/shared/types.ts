@@ -48,6 +48,7 @@ export interface ReadingPosition {
 }
 export interface GroupSummary {
   id: string
+  light?: boolean
   title: string
   description: string
   sample: boolean
@@ -64,7 +65,7 @@ export interface SourceDocument {
   id: string
   title: string
   bookId: string
-  blocks: { text: string; label?: string }[]
+  blocks: { text: string; label?: string; page?: number; ocr?: boolean; cfi?: string; href?: string; line?: number }[]
 }
 export interface SourcePage extends Omit<SourceDocument, 'blocks'> {
   start: number

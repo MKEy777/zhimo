@@ -31,7 +31,7 @@ export function Dialog({ title, children, onClose, className = '' }: {
     }
   }, [])
   return <dialog className={`panel-dialog ${className}`} ref={ref} aria-labelledby={titleId}
-    onCancel={event => { event.preventDefault(); callback.current() }}>
+    onCancel={event => { event.preventDefault(); event.stopPropagation(); callback.current() }}>
     <header className="dialog-bar">
       <h2 id={titleId}>{title}</h2>
       <button type="button" className="icon-btn" aria-label={`关闭${title}`} onClick={onClose}><X size={20} /></button>

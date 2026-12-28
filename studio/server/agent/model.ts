@@ -239,6 +239,15 @@ export function modelSettings(db: DatabaseSync) {
 
   return {
     info, ocrInfo, active, catalog, selection,
+    async activeOcr(signal: AbortSignal) {
+      const config = ocrInfo()
+      if (config.mode === 'off') throw new AgentProblem(409, '请先在设置中启用 OCR 识别。')
+      const connection = config.mode === 'shared'
+        ? await active(signal, config.profileId ? { profileId: config.profileId, thinking: 'off' } : undefined, config.sharedModel)
+        : await draft({ baseUrl: config.custom.baseUrl, model: config.custom.model }, signal, true)
+      connection.model.input = ['text', 'image']
+      return connection
+    },
     saveProfile(body: unknown) {
       const value = profileConfig.safeParse(body).data
       if (!value) throw new AgentProblem(422, '请检查模型名称、接口地址、上下文、最大输出及思考等级配置。')

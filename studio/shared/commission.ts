@@ -1,0 +1,98 @@
+import type { Book, ModelSelection, ReadingBundle, SourceDocument } from './types.js'
+
+export function manuscriptLimitMiB(format: string) {
+  return format === 'pdf' ? 512 : format === 'epub' ? 256 : 32
+}
+
+export type SourceBlock = SourceDocument['blocks'][number]
+export type Manuscript = Omit<SourceDocument, 'blocks'> & { blocks: SourceBlock[] }
+export type Issue = {
+  id: string
+  kind: 'ocr' | 'quality' | 'missing' | 'blank' | 'duplicate' | 'invalid'
+  message: string
+  page?: number
+  decision?: 'ocr' | 'skip' | 'keep'
+}
+export type Inspection = {
+  title: string
+  author: string
+  format: string
+  pages?: number
+  blocks: SourceBlock[]
+  issues: Issue[]
+}
+export type Material = Book & {
+  name: string
+  format: string
+  status: 'inspecting' | 'ready' | 'error' | 'skipped'
+  pages?: number
+  characters: number
+  issues: Issue[]
+  recognized: number[]
+}
+
+/** A page can have both a suspicious printed number and an OCR recommendation. */
+export function selectedOcrPages(book: Material) {
+  const pages = new Set<number>()
+  if (book.status === 'skipped') return pages
+  for (const issue of book.issues) {
+    if (issue.page && issue.decision === 'ocr') pages.add(issue.page)
+  }
+  for (const issue of book.issues) {
+    if (issue.page && issue.decision === 'skip') pages.delete(issue.page)
+  }
+  return pages
+}
+export interface Outline {
+  title: string
+  question: string
+  books: { bookId: string; role: string }[]
+  sections: { title: string; question: string }[]
+}
+export type CommissionStage = 'inspect' | 'ocr' | 'outline' | 'evidence' | 'write' | 'link' | 'verify' | 'publish'
+export type CommissionStatus = 'draft' | 'preparing' | 'needs_material' | 'needs_confirmation' | 'running' | 'paused' | 'needs_review' | 'published' | 'cancelled'
+export interface Commission {
+  id: string
+  title: string
+  revision: number
+  status: CommissionStatus
+  stage: CommissionStage
+  materials: Material[]
+  question: string
+  selection?: ModelSelection
+  outline?: Outline
+  outlineVersion?: string
+  estimatedMinutes?: [number, number]
+  detail: string
+  error?: string
+  usage: number
+  completed: number
+  total: number
+  review?: {
+    section: number
+    paragraphs: string[]
+    gaps: string[]
+    autoRepairs: number
+    findings?: { label: string; reason: string; excerpt?: string }[]
+  }
+}
+export type CommissionAction =
+  | { action: 'rename'; title: string }
+  | { action: 'remove' | 'retryBook'; bookId: string }
+  | { action: 'decide'; bookId: string; issueId: string; decision: 'ocr' | 'skip' | 'keep' }
+  | { action: 'outline'; question: string; selection?: ModelSelection }
+  | { action: 'revise'; feedback: string }
+  | { action: 'confirm'; outlineVersion: string }
+  | { action: 'pause' | 'resume' | 'cancel' | 'accept' | 'retry' | 'edit' | 'discard' }
+export type MaterialPreview = { start: number; total: number; blocks: SourceBlock[] }
+export interface CompositionContext {
+  id: string
+  question: string
+  books: Book[]
+  sources: Manuscript[]
+  maxInputChars: number
+  maxTokens: number
+  complete(system: string, prompt: string): Promise<string>
+  search(bookId: string, query: string, limit: number): Promise<number[]>
+}
+export type Publication = ReadingBundle

@@ -48,7 +48,7 @@ export function registerReader(app: FastifyInstance, db: DatabaseSync, bundles: 
   const groupKey = (volume:string, chapter:string, block:string) => JSON.stringify([volume, chapter, block])
   const progress = db.prepare('SELECT location FROM reading_position WHERE volume = ?')
   const changes = db.prepare('SELECT chapter, block, base, replacement FROM paragraph_edit WHERE volume = ?')
-  for (const bundle of bundles) {
+  function install(bundle: ReadingBundle) {
     const { group } = bundle
     if (library.has(group.id)) throw new Error('书组编号重复')
     library.set(group.id, bundle)
@@ -67,15 +67,24 @@ export function registerReader(app: FastifyInstance, db: DatabaseSync, bundles: 
       chapter.blocks[i] = replaceText(block, String(row.replacement))
     }
   }
+  for (const bundle of bundles) install(bundle)
+  function remove(id: string) {
+    const bundle = library.get(id)
+    if (!bundle) return
+    for (const chapter of bundle.group.chapters) {
+      for (const block of chapter.blocks) originals.delete(groupKey(id, chapter.id, block.id))
+    }
+    library.delete(id)
+  }
   const getBundle = (id: string) => library.get(id)
   const putProgress = db.prepare('INSERT OR REPLACE INTO reading_position VALUES (?, ?)')
   const saveEdit = db.prepare('INSERT OR REPLACE INTO paragraph_edit VALUES (?, ?, ?, ?, ?)')
   const clearEdit = db.prepare('DELETE FROM paragraph_edit WHERE volume=? AND chapter=? AND block=?')
   const missing = {error:'找不到这份阅读资料，请返回书架重试。'}
   type WithGroup = { Params: {groupId: string} }
-  app.get('/api/groups', async () => bundles.map(({group}) => {
-    const { id, title, description, sample, books, chapters, progress } = group
-    return { id, title, description, sample, books, progress, chapters: chapters.map(({id,title}) => ({id,title})) }
+  app.get('/api/groups', async () => Array.from(library.values(), ({group}) => {
+    const { id, title, description, sample, books, chapters, progress, light } = group
+    return { id, title, description, sample, light, books, progress, chapters: chapters.map(({id,title}) => ({id,title})) }
   }))
   app.get<WithGroup>('/api/groups/:groupId', async (req, res) =>
     getBundle(req.params.groupId)?.group ?? res.code(404).send(missing))
@@ -132,5 +141,5 @@ export function registerReader(app: FastifyInstance, db: DatabaseSync, bundles: 
       return changed
     })
   }
-  return getBundle
+  return Object.assign(getBundle, { install, remove, size: () => library.size })
 }
