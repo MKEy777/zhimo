@@ -194,7 +194,14 @@ async function exercise(mode, browser) {
     step('configuredMs')
     await expect(creation.getByLabel(/想读懂什么/)).toHaveValue(question)
     if (fixture) assert.deepEqual(fixture.calls, ['probe'])
-    await button('拟定研究计划').click()
+    // A click may still be flushing the draft. Poll only after the outline
+    // command was acknowledged, otherwise the previous draft looks like a failure.
+    const [outlined] = await Promise.all([
+      page.waitForResponse(r => r.url() === origin + '/api/' + path + '/actions' &&
+        r.request().method() === 'POST' && r.request().postDataJSON().action === 'outline'),
+      button('拟定研究计划').click(),
+    ])
+    assert.ok(outlined.ok(), '拟纲请求 HTTP ' + outlined.status())
     const plan = dialog('编书委托').getByRole('region',{name:'研究计划'})
     await until(async function planReady() {
       const task = await api(path)
@@ -231,7 +238,9 @@ async function exercise(mode, browser) {
       if (last !== state.stage) { last = state.stage; console.log(mode,state.status,last) }
       if (!['running','published'].includes(state.status)) {
         if (/402|计费/.test(state.error ?? '')) throw Error('HTTP 402')
-        throw Error(mode + ' stopped: ' + state.status + ' / ' + state.stage)
+        const reason = ['结果尚未确认', '没有可核实的正文出处', '正文缺少可核实的出处', '限流', '超时', '截断', '核验失败']
+          .find(label => state.error?.includes(label))
+        throw Error(mode + ' stopped: ' + state.status + ' / ' + state.stage + (reason ? ' / ' + reason : ''))
       }
       return state.status==='published' && state
     },3600000,2000)
