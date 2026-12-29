@@ -1,5 +1,4 @@
 import { open, readFile } from 'node:fs/promises'
-import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { allowedSource } from './source.mjs'
 import { checkedDirectory, fileHash, pathId, portableName, relativePath, sha256, walk } from './compliance/tree.mjs'
@@ -213,11 +212,16 @@ export async function auditTree({ target, kind }) {
       }
       const rule = 'gitleaks/' + RuleID
       const range = reviewedRanges.find(item => item.rule === rule && item.path === path)
-      if (range && end === line && Number.isSafeInteger(from) && Number.isSafeInteger(to) && from > 0 && to >= from) {
+      if (range && end === line && Number.isSafeInteger(from) && Number.isSafeInteger(to) && from >= 3 && to >= from) {
         if (!rangeLines.has(path)) rangeLines.set(path, (await readFile(join(target, path), 'utf8')).split(/\r?\n/))
         const bytes = Buffer.from(rangeLines.get(path)[line - 1] ?? '')
-        const hash = createHash('sha256').update(bytes.subarray(from - 1, to)).digest('hex')
-        if (range.matches.some(item => item.sha256 === hash)) continue
+        // Gitleaks 8.30.1 starts one byte into the filename and ends at the
+        // comma. Reconstruct the full quoted entry and verify its actual asset.
+        const entry = bytes.subarray(from - 3, to).toString('utf8')
+        if (range.matches.some(({ file, sha256 }) =>
+          entry === `"${file}":"${sha256}",` &&
+          scanned.get(`程序/node_modules/@earendil-works/pi-ai/dist/providers/data/${file}`) === sha256
+        )) continue
       }
       if (!approved(rule, path, line)) add(rule, path, line)
     }

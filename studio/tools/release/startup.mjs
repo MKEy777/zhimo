@@ -31,7 +31,8 @@ export async function startup(root) {
   const contents = [...modules].map(([dep,names])=>'export { '+[...names].join(', ')+' } from '+JSON.stringify(dep)).join('\n')
   const result = await build({
     stdin:{contents,resolveDir:root},absWorkingDir:root,outfile:entry,write:false,platform:'node',
-    format:'esm',target:'node24',bundle:true,legalComments:'inline',minifyWhitespace:true,
+    // Keep source columns within the scanner's input window for exact catalog checks.
+    format:'esm',target:'node24',bundle:true,legalComments:'inline',minifyWhitespace:true,lineLimit:1000,
     banner:{js:"import{createRequire as zmRequire}from'node:module';const require=zmRequire(import.meta.url);"},
     external:[
       '@napi-rs/*', '@aws-sdk/*', 'jiti', '@mariozechner/clipboard', '@silvia-odwyer/photon-node',
