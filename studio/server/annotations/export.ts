@@ -3,6 +3,7 @@ import type { NoteTarget } from '../../shared/location.js'
 import type { ReadingBundle } from '../../shared/types.js'
 import {
   colorLabelOf,
+  type AnnotationAnchorView,
   type AnnotationExportDocument,
   type AnnotationExportItem,
   type AnnotationExportRequest,
@@ -42,8 +43,36 @@ function formatReadableTime(ms: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-function toExportItem(record: AnnotationRecord): AnnotationExportItem {
+type ExportAnchor = NonNullable<AnnotationExportItem['anchor']> & { atEnd?: boolean }
+type ExtendedExportItem = AnnotationExportItem & {
+  anchor: ExportAnchor | null
+  anchors?: ExportAnchor[]
+  artifactIds?: string[]
+}
+
+function toExportAnchor(anchor: AnnotationAnchorView): ExportAnchor {
   return {
+    ...(anchor.atEnd ? { atEnd: true } : {}),
+    target: anchor.target,
+    status: anchor.status,
+    excerpt: anchor.excerpt,
+    contentHash: anchor.contentHash,
+    locationLabel: anchor.locationLabel,
+    ...(anchor.bookId ? { bookId: anchor.bookId } : {}),
+    ...(anchor.bookTitle ? { bookTitle: anchor.bookTitle } : {}),
+    ...(anchor.author ? { author: anchor.author } : {}),
+    ...(anchor.chapterTitle ? { chapterTitle: anchor.chapterTitle } : {}),
+    ...(anchor.sourceTitle ? { sourceTitle: anchor.sourceTitle } : {}),
+    ...(anchor.sourceLabel ? { sourceLabel: anchor.sourceLabel } : {}),
+    ...(anchor.page !== undefined ? { page: anchor.page } : {}),
+    ...(anchor.conceptTitle ? { conceptTitle: anchor.conceptTitle } : {}),
+  }
+}
+
+function toExportItem(record: AnnotationRecord): AnnotationExportItem {
+  const rawAnchors = record.anchors?.length ? record.anchors : record.anchor ? [record.anchor] : []
+  const exportedAnchors = rawAnchors.map(toExportAnchor)
+  const item: ExtendedExportItem = {
     id: record.id,
     kind: record.kind,
     body: record.body,
@@ -54,24 +83,11 @@ function toExportItem(record: AnnotationRecord): AnnotationExportItem {
     revision: record.revision,
     createdAt: formatIso(record.createdAt),
     updatedAt: formatIso(record.updatedAt),
-    anchor: record.anchor
-      ? {
-          target: record.anchor.target,
-          status: record.anchor.status,
-          excerpt: record.anchor.excerpt,
-          contentHash: record.anchor.contentHash,
-          locationLabel: record.anchor.locationLabel,
-          ...(record.anchor.bookId ? { bookId: record.anchor.bookId } : {}),
-          ...(record.anchor.bookTitle ? { bookTitle: record.anchor.bookTitle } : {}),
-          ...(record.anchor.author ? { author: record.anchor.author } : {}),
-          ...(record.anchor.chapterTitle ? { chapterTitle: record.anchor.chapterTitle } : {}),
-          ...(record.anchor.sourceTitle ? { sourceTitle: record.anchor.sourceTitle } : {}),
-          ...(record.anchor.sourceLabel ? { sourceLabel: record.anchor.sourceLabel } : {}),
-          ...(record.anchor.page !== undefined ? { page: record.anchor.page } : {}),
-          ...(record.anchor.conceptTitle ? { conceptTitle: record.anchor.conceptTitle } : {}),
-        }
-      : null,
+    anchor: exportedAnchors[0] ?? null,
+    ...(exportedAnchors.length > 1 ? { anchors: exportedAnchors } : {}),
+    ...(record.artifactIds?.length ? { artifactIds: record.artifactIds } : {}),
   }
+  return item
 }
 
 export function buildExportDocument(
@@ -124,10 +140,16 @@ export function formatExportMarkdown(doc: AnnotationExportDocument): string {
     return lines.join('\n')
   }
 
-  doc.items.forEach((item, idx) => {
+  doc.items.forEach((rawItem, idx) => {
+    const item = rawItem as ExtendedExportItem
+    const anchors = item.anchors?.length ? item.anchors : item.anchor ? [item.anchor] : []
     const kindLabel = item.kind === 'highlight' ? '划线' : '笔记'
     const privacySuffix = item.private ? ' · 私密' : ''
-    const titleSuffix = item.anchor ? item.anchor.locationLabel : '独立笔记'
+    const titleSuffix = anchors.length > 1
+      ? `${anchors[0].locationLabel} 等 ${anchors.length} 处`
+      : anchors[0]
+        ? anchors[0].locationLabel
+        : '独立笔记'
     lines.push(`## ${idx + 1}. [${kindLabel}${privacySuffix}] ${titleSuffix}`)
     lines.push('')
 
@@ -135,27 +157,45 @@ export function formatExportMarkdown(doc: AnnotationExportDocument): string {
       `时间：${formatReadableTime(Date.parse(item.updatedAt))}`,
       `颜色：${item.colorLabel} (${item.color})`,
     ]
-    if (item.anchor) {
-      metaParts.push(`位置状态：${statusLabel(item.anchor.status)}`)
-      metaParts.push(`出处标识：\`${formatTargetAddress(item.anchor.target)}\``)
+    if (anchors.length === 1) {
+      const a = anchors[0]
+      metaParts.push(`位置状态：${statusLabel(a.status)}${a.atEnd ? '（段尾）' : ''}`)
+      metaParts.push(`出处标识：\`${formatTargetAddress(a.target)}\``)
+    } else if (anchors.length > 1) {
+      metaParts.push(`关联位置：${anchors.length} 处`)
     } else {
       metaParts.push('出处：独立笔记')
     }
     lines.push(`- ${metaParts.join(' · ')}`)
-    if (item.anchor?.bookTitle) {
-      const bookMeta = item.anchor.author
-        ? `${item.anchor.author}《${item.anchor.bookTitle}》`
-        : `《${item.anchor.bookTitle}》`
+    if (anchors.length === 1 && anchors[0].bookTitle) {
+      const bookMeta = anchors[0].author
+        ? `${anchors[0].author}《${anchors[0].bookTitle}》`
+        : `《${anchors[0].bookTitle}》`
       lines.push(`- 书名：${bookMeta}`)
     }
     if (item.tags.length) {
       lines.push(`- 标签：${item.tags.map(tag => `#${tag}`).join(' ')}`)
     }
+    if (item.artifactIds?.length) {
+      lines.push(`- 关联展示：${item.artifactIds.map(id => `\`${id}\``).join('、')}`)
+    }
     lines.push('')
 
-    if (item.anchor?.excerpt) {
-      lines.push(blockquoteLines(item.anchor.excerpt))
-      lines.push('')
+    if (anchors.length === 1) {
+      if (anchors[0].excerpt) {
+        lines.push(blockquoteLines(anchors[0].excerpt))
+        lines.push('')
+      }
+    } else if (anchors.length > 1) {
+      anchors.forEach((anchor, aIdx) => {
+        const endHint = anchor.atEnd ? '（段尾）' : ''
+        lines.push(`- 位置 ${aIdx + 1}：${anchor.locationLabel}${endHint} · ${statusLabel(anchor.status)} · \`${formatTargetAddress(anchor.target)}\``)
+        if (anchor.excerpt) {
+          lines.push('')
+          lines.push(blockquoteLines(anchor.excerpt))
+          lines.push('')
+        }
+      })
     }
 
     if (item.body.trim()) {

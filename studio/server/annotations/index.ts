@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import type { GetBundle } from '../../shared/location.js'
-import { ensureAnnotationTables } from './schema.js'
+import { ensureAnnotationTables, withTransaction } from './schema.js'
 import {
   annotationCounts,
   createAnnotation,
@@ -23,7 +23,26 @@ import {
 import { exportAnnotations } from './export.js'
 import { AnnotationProblem } from './verify.js'
 
-export { annotationCounts, deleteAnnotations, hasAnnotations, noteSearchRows }
+export {
+  AnnotationProblem,
+  annotationCounts,
+  createAnnotation,
+  deleteAnnotationPermanently,
+  deleteAnnotations,
+  detachAnnotation,
+  emptyTrash,
+  ensureAnnotationTables,
+  getAnnotation,
+  hasAnnotations,
+  listAnnotations,
+  listVerifiedMarks,
+  noteSearchRows,
+  reattachAnnotation,
+  restoreAnnotation,
+  trashAnnotation,
+  updateAnnotation,
+  withTransaction,
+}
 
 const idField = z.string().min(1).max(256)
 const opIdField = z.string().min(1).max(128).optional()
@@ -65,6 +84,7 @@ const noteTargetSchema = z.discriminatedUnion('kind', [
 ])
 
 const tagsSchema = z.array(z.string().max(80)).max(30)
+const artifactIdsSchema = z.array(idField).max(50)
 
 const createSchema = z.object({
   opId: opIdField,
@@ -74,6 +94,8 @@ const createSchema = z.object({
   private: z.boolean().optional(),
   tags: tagsSchema.optional(),
   target: noteTargetSchema.nullable().optional(),
+  targets: z.array(noteTargetSchema).max(64).optional(),
+  artifactIds: artifactIdsSchema.optional(),
 })
 
 const updateSchema = z
@@ -84,13 +106,15 @@ const updateSchema = z
     color: z.string().max(32).optional(),
     private: z.boolean().optional(),
     tags: tagsSchema.optional(),
+    artifactIds: artifactIdsSchema.optional(),
   })
   .refine(
     data =>
       data.body !== undefined ||
       data.color !== undefined ||
       data.private !== undefined ||
-      data.tags !== undefined,
+      data.tags !== undefined ||
+      data.artifactIds !== undefined,
     { message: '没有需要更新的内容。' },
   )
 
@@ -99,11 +123,16 @@ const revisionOpSchema = z.object({
   revision: z.number().int().positive(),
 })
 
-const reattachSchema = z.object({
-  opId: opIdField,
-  revision: z.number().int().positive(),
-  target: noteTargetSchema,
-})
+const reattachSchema = z
+  .object({
+    opId: opIdField,
+    revision: z.number().int().positive(),
+    target: noteTargetSchema.optional(),
+    targets: z.array(noteTargetSchema).min(1).max(64).optional(),
+  })
+  .refine(data => Boolean(data.target) || Boolean(data.targets?.length), {
+    message: '请至少选择一个关联位置。',
+  })
 
 const deleteInputSchema = z.object({
   opId: opIdField,
@@ -217,10 +246,17 @@ export function registerAnnotations(app: FastifyInstance, db: DatabaseSync, getB
     }
   })
 
-  app.get<ItemParams>(`${base}/:id`, async (req, reply) => {
+  app.get<ItemParams & { Querystring: { scope?: string } }>(`${base}/:id`, async (req, reply) => {
     try {
       const bundle = requireBundle(req.params.groupId)
-      return getAnnotation(db, bundle, req.params.id)
+      const scope = parseInput(z.enum(['normal', 'private', 'trash', 'private_trash']), req.query.scope ?? 'normal')
+      const result = getAnnotation(db, bundle, req.params.id)
+      const { item } = result
+      const itemScope = item.deletedAt === null
+        ? item.private ? 'private' : 'normal'
+        : item.private ? 'private_trash' : 'trash'
+      if (scope !== itemScope) throw new AnnotationProblem(404, '找不到该笔记或划线记录。')
+      return result
     } catch (error) {
       return sendProblem(reply, error)
     }
@@ -281,7 +317,13 @@ export function registerAnnotations(app: FastifyInstance, db: DatabaseSync, getB
     try {
       const bundle = requireBundle(req.params.groupId)
       const data = parseInput(reattachSchema, req.body)
-      return reattachAnnotation(db, bundle, req.params.id, { ...data, opId: data.opId || headerOpId(req) })
+      const target = data.target ?? data.targets![0]
+      return reattachAnnotation(db, bundle, req.params.id, {
+        revision: data.revision,
+        target,
+        ...(data.targets ? { targets: data.targets } : {}),
+        opId: data.opId || headerOpId(req),
+      })
     } catch (error) {
       return sendProblem(reply, error)
     }

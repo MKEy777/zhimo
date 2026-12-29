@@ -9,7 +9,7 @@ import { auditBook, closingInput, finishSection, initialReview, writeSection, ty
 import { planReader, type SectionPlan } from './plan.js'
 import { groupBy, settledMap, unique } from './support.js'
 
-function termAnnotator(concepts: Concept[]) {
+export function termAnnotator(concepts: Concept[]) {
   const meanings = new Map<string, Concept[]>()
   for (const concept of concepts) {
     for (const name of unique([concept.title, ...concept.aliases].map(alias => alias.toLowerCase())).filter(Boolean)) {

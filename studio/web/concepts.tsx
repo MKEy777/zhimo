@@ -10,6 +10,7 @@ import { SourceImage } from './source-image'
 import { Dialog, Trouble } from './ui'
 
 const ConceptGraph = lazy(() => import('./graph'))
+const SavedArtifact = lazy(() => import('./workbench').then(module => ({ default: module.SavedArtifact })))
 
 export type OpenCitation = (id: string) => void
 export type ConceptPlace = { chapterId: string; blockId: string }
@@ -29,8 +30,12 @@ function ConceptText({ concept, group, onSource, onLocate, onOpen, onNote }: {
 }) {
   const book = group.books.find(entry => entry.id === concept.bookId)
   return <div className="concept-text">
+    {concept.personal && <div className="concept-book">个人补充</div>}
     {book && <div className="concept-book">《{book.title}》{book.author && ` · ${book.author}`}</div>}
     <p>{concept.definition}</p>
+    {concept.artifactId && <Suspense fallback={<p role="status">正在打开词卡附件…</p>}>
+      <SavedArtifact groupId={group.id} id={concept.artifactId} onSource={onSource} />
+    </Suspense>}
     {concept.example && <p className="concept-note"><strong>例子</strong>{concept.example}</p>}
     {concept.distinction && <p className="concept-note"><strong>辨析</strong>{concept.distinction}</p>}
     {concept.citations.length > 0 && <div className="concept-refs"><h4>查原文</h4><CitationLinks ids={concept.citations} group={group} onSource={onSource} /></div>}

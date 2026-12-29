@@ -1,4 +1,5 @@
 import type { ResearchMode } from './research.js'
+import type { AgentAction, AppDestination, Artifact, EvidenceLink, PassageRange, RewritePreview } from './workbench.js'
 
 /** IDs are opaque within one group. Text positions use UTF-16, as in DOM Range. */
 export interface Book {
@@ -17,6 +18,8 @@ export interface Citation {
 }
 export interface Concept {
   id: string
+  personal?: boolean
+  artifactId?: string
   title: string
   aliases: string[]
   bookId: string
@@ -38,6 +41,7 @@ export interface Paragraph {
   revised?: boolean
   /** Only a reader's saved replacement with a corresponding undo record. */
   edited?: boolean
+  rewriteId?: string
   annotated?: boolean
 }
 export interface Chapter {
@@ -65,6 +69,7 @@ export interface GroupSummary {
   progress?: ReadingPosition
 }
 export interface ReaderGroup extends Omit<GroupSummary, 'chapters'> {
+  workbench?: boolean
   progressAdjusted?: boolean
   chapters: Chapter[]
   topics?: import('./research.js').TopicLocation[]
@@ -145,11 +150,18 @@ export const defaultAgentPreferences: AgentPreferences = {
 }
 export interface TurnContext {
   lookup: boolean
+  includeMap?: boolean
+  includeNotes?: boolean
+  includePosition?: boolean
   includeHistory: boolean
   includePreferences: boolean
 }
 export interface AgentRequest {
   question: string
+  requestId?: string
+  range?: PassageRange
+  noteIds?: string[]
+  artifactIds?: string[]
   intent: 'ask' | 'rewrite'
   research?: boolean
   context?: TurnContext
@@ -160,6 +172,12 @@ export interface AgentRequest {
 }
 export interface Message {
   id: string
+  range?: PassageRange
+  artifacts?: Artifact[]
+  actions?: AgentAction[]
+  evidence?: EvidenceLink[]
+  preview?: RewritePreview
+  destination?: AppDestination
   role: 'user' | 'assistant'
   text: string
   passage?: Passage
@@ -186,6 +204,10 @@ export interface Compaction {
   usage?: number
 }
 export type AgentEvent =
+  | { type: 'artifact'; artifact: Artifact }
+  | { type: 'action'; action: AgentAction }
+  | { type: 'evidence'; evidence: EvidenceLink }
+  | { type: 'rewrite_preview'; preview: RewritePreview }
   | { type: 'start'; threadId: string }
   | { type: 'compacted'; compaction: Compaction }
   | { type: 'step'; text: string }

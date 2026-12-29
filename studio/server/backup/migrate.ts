@@ -2,6 +2,9 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { PausedOnRestoreInfo } from '../../shared/backup.js'
 import type { Job } from '../commission/store.js'
 import { AgentProblem } from '../agent/problem.js'
+import { ensureAnnotationTables } from '../annotations/schema.js'
+import { ensureRewriteTables } from '../rewrites/schema.js'
+import { ensureWorkbenchTables } from '../workbench/schema.js'
 
 export interface MigrationStep {
   version: number
@@ -22,6 +25,16 @@ function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
 
 function hasTable(db: DatabaseSync, table: string): boolean {
   return Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table))
+}
+
+export const WORKBENCH_MIGRATION: MigrationStep = {
+  version: 4,
+  name: 'workbench-and-reader-revisions',
+  apply(db) {
+    ensureAnnotationTables(db)
+    ensureWorkbenchTables(db)
+    ensureRewriteTables(db)
+  },
 }
 
 export const CORE_MIGRATIONS: MigrationStep[] = [
@@ -169,6 +182,7 @@ export const CORE_MIGRATIONS: MigrationStep[] = [
       }
     },
   },
+  WORKBENCH_MIGRATION,
 ]
 
 export function runMigrations(db: DatabaseSync, steps: MigrationStep[] = CORE_MIGRATIONS): MigrationReport {

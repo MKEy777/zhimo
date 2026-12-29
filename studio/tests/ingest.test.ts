@@ -8,7 +8,7 @@ import { crc32, deflateRawSync } from 'node:zlib'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { EPUB } from 'foliate-js/epub.js'
 import { JSDOM } from 'jsdom'
-import { inspectBook, ocrBlocks, renderPage } from '../server/ingest/index.js'
+import { inspectBook, ocrBlocks, readIllustration, renderPage } from '../server/ingest/index.js'
 
 async function fixture(t: TestContext, bytes: Buffer | string): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'zhimo-ingest-'))
@@ -55,7 +55,7 @@ endcmap CMapName currentdict /CMap defineresource pop end end`
   return Buffer.from(data, 'latin1')
 }
 
-type ZipFixture = { filename: string; text: string; corrupt?: boolean; inflatedSize?: number }
+type ZipFixture = { filename: string; text: string; binary?: Buffer; corrupt?: boolean; inflatedSize?: number }
 
 function zip(entries: ZipFixture[]): Buffer {
   const local: Buffer[] = []
@@ -64,7 +64,7 @@ function zip(entries: ZipFixture[]): Buffer {
   let centralSize = 0
   for (const [index, { filename, text, corrupt, inflatedSize }] of entries.entries()) {
     const name = Buffer.from(filename)
-    const content = Buffer.from(text)
+    const content = entries[index].binary ?? Buffer.from(text)
     const zipped = index ? deflateRawSync(content) : content
     const size = inflatedSize ?? content.length
     const crc = corrupt ? (crc32(content) ^ 1) >>> 0 : crc32(content)
@@ -114,6 +114,20 @@ const epubEntries: ZipFixture[] = [
   { filename: 'Book/第 一.xhtml', text: chapter },
   { filename: 'Book/second.xhtml', text: '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>附录保留。</p></body></html>' },
 ]
+
+test('EPUB 插图按正文所在章节定位，只读包内图片并排除远程和文档链接', async t => {
+  const png = createCanvas(3, 4).toBuffer('image/png')
+  const entries = epubEntries.map(entry => entry.text !== chapter ? entry : {
+    ...entry, text: chapter.replace('</body>', '<img src="https://example.org/skip.png"/><img src="图.png"/><img src="second.xhtml"/></body>'),
+  })
+  const path = await fixture(t, zip([...entries, { filename: 'Book/图.png', text: '', binary: png }]))
+  const section = (await inspectBook(path, '图.epub')).blocks[0].href!
+  const result = await readIllustration(path, section, 0)
+  assert.equal(result.type, 'image/png')
+  assert.deepEqual(Buffer.from(result.data), png)
+  await assert.rejects(readIllustration(path, section, 1), /格式/)
+  await assert.rejects(readIllustration(path, section, 2), /没有对应/)
+})
 
 test('PDF distinguishes short text, scan, blank, low quality, and an evidenced label gap', async (t) => {
   const file = await fixture(t, pdf([

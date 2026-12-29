@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { FastifyInstance } from 'fastify'
 import type { Paragraph, ReadingBundle, ReadingPosition } from '../shared/types.js'
+import { registerRewrites, replayRewrites } from './rewrites/index.js'
 
 const address = z.object({chapterId: z.string(), blockId: z.string()})
 const position = address.extend({offset: z.number().int().nonnegative(), percent: z.number().min(0).max(100),
@@ -34,7 +35,8 @@ function replaceText(block: Paragraph, text: string): Paragraph {
 }
 
 export function registerReader(app: FastifyInstance, db: DatabaseSync, bundles: ReadingBundle[],
-  annotated?: (id: string, chapter: string, block: string) => boolean) {
+  annotated?: (id: string, chapter: string, block: string) => boolean,
+  onInstall?: (bundle: ReadingBundle) => void) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS reading_position (
       volume TEXT PRIMARY KEY, location TEXT NOT NULL
@@ -57,24 +59,27 @@ export function registerReader(app: FastifyInstance, db: DatabaseSync, bundles: 
     catch { return null }
   }
   function install(bundle: ReadingBundle) {
-    const { group } = bundle
-    if (library.has(group.id)) throw new Error('书组编号重复')
+    const initial = bundle.group
+    if (library.has(initial.id)) throw new Error('书组编号重复')
     // Early reader editions used "edited" for an editorial correction. Only
     // paragraph_edit can activate the reader's undo action on installation.
-    for (const chapter of group.chapters) for (const block of chapter.blocks) {
-      if (group.format === 'reader' && block.edited) block.revised = true
+    for (const chapter of initial.chapters) for (const block of chapter.blocks) {
+      if (initial.format === 'reader' && block.edited) block.revised = true
       delete block.edited
     }
-    library.set(group.id, bundle)
-    for (const row of changes.all(group.id)) {
-      const chapter = group.chapters.find(ch => ch.id === row.chapter)
+    for (const row of changes.all(initial.id)) {
+      const chapter = initial.chapters.find(ch => ch.id === row.chapter)
       const i = chapter?.blocks.findIndex(block => block.id === row.block) ?? -1
       if (!chapter || i < 0) continue
       const block = chapter.blocks[i]
       if (!editable(block) || digest(block.text) !== row.base) continue
-      originals.set(groupKey(group.id, chapter.id, block.id), block)
+      originals.set(groupKey(initial.id, chapter.id, block.id), block)
       chapter.blocks[i] = replaceText(block, String(row.replacement))
     }
+    onInstall?.(bundle)
+    replayRewrites(db, bundle)
+    const { group } = bundle
+    library.set(group.id, bundle)
     const pos = savedPosition(group.id)
     if (pos === undefined) return
     const chapter = (pos && group.chapters.find(ch => ch.id === pos.chapterId && ch.blocks.length)) || group.chapters.find(ch => ch.blocks.length)
@@ -85,16 +90,14 @@ export function registerReader(app: FastifyInstance, db: DatabaseSync, bundles: 
       offset: match ? Math.min(block.text.length, pos.offset) : 0,
       percent: match ? pos.percent : 0 }
   }
-  for (const bundle of bundles) install(bundle)
   function remove(id: string) {
-    const bundle = library.get(id)
-    if (!bundle) return
-    for (const chapter of bundle.group.chapters) {
-      for (const block of chapter.blocks) originals.delete(groupKey(id, chapter.id, block.id))
-    }
-    library.delete(id)
+    if (!library.delete(id)) return
+    const prefix = '[' + JSON.stringify(id) + ','
+    for (const key of originals.keys()) if (key.startsWith(prefix)) originals.delete(key)
   }
   const getBundle = (id: string) => library.get(id)
+  const preview = registerRewrites(app, db, getBundle)
+  for (const bundle of bundles) install(bundle)
   const putProgress = db.prepare('INSERT OR REPLACE INTO reading_position VALUES (?, ?)')
   const saveEdit = db.prepare('INSERT OR REPLACE INTO paragraph_edit VALUES (?, ?, ?, ?, ?)')
   const clearEdit = db.prepare('DELETE FROM paragraph_edit WHERE volume=? AND chapter=? AND block=?')
@@ -145,6 +148,8 @@ export function registerReader(app: FastifyInstance, db: DatabaseSync, bundles: 
       if (!chapter || index < 0) return res.code(404).send(missing)
       const current = chapter.blocks[index]
       if (current.text !== edit.original) return res.code(409).send({error:'段落内容已变化，请刷新后重新预览。'})
+      if (current.rewriteId)
+        return res.code(409).send({error:'此段已有多段改写版本，请使用改写预览或版本撤销。'})
       if (annotated?.(group.id, chapter.id, current.id))
         return res.code(409).send({error:'本段已关联划线或笔记。请先在笔记中处理关联，原摘录会保留。'})
       const key = groupKey(group.id, chapter.id, current.id)
@@ -168,5 +173,5 @@ export function registerReader(app: FastifyInstance, db: DatabaseSync, bundles: 
       return changed
     })
   }
-  return Object.assign(getBundle, { install, remove, size: () => library.size })
+  return Object.assign(getBundle, { install, remove, size: () => library.size, preview })
 }

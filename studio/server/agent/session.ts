@@ -1,7 +1,8 @@
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager,
   estimateTokens, getLatestCompactionEntry, type FileEntry, type ToolDefinition } from '@earendil-works/pi-coding-agent'
 import { normalizeContext, type AssistantMessage, type UserMessage } from '@earendil-works/pi-ai'
-import type { Compaction, ContextUsage, ModelSelection } from '../../shared/types.js'
+import type { Compaction, ContextUsage, Message, ModelSelection } from '../../shared/types.js'
+import { formatSelectionText } from '../reading-agent/selection.js'
 import type { Conversation } from './history.js'
 import { streamSimple, type ModelConnection } from './model.js'
 
@@ -9,6 +10,9 @@ const emptyUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalToke
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }
 export interface NativeState {
   entries: FileEntry[]
+  /** This projection was constructed without local-only turns. */
+  isolated?: boolean
+  preferenceContext?: string | null
   selection: ModelSelection
   compaction?: Compaction
   contextUsage?: ContextUsage
@@ -20,16 +24,26 @@ export function assistantEntry(text: string, connection: ModelConnection): Assis
     model: model.id, stopReason: 'stop', usage: emptyUsage, timestamp: Date.now() }
 }
 
+function userHistoryContent(user: Message): string {
+  const selectionText = formatSelectionText(user.range) ?? user.passage?.text
+  return selectionText ? JSON.stringify({ 用户请求: user.text, 选中文字: selectionText }) : user.text
+}
+
 export function nativeManager(directory: string, connection: ModelConnection, history: Conversation, state?: NativeState) {
-  if (state) return SessionManager.inMemory(directory, undefined, state.entries)
+  // Pi appends into the supplied entry list. A live turn must own its projection.
+  if (state) return SessionManager.inMemory(directory, undefined, structuredClone(state.entries))
   const manager = SessionManager.inMemory(directory)
   if (history.compaction) manager.appendCompaction(history.compaction.summary, null, 0)
   for (const { user, assistant } of history.turns) {
-    const content = user.passage ? JSON.stringify({ 用户请求: user.text, 选中文字: user.passage.text }) : user.text
-    manager.appendMessage({ role: 'user', content, timestamp: Date.now() })
+    manager.appendMessage({ role: 'user', content: userHistoryContent(user), timestamp: Date.now() })
     manager.appendMessage(assistantEntry(assistant.text, connection))
   }
   return manager
+}
+
+export function modelHistory(history: Conversation, preferenceContext?: string | null): Conversation {
+  const turns = history.turns.filter(turn => !turn.isolated && (!turn.preferenceContext || turn.preferenceContext === preferenceContext))
+  return turns.length === history.turns.length ? history : { turns, isolated: true }
 }
 
 export function saveNative(manager: SessionManager, selection: ModelSelection, key: string, contextUsage?: ContextUsage): NativeState {
@@ -73,7 +87,7 @@ export function recordModel(manager: SessionManager, provider: string, modelId: 
 
 export async function openNativeSession(input: {
   directory: string; connection: ModelConnection; selection: ModelSelection; manager: SessionManager;
-  signal: AbortSignal; systemPrompt: string; tools?: ToolDefinition[]; automatic: boolean; manualCompaction?: boolean;
+  signal: AbortSignal; systemPrompt: string; tools?: ToolDefinition[]; automatic: boolean; manualCompaction?: boolean; beforeProvider?(): void;
 }) {
   const { directory, connection, manager, selection, signal, systemPrompt, tools = [], automatic } = input
   const runtime = await ModelRuntime.create({
@@ -84,13 +98,16 @@ export async function openNativeSession(input: {
     runtime.registerProvider(connection.model.provider, {
       api: 'openai-completions', baseUrl: connection.model.baseUrl, apiKey: 'zhimo-transport',
       models: [connection.model],
-      streamSimple: (_model, context, options) => streamSimple(connection.model, normalizeContext({ messages: context.messages.map(message => {
-        if (message.role !== 'system' || !message.sections || !('cwd' in message.sections)) return message
-        const { cwd: _localPath, ...sections } = message.sections
-        return { ...message, sections }
-      }) }), {
-        ...options, ...connection.options, signal: options?.signal, maxTokens: Math.min(options?.maxTokens ?? connection.model.maxTokens, connection.model.maxTokens),
-      }),
+      streamSimple: (_model, context, options) => {
+        input.beforeProvider?.()
+        return streamSimple(connection.model, normalizeContext({ messages: context.messages.map(message => {
+          if (message.role !== 'system' || !message.sections || !('cwd' in message.sections)) return message
+          const { cwd: _localPath, ...sections } = message.sections
+          return { ...message, sections }
+        }) }), {
+          ...options, ...connection.options, signal: options?.signal, maxTokens: Math.min(options?.maxTokens ?? connection.model.maxTokens, connection.model.maxTokens),
+        })
+      },
     })
     const window = connection.model.contextWindow
     const projected = manager.buildSessionProjection().messages

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   ArrowLeft,
@@ -46,7 +46,6 @@ import {
   deleteAnnotationApi,
   detachAnnotationApi,
   emptyTrashApi,
-  fetchAnnotationDetail,
   fetchAnnotations,
   reattachAnnotationApi,
   restoreAnnotationApi,
@@ -63,6 +62,12 @@ import {
 } from './drafts'
 import { ConflictPanel, ExportPanel, ReattachPanel, type ConflictState } from './panels'
 import './annotations.css'
+
+const SavedArtifact = lazy(() => import('../workbench').then(module => ({ default: module.SavedArtifact })))
+
+function anchorList(record: AnnotationRecord) {
+  return record.anchors ?? (record.anchor ? [record.anchor] : [])
+}
 
 type Subview = 'list' | 'hits' | 'editor' | 'export' | 'reattach'
 type SaveState = 'idle' | 'draft' | 'saving' | 'saved' | 'error' | 'conflict'
@@ -116,7 +121,7 @@ function recordToDraft(record: AnnotationRecord): NoteDraft {
     private: record.private,
     tags: [...record.tags],
     target: record.anchor?.target || null,
-    excerpt: record.anchor?.excerpt || '',
+    excerpt: anchorList(record).map(item => item.excerpt).join('\n'),
     locationLabel: record.anchor?.locationLabel || '独立笔记',
     dirty: false,
     pendingOpId: null,
@@ -148,7 +153,7 @@ function statusBadgeText(status: AnchorStatus): string {
   return ''
 }
 
-export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, onChanged }: NotebookProps) {
+export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, onChanged, onAttach, onSource }: NotebookProps) {
   const [scope, setScope] = useState<AnnotationScope>('normal')
   const [subview, setSubview] = useState<Subview>('list')
   const [items, setItems] = useState<AnnotationRecord[]>([])
@@ -209,8 +214,6 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
   groupRef.current = group
   const scopeRef = useRef(scope)
   scopeRef.current = scope
-  const itemsRef = useRef(items)
-  itemsRef.current = items
   const activeDraftRef = useRef(activeDraft)
   activeDraftRef.current = activeDraft
   const activeRecordRef = useRef(activeRecord)
@@ -266,6 +269,16 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
         if (gen !== loadGenRef.current || groupRef.current.id !== targetGroupId) return
         setItems(res.items)
         emitMarks(targetGroupId, res.marks)
+        const current = activeDraftRef.current
+        if (current?.annotationId && !current.dirty && !current.pendingOpId && activeRecordRef.current) {
+          const saved = res.items.find(item => item.id === current.annotationId)
+          if (saved && saved.revision !== current.baseRevision) {
+            const refreshed = recordToDraft(saved)
+            activeDraftRef.current = refreshed
+            setActiveDraft(refreshed)
+            setActiveRecord(saved)
+          }
+        }
       } catch (failure) {
         if (gen !== loadGenRef.current || groupRef.current.id !== targetGroupId) return
         setListError(messageOf(failure))
@@ -406,6 +419,7 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
                 private: withOp.private,
                 tags: withOp.tags,
                 target: withOp.target,
+                targets: withOp.targets,
               })
               if (groupRef.current.id !== targetGroupId) return
               removePublicDraft(targetGroupId, withOp.key)
@@ -570,9 +584,9 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
   )
 
   const openNewNoteComposer = useCallback(
-    (target: NoteTarget | null, forcePrivate?: boolean) => {
+    (target: NoteTarget | null, forcePrivate?: boolean, targets?: NoteTarget[]) => {
       void flushActiveDraft()
-      const key = targetDraftKey(target)
+      const key = targets?.length ? JSON.stringify(targets.map(targetDraftKey)) : targetDraftKey(target)
       const existingDraft = draftsMapRef.current.get(key)
       const preview = previewTarget(groupRef.current, target)
       const draft: NoteDraft = existingDraft
@@ -587,7 +601,8 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
             private: forcePrivate ?? scopeRef.current === 'private',
             tags: [],
             target,
-            excerpt: preview.excerpt,
+            targets,
+            excerpt: targets?.map(item => previewTarget(groupRef.current, item).excerpt).join('\n') ?? preview.excerpt,
             locationLabel: preview.locationLabel,
             dirty: false,
             pendingOpId: null,
@@ -614,7 +629,7 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
       const savedDraft = draftsMapRef.current.get(record.id)
       const draft: NoteDraft =
         savedDraft && savedDraft.dirty
-          ? { ...savedDraft, baseRevision: record.revision }
+          ? savedDraft
           : recordToDraft(record)
       activeDraftRef.current = draft
       setActiveDraft(draft)
@@ -631,7 +646,7 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
   )
 
   const runQuickHighlight = useCallback(
-    async (target: NoteTarget, opId: string) => {
+    async (target: NoteTarget, opId: string, targets?: NoteTarget[]) => {
       const targetGroupId = groupRef.current.id
       if (target.kind !== 'reader' && target.kind !== 'source') {
         showToast('error', '当前选区无法直接划线，请改用“记笔记”。')
@@ -643,6 +658,7 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
           kind: 'highlight',
           color: DEFAULT_HIGHLIGHT_COLOR,
           target,
+          targets,
         })
         if (groupRef.current.id !== targetGroupId) return
         applyRecordMutationToList(res.item, res.marks, targetGroupId)
@@ -667,7 +683,7 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
       } catch (failure) {
         if (groupRef.current.id !== targetGroupId) return
         showToast('error', `划线保存失败：${messageOf(failure)}`, '重试', () => {
-          void runQuickHighlight(target, opId)
+          void runQuickHighlight(target, opId, targets)
         })
       }
     },
@@ -686,26 +702,17 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
       setHitError('')
       setHitIds(cleanIds)
       try {
-        const resolved: AnnotationRecord[] = []
-        const byId = new Map(itemsRef.current.map(item => [item.id, item]))
-        const missing = cleanIds.filter(id => !byId.has(id))
-        if (missing.length > 0) {
-          const fetched = await Promise.all(
-            missing.map(id =>
-              fetchAnnotationDetail(targetGroupId, id)
-                .then(res => res.item)
-                .catch(() => null),
-            ),
-          )
-          for (const item of fetched) {
-            if (item) byId.set(item.id, item)
-          }
-        }
+        // A mark or old receipt may refer to a note just moved to private or trash in another tab.
+        const { items } = await fetchAnnotations(targetGroupId, {
+          scope: 'normal', ids: cleanIds.length <= 64 ? cleanIds : undefined,
+        })
         if (groupRef.current.id !== targetGroupId) return
-        for (const id of cleanIds) {
+        const byId = new Map(items.map(item => [item.id, item]))
+        const resolved = cleanIds.flatMap(id => {
           const item = byId.get(id)
-          if (item && item.deletedAt === null) resolved.push(item)
-        }
+          return item && !item.private && item.deletedAt === null ? [item] : []
+        })
+        setScope('normal')
         if (resolved.length === 0) {
           setHitItems([])
           setHitError('找不到对应记录，可能已移入回收站或已删除。')
@@ -713,11 +720,9 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
           return
         }
         if (resolved.length === 1 && cleanIds.length === 1) {
-          setScope(resolved[0].private ? 'private' : 'normal')
           openRecordEditor(resolved[0])
           return
         }
-        setScope(resolved.every(item => item.private) ? 'private' : 'normal')
         setHitItems(resolved)
         setSubview('hits')
       } catch (failure) {
@@ -736,7 +741,7 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
 
     if (intent.action === 'highlight') {
       if (intent.target) {
-        void runQuickHighlight(intent.target, makeOpId())
+        void runQuickHighlight(intent.target, makeOpId(), intent.targets)
       }
       return
     }
@@ -750,7 +755,7 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
     }
     if (intent.action === 'note') {
       setScope('normal')
-      openNewNoteComposer(intent.target ?? null, false)
+      openNewNoteComposer(intent.target ?? null, false, intent.targets)
       return
     }
     if (intent.action === 'open') {
@@ -764,20 +769,18 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
     if (kindFilter !== 'all') list = list.filter(item => item.kind === kindFilter)
     if (bookFilter) {
       list = list.filter(
-        item => item.anchor && (item.anchor.bookId === bookFilter || item.anchor.bookIds.includes(bookFilter)),
+        item => anchorList(item).some(anchor => anchor.bookId === bookFilter || anchor.bookIds.includes(bookFilter)),
       )
     }
     if (chapterFilter) {
       list = list.filter(
-        item =>
-          item.anchor &&
-          (item.anchor.target.kind === 'reader' || item.anchor.target.kind === 'block') &&
-          item.anchor.target.chapterId === chapterFilter,
+        item => anchorList(item).some(({ target }) =>
+          (target.kind === 'reader' || target.kind === 'block') && target.chapterId === chapterFilter),
       )
     }
     if (tagFilter) list = list.filter(item => item.tags.includes(tagFilter))
     if (colorFilter) list = list.filter(item => item.color.toLowerCase() === colorFilter.toLowerCase())
-    if (statusFilter !== 'all') list = list.filter(item => item.anchor?.status === statusFilter)
+    if (statusFilter !== 'all') list = list.filter(item => anchorList(item).some(anchor => anchor.status === statusFilter))
     if (timeFilter !== 'all') {
       const day = 24 * 60 * 60 * 1000
       const cutoff =
@@ -788,8 +791,7 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
       const needle = searchText.trim().toLowerCase()
       list = list.filter(item => {
         if (item.body.toLowerCase().includes(needle)) return true
-        if (item.anchor?.excerpt.toLowerCase().includes(needle)) return true
-        if (item.anchor?.locationLabel.toLowerCase().includes(needle)) return true
+        if (anchorList(item).some(a => a.excerpt.toLowerCase().includes(needle) || a.locationLabel.toLowerCase().includes(needle))) return true
         if (item.tags.some(t => t.toLowerCase().includes(needle))) return true
         return false
       })
@@ -856,6 +858,7 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
                 private: record.private,
                 tags: record.tags,
                 target: undoTarget,
+                targets: record.anchors?.map(anchor => anchor.target),
               })
                 .then(recreated => {
                   applyRecordMutationToList(recreated.item, recreated.marks, targetGroupId)
@@ -1606,6 +1609,15 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
                 </blockquote>
               )}
               <div className="ann-chip-group">
+                {activeRecord && !activeRecord.private && !activeDraft.private && !activeRecord.deletedAt && onAttach && (
+                  <button type="button" className="ann-btn ann-btn-outline" disabled={activeDraft.dirty}
+                    onClick={() => onAttach(activeRecord.id)}>附加到对话</button>
+                )}
+                {activeRecord?.anchors?.slice(1).map((anchor, index) => anchor.status === 'verified' && (
+                  <button type="button" className="ann-btn" key={index} onClick={() => onVisit(anchor.target)}>
+                    出处 {index + 2}{anchor.atEnd ? ' · 段尾' : ''}
+                  </button>
+                ))}
                 {activeRecord && visitTargetOf(group, activeRecord) && (
                   <button
                     type="button"
@@ -1616,7 +1628,7 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
                     }}
                   >
                     <ArrowUpRight size={13} />
-                    查看出处
+                    查看出处{activeRecord.anchor?.atEnd ? ' · 段尾' : ''}
                   </button>
                 )}
                 {!activeRecord && activeDraft.target && (
@@ -1742,6 +1754,9 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
                       </button>
                     </div>
                   </div>
+                  {activeRecord?.artifactIds?.map(id => <Suspense key={id} fallback={<p role="status">正在打开笔记附件…</p>}>
+                    <SavedArtifact groupId={group.id} id={id} onVisit={onVisit} onSource={onSource} />
+                  </Suspense>)}
                   {previewMode ? (
                     <div className="ann-preview-box">
                       {activeDraft.body.trim() ? (

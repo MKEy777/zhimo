@@ -17,6 +17,9 @@ import type { ReadingBundle } from '../../shared/types.js'
 import type { Job } from '../commission/store.js'
 import { AgentProblem } from '../agent/problem.js'
 import { sampleBundle } from '../sample.js'
+import { ANNOTATION_TABLES } from '../annotations/schema.js'
+import { REWRITE_TABLES } from '../rewrites/schema.js'
+import { WORKBENCH_TABLES } from '../workbench/schema.js'
 import { isInsideDir } from './bootstrap.js'
 import type { ArchiveInputFile } from './archive.js'
 
@@ -29,7 +32,7 @@ export const FORBIDDEN_TABLES = new Set([
   'research_reply',
 ])
 
-const ANNOTATION_TABLE_PATTERN = /^annotation(?:_[a-z0-9_]+)?$/
+const READER_TABLES = new Set(['content_revision', ...ANNOTATION_TABLES, ...REWRITE_TABLES, ...WORKBENCH_TABLES])
 const SAFE_SQL_IDENT = /^[a-zA-Z_][a-zA-Z0-9_]*$/
 const SAFE_PATH_SEGMENT = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/
 const SENSITIVE_COLUMN_PATTERN = /(?:secret|password|credential|api_?key|ciphertext|auth_?header|access_?token|refresh_?token)/i
@@ -137,6 +140,11 @@ export function sanitizePiSessionValue(raw: string | null): string | null {
     const clean: Record<string, unknown> = {}
     if (Array.isArray(parsed.entries)) {
       clean.entries = parsed.entries.map(sanitizePiEntry).filter(Boolean)
+    }
+    if (parsed.isolated === true) clean.isolated = true
+    if (parsed.preferenceContext === null ||
+        (typeof parsed.preferenceContext === 'string' && /^[0-9a-f]{64}$/.test(parsed.preferenceContext))) {
+      clean.preferenceContext = parsed.preferenceContext
     }
     if (parsed.selection && typeof parsed.selection === 'object') {
       const sel = parsed.selection as Record<string, unknown>
@@ -400,7 +408,7 @@ function discoverDynamicAllowedTables(db: DatabaseSync): { name: string; sql: st
     if (FORBIDDEN_TABLES.has(name)) continue
     if (name.startsWith('sqlite_')) continue
     if (/\bVIRTUAL\s+TABLE\b/i.test(sql)) continue
-    if (name !== 'content_revision' && !ANNOTATION_TABLE_PATTERN.test(name)) continue
+    if (!READER_TABLES.has(name)) continue
     if (/fts/i.test(name)) continue
     if (!SAFE_SQL_IDENT.test(name)) continue
 
@@ -685,7 +693,7 @@ export async function createCleanSnapshot(
       }
     }
 
-    // Copy P5.4 annotation* and content_revision tables cleanly if present
+    // Keep durable reader data and undo history. Previews and derived indexes are disposable.
     const dynamicTables = discoverDynamicAllowedTables(db)
     for (const dyn of dynamicTables) {
       signal?.throwIfAborted()

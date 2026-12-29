@@ -12,6 +12,7 @@ export interface NoteDraft {
   private: boolean
   tags: string[]
   target: NoteTarget | null
+  targets?: NoteTarget[]
   excerpt: string
   locationLabel: string
   dirty: boolean

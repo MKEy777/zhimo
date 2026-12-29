@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import type { NoteSearchRow, ReaderMark } from '../../shared/location.js'
+import type { NoteSearchRow, NoteTarget, ReaderMark } from '../../shared/location.js'
 import type { ReadingBundle } from '../../shared/types.js'
 import {
   normalizeAnnotationColor,
@@ -27,6 +27,7 @@ import {
   compareReadingOrder,
   createOrderIndex,
   isAnchorLiveVerified,
+  targetKey,
   validateAndBuildAnchor,
   type PreparedAnchor,
   type StoredAnchorRow,
@@ -85,6 +86,59 @@ export function normalizeTags(tags?: string[]): string[] {
   return result
 }
 
+export function normalizeArtifactIds(artifactIds?: string[]): string[] {
+  if (!artifactIds) return []
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const raw of artifactIds) {
+    if (typeof raw !== 'string') throw new AnnotationProblem(422, '展示对象编号格式不正确。')
+    const trimmed = raw.trim()
+    if (!trimmed || trimmed.length > 256) throw new AnnotationProblem(422, '展示对象编号格式不正确。')
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed)
+      result.push(trimmed)
+    }
+    if (result.length > 50) throw new AnnotationProblem(422, '单条笔记关联的展示对象过多。')
+  }
+  return result
+}
+
+function validateArtifactIds(
+  db: DatabaseSync,
+  groupId: string,
+  kind: 'highlight' | 'note',
+  artifactIds: string[],
+): void {
+  if (!artifactIds.length) return
+  if (kind !== 'note') {
+    throw new AnnotationProblem(422, '只有笔记可以关联展示对象。')
+  }
+  if (!hasTable(db, 'agent_artifact')) {
+    throw new AnnotationProblem(422, '找不到要关联的展示对象。')
+  }
+  const check = db.prepare('SELECT 1 FROM agent_artifact WHERE group_id = ? AND id = ? LIMIT 1')
+  for (const artifactId of artifactIds) {
+    if (!check.get(groupId, artifactId)) {
+      throw new AnnotationProblem(422, '找不到要关联的展示对象，或该展示对象不属于当前书组。')
+    }
+  }
+}
+
+function resolveTargets(targets?: NoteTarget[], target?: NoteTarget | null): NoteTarget[] {
+  const raw = targets !== undefined ? targets : target ? [target] : []
+  if (raw.length > 64) throw new AnnotationProblem(422, '单条记录关联的位置过多。')
+  const seen = new Set<string>()
+  const result: NoteTarget[] = []
+  for (const item of raw) {
+    const key = targetKey(item)
+    if (!seen.has(key)) {
+      seen.add(key)
+      result.push(item)
+    }
+  }
+  return result
+}
+
 function getContentRevision(db: DatabaseSync, groupId: string): number {
   if (!hasTable(db, 'annotation_revision')) return 0
   const row = db
@@ -93,7 +147,7 @@ function getContentRevision(db: DatabaseSync, groupId: string): number {
   return row ? Number(row.revision) : 0
 }
 
-function bumpContentRevision(db: DatabaseSync, groupId: string, now: number): number {
+export function bumpContentRevision(db: DatabaseSync, groupId: string, now: number): number {
   db.prepare(
     `INSERT INTO annotation_revision (group_id, revision, updated_at)
      VALUES (?, 1, ?)
@@ -133,18 +187,25 @@ function loadRawAnnotation(db: DatabaseSync, groupId: string, id: string): Annot
     .get(groupId, id) as AnnotationRow | undefined
 }
 
-function loadAnchorMap(db: DatabaseSync, groupId: string, ids?: string[]): Map<string, StoredAnchorRow> {
-  const map = new Map<string, StoredAnchorRow>()
+function loadAnchorMap(db: DatabaseSync, groupId: string, ids?: string[]): Map<string, StoredAnchorRow[]> {
+  const map = new Map<string, StoredAnchorRow[]>()
   if (!hasTable(db, 'annotation_anchor')) return map
   const rows = (
     ids && ids.length === 1
       ? db
-          .prepare('SELECT * FROM annotation_anchor WHERE group_id = ? AND annotation_id = ? AND seq = 0')
+          .prepare('SELECT * FROM annotation_anchor WHERE group_id = ? AND annotation_id = ? ORDER BY seq ASC')
           .all(groupId, ids[0])
-      : db.prepare('SELECT * FROM annotation_anchor WHERE group_id = ? AND seq = 0').all(groupId)
+      : db.prepare('SELECT * FROM annotation_anchor WHERE group_id = ? ORDER BY annotation_id ASC, seq ASC').all(groupId)
   ) as unknown as StoredAnchorRow[]
+  const idSet = ids ? new Set(ids) : null
   for (const row of rows) {
-    if (!ids || ids.includes(row.annotation_id)) map.set(row.annotation_id, row)
+    if (idSet && !idSet.has(row.annotation_id)) continue
+    let list = map.get(row.annotation_id)
+    if (!list) {
+      list = []
+      map.set(row.annotation_id, list)
+    }
+    list.push(row)
   }
   return map
 }
@@ -159,8 +220,9 @@ function loadTagMap(db: DatabaseSync, groupId: string, ids?: string[]): Map<stri
           .all(groupId, ids[0])
       : db.prepare('SELECT annotation_id, tag FROM annotation_tag WHERE group_id = ? ORDER BY tag ASC').all(groupId)
   ) as unknown as { annotation_id: string; tag: string }[]
+  const idSet = ids ? new Set(ids) : null
   for (const row of rows) {
-    if (ids && !ids.includes(row.annotation_id)) continue
+    if (idSet && !idSet.has(row.annotation_id)) continue
     let list = map.get(row.annotation_id)
     if (!list) {
       list = []
@@ -171,12 +233,39 @@ function loadTagMap(db: DatabaseSync, groupId: string, ids?: string[]): Map<stri
   return map
 }
 
+function loadArtifactMap(db: DatabaseSync, groupId: string, ids?: string[]): Map<string, string[]> {
+  const map = new Map<string, string[]>()
+  if (!hasTable(db, 'annotation_artifact')) return map
+  const rows = (
+    ids && ids.length === 1
+      ? db
+          .prepare('SELECT annotation_id, artifact_id FROM annotation_artifact WHERE group_id = ? AND annotation_id = ? ORDER BY seq ASC')
+          .all(groupId, ids[0])
+      : db
+          .prepare('SELECT annotation_id, artifact_id FROM annotation_artifact WHERE group_id = ? ORDER BY annotation_id ASC, seq ASC')
+          .all(groupId)
+  ) as unknown as { annotation_id: string; artifact_id: string }[]
+  const idSet = ids ? new Set(ids) : null
+  for (const row of rows) {
+    if (idSet && !idSet.has(row.annotation_id)) continue
+    let list = map.get(row.annotation_id)
+    if (!list) {
+      list = []
+      map.set(row.annotation_id, list)
+    }
+    list.push(row.artifact_id)
+  }
+  return map
+}
+
 function hydrateRecord(
   bundle: ReadingBundle,
   row: AnnotationRow,
-  anchorRow: StoredAnchorRow | undefined,
+  anchorRows: StoredAnchorRow[],
   tags: string[],
+  artifactIds: string[],
 ): AnnotationRecord {
+  const anchors = anchorRows.map(item => buildAnchorView(bundle, item))
   return {
     id: row.id,
     groupId: row.group_id,
@@ -189,7 +278,9 @@ function hydrateRecord(
     updatedAt: Number(row.updated_at),
     deletedAt: row.deleted_at === null ? null : Number(row.deleted_at),
     tags,
-    anchor: anchorRow ? buildAnchorView(bundle, anchorRow) : null,
+    anchor: anchors[0] ?? null,
+    anchors,
+    ...(artifactIds.length ? { artifactIds } : {}),
   }
 }
 
@@ -199,7 +290,8 @@ function loadRecordById(db: DatabaseSync, bundle: ReadingBundle, id: string): An
   if (!row) return undefined
   const anchors = loadAnchorMap(db, groupId, [id])
   const tags = loadTagMap(db, groupId, [id])
-  return hydrateRecord(bundle, row, anchors.get(id), tags.get(id) || [])
+  const artifacts = loadArtifactMap(db, groupId, [id])
+  return hydrateRecord(bundle, row, anchors.get(id) || [], tags.get(id) || [], artifacts.get(id) || [])
 }
 
 function loadScopeRecords(db: DatabaseSync, bundle: ReadingBundle, scope: AnnotationScope): AnnotationRecord[] {
@@ -218,7 +310,10 @@ function loadScopeRecords(db: DatabaseSync, bundle: ReadingBundle, scope: Annota
   if (!rows.length) return []
   const anchors = loadAnchorMap(db, groupId)
   const tags = loadTagMap(db, groupId)
-  return rows.map(row => hydrateRecord(bundle, row, anchors.get(row.id), tags.get(row.id) || []))
+  const artifacts = loadArtifactMap(db, groupId)
+  return rows.map(row =>
+    hydrateRecord(bundle, row, anchors.get(row.id) || [], tags.get(row.id) || [], artifacts.get(row.id) || []),
+  )
 }
 
 export function listVerifiedMarks(db: DatabaseSync, bundle: ReadingBundle): { marks: ReaderMark[]; contentRevision: number } {
@@ -235,6 +330,8 @@ export function applyAnnotationFilters(
   filter: AnnotationListFilter,
 ): AnnotationRecord[] {
   let list = records
+  const anchorsOf = (item: AnnotationRecord) =>
+    item.anchors?.length ? item.anchors : item.anchor ? [item.anchor] : []
 
   if (filter.ids && filter.ids.length > 0) {
     const wanted = new Set(filter.ids)
@@ -244,14 +341,17 @@ export function applyAnnotationFilters(
     list = list.filter(item => item.kind === filter.kind)
   }
   if (filter.bookId) {
-    list = list.filter(item => item.anchor && (item.anchor.bookId === filter.bookId || item.anchor.bookIds.includes(filter.bookId!)))
+    list = list.filter(item =>
+      anchorsOf(item).some(anchor => anchor.bookId === filter.bookId || anchor.bookIds.includes(filter.bookId!)),
+    )
   }
   if (filter.chapterId) {
-    list = list.filter(
-      item =>
-        item.anchor &&
-        (item.anchor.target.kind === 'reader' || item.anchor.target.kind === 'block') &&
-        item.anchor.target.chapterId === filter.chapterId,
+    list = list.filter(item =>
+      anchorsOf(item).some(
+        anchor =>
+          (anchor.target.kind === 'reader' || anchor.target.kind === 'block') &&
+          anchor.target.chapterId === filter.chapterId,
+      ),
     )
   }
   if (filter.tag) {
@@ -263,7 +363,7 @@ export function applyAnnotationFilters(
     list = list.filter(item => item.color.toLowerCase() === normalized)
   }
   if (filter.status && filter.status !== 'all') {
-    list = list.filter(item => item.anchor?.status === filter.status)
+    list = list.filter(item => anchorsOf(item).some(anchor => anchor.status === filter.status))
   }
   const now = Date.now()
   let sinceMs = filter.since
@@ -283,8 +383,8 @@ export function applyAnnotationFilters(
     const needle = filter.q.trim().toLowerCase()
     list = list.filter(item => {
       if (item.body.toLowerCase().includes(needle)) return true
-      if (item.anchor?.excerpt.toLowerCase().includes(needle)) return true
-      if (item.anchor?.locationLabel.toLowerCase().includes(needle)) return true
+      if (anchorsOf(item).some(anchor => anchor.excerpt.toLowerCase().includes(needle))) return true
+      if (anchorsOf(item).some(anchor => anchor.locationLabel.toLowerCase().includes(needle))) return true
       if (item.tags.some(tag => tag.toLowerCase().includes(needle))) return true
       return false
     })
@@ -331,40 +431,42 @@ export function getAnnotation(
   return { item, contentRevision: getContentRevision(db, bundle.group.id) }
 }
 
-function upsertAnchor(db: DatabaseSync, groupId: string, annotationId: string, anchor: PreparedAnchor): void {
-  db.prepare(
+function replaceAnchors(
+  db: DatabaseSync,
+  groupId: string,
+  annotationId: string,
+  anchors: PreparedAnchor[],
+): void {
+  db.prepare('DELETE FROM annotation_anchor WHERE group_id = ? AND annotation_id = ?').run(groupId, annotationId)
+  if (!anchors.length) return
+  const bindingId = randomUUID()
+  const insert = db.prepare(
     `INSERT INTO annotation_anchor
       (group_id, annotation_id, seq, target_kind, book_id, chapter_id, block_id, source_id, source_block, concept_id,
-       start_offset, end_offset, excerpt, content_hash, status)
-     VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'attached')
-     ON CONFLICT(group_id, annotation_id, seq) DO UPDATE SET
-       target_kind = excluded.target_kind,
-       book_id = excluded.book_id,
-       chapter_id = excluded.chapter_id,
-       block_id = excluded.block_id,
-       source_id = excluded.source_id,
-       source_block = excluded.source_block,
-       concept_id = excluded.concept_id,
-       start_offset = excluded.start_offset,
-       end_offset = excluded.end_offset,
-       excerpt = excluded.excerpt,
-       content_hash = excluded.content_hash,
-       status = 'attached'`,
-  ).run(
-    groupId,
-    annotationId,
-    anchor.targetKind,
-    anchor.bookId,
-    anchor.chapterId,
-    anchor.blockId,
-    anchor.sourceId,
-    anchor.sourceBlock,
-    anchor.conceptId,
-    anchor.startOffset,
-    anchor.endOffset,
-    anchor.excerpt,
-    anchor.contentHash,
+       start_offset, end_offset, excerpt, content_hash, status, at_end, binding_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'attached', ?, ?)`,
   )
+  for (let seq = 0; seq < anchors.length; seq++) {
+    const anchor = anchors[seq]
+    insert.run(
+      groupId,
+      annotationId,
+      seq,
+      anchor.targetKind,
+      anchor.bookId,
+      anchor.chapterId,
+      anchor.blockId,
+      anchor.sourceId,
+      anchor.sourceBlock,
+      anchor.conceptId,
+      anchor.startOffset,
+      anchor.endOffset,
+      anchor.excerpt,
+      anchor.contentHash,
+      anchor.atEnd ? 1 : 0,
+      bindingId,
+    )
+  }
 }
 
 function replaceTags(db: DatabaseSync, groupId: string, annotationId: string, tags: string[]): void {
@@ -374,60 +476,69 @@ function replaceTags(db: DatabaseSync, groupId: string, annotationId: string, ta
   for (const tag of tags) insert.run(groupId, annotationId, tag)
 }
 
+function replaceArtifacts(db: DatabaseSync, groupId: string, annotationId: string, artifactIds: string[]): void {
+  if (!hasTable(db, 'annotation_artifact')) return
+  db.prepare('DELETE FROM annotation_artifact WHERE group_id = ? AND annotation_id = ?').run(groupId, annotationId)
+  if (!artifactIds.length) return
+  const insert = db.prepare(
+    'INSERT INTO annotation_artifact (group_id, annotation_id, seq, artifact_id) VALUES (?, ?, ?, ?)',
+  )
+  for (let seq = 0; seq < artifactIds.length; seq++) {
+    insert.run(groupId, annotationId, seq, artifactIds[seq])
+  }
+}
+
+function preparedHighlightKey(anchor: PreparedAnchor): string {
+  return JSON.stringify([
+    anchor.targetKind,
+    anchor.chapterId,
+    anchor.blockId,
+    anchor.sourceId,
+    anchor.sourceBlock,
+    anchor.startOffset,
+    anchor.endOffset,
+    anchor.contentHash,
+  ])
+}
+
+function storedHighlightKey(row: StoredAnchorRow): string {
+  return JSON.stringify([
+    row.target_kind,
+    row.chapter_id,
+    row.block_id,
+    row.source_id,
+    row.source_block,
+    row.start_offset,
+    row.end_offset,
+    row.content_hash,
+  ])
+}
+
 function findDuplicateHighlight(
   db: DatabaseSync,
   groupId: string,
   color: string,
   isPrivate: boolean,
-  anchor: PreparedAnchor,
+  anchors: PreparedAnchor[],
 ): string | undefined {
-  if (anchor.targetKind === 'reader') {
-    const row = db
-      .prepare(
-        `SELECT a.id FROM annotation a
-         JOIN annotation_anchor an ON an.group_id = a.group_id AND an.annotation_id = a.id AND an.seq = 0
-         WHERE a.group_id = ? AND a.kind = 'highlight' AND a.deleted_at IS NULL
-           AND a.color = ? AND a.private = ?
-           AND an.status = 'attached' AND an.target_kind = 'reader'
-           AND an.chapter_id = ? AND an.block_id = ?
-           AND an.start_offset = ? AND an.end_offset = ? AND an.content_hash = ?
-         LIMIT 1`,
-      )
-      .get(
-        groupId,
-        color,
-        isPrivate ? 1 : 0,
-        anchor.chapterId,
-        anchor.blockId,
-        anchor.startOffset,
-        anchor.endOffset,
-        anchor.contentHash,
-      ) as { id: string } | undefined
-    return row?.id
-  }
-  if (anchor.targetKind === 'source') {
-    const row = db
-      .prepare(
-        `SELECT a.id FROM annotation a
-         JOIN annotation_anchor an ON an.group_id = a.group_id AND an.annotation_id = a.id AND an.seq = 0
-         WHERE a.group_id = ? AND a.kind = 'highlight' AND a.deleted_at IS NULL
-           AND a.color = ? AND a.private = ?
-           AND an.status = 'attached' AND an.target_kind = 'source'
-           AND an.source_id = ? AND an.source_block = ?
-           AND an.start_offset = ? AND an.end_offset = ? AND an.content_hash = ?
-         LIMIT 1`,
-      )
-      .get(
-        groupId,
-        color,
-        isPrivate ? 1 : 0,
-        anchor.sourceId,
-        anchor.sourceBlock,
-        anchor.startOffset,
-        anchor.endOffset,
-        anchor.contentHash,
-      ) as { id: string } | undefined
-    return row?.id
+  if (!anchors.length) return undefined
+  const wanted = anchors.map(preparedHighlightKey).sort()
+  const candidates = db
+    .prepare(
+      `SELECT id FROM annotation
+       WHERE group_id = ? AND kind = 'highlight' AND deleted_at IS NULL
+         AND color = ? AND private = ?`,
+    )
+    .all(groupId, color, isPrivate ? 1 : 0) as unknown as { id: string }[]
+  if (!candidates.length) return undefined
+  const candidateIds = candidates.map(c => c.id)
+  const anchorMap = loadAnchorMap(db, groupId, candidateIds)
+  for (const id of candidateIds) {
+    const rows = anchorMap.get(id) || []
+    if (rows.length !== wanted.length) continue
+    if (rows.some(r => r.status !== 'attached' || Number(r.at_end ?? 0) === 1)) continue
+    const existing = rows.map(storedHighlightKey).sort()
+    if (existing.every((val, i) => val === wanted[i])) return id
   }
   return undefined
 }
@@ -444,13 +555,17 @@ export function createAnnotation(
   if (body.length > 50_000) throw new AnnotationProblem(422, '笔记内容过长。')
   const isPrivate = Boolean(input.private)
   const tags = normalizeTags(input.tags)
-  const target = input.target ?? null
+  const rawTargets = resolveTargets(input.targets, input.target)
+  const artifactIds = normalizeArtifactIds(input.artifactIds)
 
   if (input.kind === 'highlight') {
-    if (!target || (target.kind !== 'reader' && target.kind !== 'source')) {
+    if (artifactIds.length > 0) {
+      throw new AnnotationProblem(422, '只有笔记可以关联展示对象。')
+    }
+    if (!rawTargets.length || rawTargets.some(t => t.kind !== 'reader' && t.kind !== 'source')) {
       throw new AnnotationProblem(422, '划线必须关联读本或原著中的一段文字。')
     }
-  } else if (!target && !body.trim()) {
+  } else if (!rawTargets.length && !body.trim() && !artifactIds.length) {
     throw new AnnotationProblem(422, '独立笔记内容不能为空。')
   }
 
@@ -460,7 +575,8 @@ export function createAnnotation(
     color,
     private: isPrivate,
     tags,
-    target,
+    ...(rawTargets.length > 1 ? { targets: rawTargets } : { target: rawTargets[0] ?? null }),
+    artifactIds: artifactIds.length ? artifactIds : undefined,
   })
 
   return withTransaction(db, () => {
@@ -475,11 +591,12 @@ export function createAnnotation(
       return { item: existing, marks, contentRevision, replayed: true }
     }
 
-    const preparedAnchor = target ? validateAndBuildAnchor(bundle, target) : null
+    validateArtifactIds(db, groupId, input.kind, artifactIds)
+    const preparedAnchors = rawTargets.map(t => validateAndBuildAnchor(bundle, t))
     const now = Date.now()
 
-    if (input.kind === 'highlight' && preparedAnchor) {
-      const duplicateId = findDuplicateHighlight(db, groupId, color, isPrivate, preparedAnchor)
+    if (input.kind === 'highlight' && preparedAnchors.length) {
+      const duplicateId = findDuplicateHighlight(db, groupId, color, isPrivate, preparedAnchors)
       if (duplicateId) {
         const existing = loadRecordById(db, bundle, duplicateId)!
         saveOperation(db, groupId, input.opId, requestHash, duplicateId, existing.revision, 200, now)
@@ -494,8 +611,9 @@ export function createAnnotation(
        VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, NULL)`,
     ).run(groupId, id, input.kind, body, color, isPrivate ? 1 : 0, now, now)
 
-    if (preparedAnchor) upsertAnchor(db, groupId, id, preparedAnchor)
+    if (preparedAnchors.length) replaceAnchors(db, groupId, id, preparedAnchors)
     replaceTags(db, groupId, id, tags)
+    replaceArtifacts(db, groupId, id, artifactIds)
 
     const contentRevision = bumpContentRevision(db, groupId, now)
     saveOperation(db, groupId, input.opId, requestHash, id, 1, 201, now)
@@ -516,6 +634,7 @@ export function updateAnnotation(
     throw new AnnotationProblem(422, '笔记内容过长。')
   }
   const normalizedTags = input.tags !== undefined ? normalizeTags(input.tags) : undefined
+  const normalizedArtifactIds = input.artifactIds !== undefined ? normalizeArtifactIds(input.artifactIds) : undefined
 
   const requestHash = hashRequest('update', {
     id,
@@ -524,6 +643,7 @@ export function updateAnnotation(
     color: input.color?.trim().toLowerCase(),
     private: input.private,
     tags: normalizedTags,
+    artifactIds: normalizedArtifactIds,
   })
 
   return withTransaction(db, () => {
@@ -548,14 +668,20 @@ export function updateAnnotation(
       throw new AnnotationProblem(409, '该记录已被其他操作更新，请先对比内容后再决定。', 'CONFLICT', current)
     }
 
+    if (normalizedArtifactIds !== undefined) {
+      validateArtifactIds(db, groupId, row.kind, normalizedArtifactIds)
+    }
+
     const nextBody = input.body !== undefined ? input.body : row.body
     const nextColor =
       input.color !== undefined ? normalizeAnnotationColor(input.color, row.kind) : row.color
     if (!nextColor) throw new AnnotationProblem(422, '不支持的标注颜色。')
     const nextPrivate = input.private !== undefined ? (input.private ? 1 : 0) : row.private
 
-    const anchors = loadAnchorMap(db, groupId, [id])
-    if (row.kind === 'note' && !anchors.has(id) && !nextBody.trim()) {
+    const anchors = loadAnchorMap(db, groupId, [id]).get(id) || []
+    const nextArtifactIds =
+      normalizedArtifactIds !== undefined ? normalizedArtifactIds : (loadArtifactMap(db, groupId, [id]).get(id) || [])
+    if (row.kind === 'note' && !anchors.length && !nextBody.trim() && !nextArtifactIds.length) {
       throw new AnnotationProblem(422, '独立笔记内容不能为空。')
     }
 
@@ -568,6 +694,7 @@ export function updateAnnotation(
     ).run(nextBody, nextColor, nextPrivate, nextRevision, now, groupId, id)
 
     if (normalizedTags !== undefined) replaceTags(db, groupId, id, normalizedTags)
+    if (normalizedArtifactIds !== undefined) replaceArtifacts(db, groupId, id, normalizedArtifactIds)
 
     const contentRevision = bumpContentRevision(db, groupId, now)
     saveOperation(db, groupId, input.opId, requestHash, id, nextRevision, 200, now)
@@ -656,12 +783,15 @@ export function restoreAnnotation(
       throw new AnnotationProblem(409, '该记录已被更新，请刷新后再还原。', 'CONFLICT', current)
     }
 
-    // Re-verify anchor on restore; if original text changed, transition to stale while keeping excerpt.
-    const anchorRow = loadAnchorMap(db, groupId, [id]).get(id)
-    if (anchorRow && anchorRow.status === 'attached' && !isAnchorLiveVerified(bundle, anchorRow)) {
-      db.prepare(
-        `UPDATE annotation_anchor SET status = 'stale' WHERE group_id = ? AND annotation_id = ? AND seq = 0`,
-      ).run(groupId, id)
+    // Re-verify every anchor on restore; if original text changed, transition to stale while keeping excerpt.
+    const anchorRows = loadAnchorMap(db, groupId, [id]).get(id) || []
+    const markStale = db.prepare(
+      `UPDATE annotation_anchor SET status = 'stale' WHERE group_id = ? AND annotation_id = ? AND seq = ?`,
+    )
+    for (const anchorRow of anchorRows) {
+      if (anchorRow.status === 'attached' && !isAnchorLiveVerified(bundle, anchorRow)) {
+        markStale.run(groupId, id, anchorRow.seq)
+      }
     }
 
     const now = Date.now()
@@ -709,15 +839,15 @@ export function detachAnnotation(
       throw new AnnotationProblem(409, '该记录已被更新，请刷新后重试。', 'CONFLICT', current)
     }
 
-    const anchorRow = loadAnchorMap(db, groupId, [id]).get(id)
-    if (!anchorRow) {
+    const anchorRows = loadAnchorMap(db, groupId, [id]).get(id) || []
+    if (!anchorRows.length) {
       throw new AnnotationProblem(422, '独立笔记没有可解除的出处关联。')
     }
 
     const now = Date.now()
     const nextRevision = Number(row.revision) + 1
     db.prepare(
-      `UPDATE annotation_anchor SET status = 'detached' WHERE group_id = ? AND annotation_id = ? AND seq = 0`,
+      `UPDATE annotation_anchor SET status = 'detached' WHERE group_id = ? AND annotation_id = ?`,
     ).run(groupId, id)
     db.prepare(`UPDATE annotation SET revision = ?, updated_at = ? WHERE group_id = ? AND id = ?`).run(
       nextRevision,
@@ -741,7 +871,14 @@ export function reattachAnnotation(
   input: ReattachAnnotationInput,
 ): AnnotationMutationResponse {
   const groupId = bundle.group.id
-  const requestHash = hashRequest('reattach', { id, revision: input.revision, target: input.target })
+  const rawTargets = resolveTargets(input.targets, input.target)
+  if (!rawTargets.length) {
+    throw new AnnotationProblem(422, '请至少选择一个关联位置。')
+  }
+  const requestHash = hashRequest('reattach', {
+    id, revision: input.revision,
+    ...(rawTargets.length > 1 ? { targets: rawTargets } : { target: rawTargets[0] }),
+  })
 
   return withTransaction(db, () => {
     const prior = findOperation(db, groupId, input.opId)
@@ -764,14 +901,14 @@ export function reattachAnnotation(
       const current = loadRecordById(db, bundle, id)
       throw new AnnotationProblem(409, '该记录已被更新，请刷新后重试。', 'CONFLICT', current)
     }
-    if (row.kind === 'highlight' && input.target.kind !== 'reader' && input.target.kind !== 'source') {
+    if (row.kind === 'highlight' && rawTargets.some(t => t.kind !== 'reader' && t.kind !== 'source')) {
       throw new AnnotationProblem(422, '划线只能关联读本或原著文字区间。')
     }
 
-    const prepared = validateAndBuildAnchor(bundle, input.target)
+    const prepared = rawTargets.map(t => validateAndBuildAnchor(bundle, t))
     const now = Date.now()
     const nextRevision = Number(row.revision) + 1
-    upsertAnchor(db, groupId, id, prepared)
+    replaceAnchors(db, groupId, id, prepared)
     db.prepare(`UPDATE annotation SET revision = ?, updated_at = ? WHERE group_id = ? AND id = ?`).run(
       nextRevision,
       now,
@@ -817,6 +954,9 @@ export function deleteAnnotationPermanently(
     }
 
     const now = Date.now()
+    if (hasTable(db, 'annotation_artifact')) {
+      db.prepare('DELETE FROM annotation_artifact WHERE group_id = ? AND annotation_id = ?').run(groupId, id)
+    }
     db.prepare('DELETE FROM annotation_tag WHERE group_id = ? AND annotation_id = ?').run(groupId, id)
     db.prepare('DELETE FROM annotation_anchor WHERE group_id = ? AND annotation_id = ?').run(groupId, id)
     db.prepare('DELETE FROM annotation WHERE group_id = ? AND id = ?').run(groupId, id)
@@ -859,10 +999,14 @@ export function emptyTrash(
       .all(groupId, isPrivate) as unknown as { id: string }[]
     const now = Date.now()
     if (targets.length > 0) {
+      const delArtifact = hasTable(db, 'annotation_artifact')
+        ? db.prepare('DELETE FROM annotation_artifact WHERE group_id = ? AND annotation_id = ?')
+        : undefined
       const delTag = db.prepare('DELETE FROM annotation_tag WHERE group_id = ? AND annotation_id = ?')
       const delAnchor = db.prepare('DELETE FROM annotation_anchor WHERE group_id = ? AND annotation_id = ?')
       const delAnn = db.prepare('DELETE FROM annotation WHERE group_id = ? AND id = ?')
       for (const { id } of targets) {
+        delArtifact?.run(groupId, id)
         delTag.run(groupId, id)
         delAnchor.run(groupId, id)
         delAnn.run(groupId, id)
@@ -892,19 +1036,27 @@ export function noteSearchRows(db: DatabaseSync, groupId: string): NoteSearchRow
     .all(groupId) as unknown as { id: string; body: string; revision: number }[]
   if (!rows.length) return []
 
-  const excerpts = new Map<string, string>()
+  const excerpts = new Map<string, string[]>()
   if (hasTable(db, 'annotation_anchor')) {
     const anchorRows = db
-      .prepare('SELECT annotation_id, excerpt FROM annotation_anchor WHERE group_id = ? AND seq = 0')
+      .prepare('SELECT annotation_id, excerpt FROM annotation_anchor WHERE group_id = ? ORDER BY annotation_id ASC, seq ASC')
       .all(groupId) as unknown as { annotation_id: string; excerpt: string }[]
-    for (const row of anchorRows) excerpts.set(row.annotation_id, row.excerpt)
+    for (const row of anchorRows) {
+      if (!row.excerpt) continue
+      let list = excerpts.get(row.annotation_id)
+      if (!list) {
+        list = []
+        excerpts.set(row.annotation_id, list)
+      }
+      if (!list.includes(row.excerpt)) list.push(row.excerpt)
+    }
   }
 
   const tagsById = loadTagMap(db, groupId)
   return rows.map(row => ({
     id: row.id,
     body: row.body,
-    excerpt: excerpts.get(row.id) || '',
+    excerpt: (excerpts.get(row.id) || []).join('\n'),
     tags: tagsById.get(row.id) || [],
     revision: Number(row.revision),
   }))
@@ -932,6 +1084,7 @@ export function hasAnnotations(db: DatabaseSync, groupId: string, chapterId: str
 /** Deletes all annotation data for a group. Caller manages any surrounding transaction. */
 export function deleteAnnotations(db: DatabaseSync, groupId: string): void {
   const ordered = [
+    'annotation_artifact',
     'annotation_tag',
     'annotation_anchor',
     'annotation_operation',

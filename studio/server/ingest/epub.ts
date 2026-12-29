@@ -18,7 +18,14 @@ function archivePath(href: string): string | undefined {
   return path
 }
 
-export async function inspectEpub(bytes: Buffer, fallback: string): Promise<Inspection> {
+interface LocalBook {
+  book: EPUB
+  exists(href: string): boolean
+  unavailable(href: string): boolean
+  read(href: string): Promise<Buffer>
+}
+
+async function withEpub<T>(bytes: Buffer, use: (opened: LocalBook) => Promise<T>): Promise<T> {
   const zip = await openZip(bytes)
   const window = new JSDOM(undefined, { virtualConsole: new VirtualConsole() }).window
   // Foliate calls the browser DOMParser. This window belongs to this ingest worker only.
@@ -67,6 +74,49 @@ export async function inspectEpub(bytes: Buffer, fallback: string): Promise<Insp
     } catch (error) {
       throw new Error('无法读取 EPUB 的目录或元数据，请检查书稿是否完整。', { cause: error })
     }
+    const unavailable = (href: string) => {
+      const entry = findEntry(href)
+      return !entry || encrypted.has(entry.fileName) || entry.isEncrypted()
+    }
+    return await use({ book, unavailable, exists: href => Boolean(findEntry(href)), async read(href) {
+      const entry = findEntry(href)
+      if (!entry || unavailable(href)) throw new Error('插图资源不可用。')
+      return readZipEntry(zip, entry)
+    } })
+  } finally {
+    book?.destroy()
+    window.close()
+    zip.close()
+  }
+}
+
+export function epubIllustration(bytes: Buffer, sectionId: string, image: number) {
+  return withEpub(bytes, async ({ book, read, unavailable }) => {
+    const section = book.sections.find(item => item.id === sectionId)
+    if (!section || unavailable(section.id)) throw new Error('找不到该插图所在的原书章节。')
+    const doc = await section.createDocument()
+    const paths: string[] = []
+    for (const node of doc.querySelectorAll('img, image')) {
+      const href = node.getAttribute('src') || node.getAttribute('href') ||
+        node.getAttributeNS('http://www.w3.org/1999/xlink', 'href')
+      if (!href || /^([a-z][\w+.-]*:|\/)/i.test(href.trim())) continue
+      const path = section.resolveHref(href)
+      if (!unavailable(path)) paths.push(path)
+    }
+    if (!paths[image]) throw new Error('本章没有对应的本地插图。')
+    const data = await read(paths[image])
+    // Never serve an arbitrary ZIP member or active document as a browser resource.
+    const signature = data.subarray(0, 12).toString('hex')
+    if (signature.startsWith('89504e470d0a1a0a')) return { type: 'image/png', data }
+    if (signature.startsWith('ffd8ff')) return { type: 'image/jpeg', data }
+    if (/^47494638(37|39)61/.test(signature)) return { type: 'image/gif', data }
+    if (/^52494646.{8}57454250/.test(signature)) return { type: 'image/webp', data }
+    throw new Error('此插图格式暂不支持。')
+  })
+}
+
+export async function inspectEpub(bytes: Buffer, fallback: string): Promise<Inspection> {
+  return withEpub(bytes, async ({ book, unavailable, exists }) => {
     const { resources, metadata } = book
     const authors = Array.isArray(metadata.author) ? metadata.author : metadata.author === undefined ? [] : [metadata.author]
     const inspection: Inspection = {
@@ -81,12 +131,11 @@ export async function inspectEpub(bytes: Buffer, fallback: string): Promise<Insp
       const location = section ? `第 ${number} 个章节文件（${section.id}）` : `第 ${number} 个章节文件（${item.idref}）`
       const id = `epub:${number}`
       const missing = (reason: string) => inspection.issues.push({ id, kind: 'missing', message: `${location}${reason}` })
-      const entry = section && findEntry(section.id)
-      if (!section || !entry) {
+      if (!section || !exists(section.id)) {
         missing('不可用，请补充完整的 EPUB 或跳过该项。')
         continue
       }
-      if (encrypted.has(entry.fileName) || entry.isEncrypted()) {
+      if (unavailable(section.id)) {
         missing('已加密，请补充可读取的版本。')
         continue
       }
@@ -134,9 +183,5 @@ export async function inspectEpub(bytes: Buffer, fallback: string): Promise<Insp
     }
     if (!resources.spine.length) throw new Error('EPUB 的阅读顺序中没有章节。')
     return inspection
-  } finally {
-    book?.destroy()
-    window.close()
-    zip.close()
-  }
+  })
 }

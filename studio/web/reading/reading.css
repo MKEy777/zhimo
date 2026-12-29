@@ -8,6 +8,8 @@
 .reader-block .reading-hit { color:inherit; background:color-mix(in srgb, #f9bf32 48%, transparent); border-radius:2px; }
 .reading-marks { position:absolute; right:-32px; top:.32em; padding:3px; display:inline-flex; gap:2px; align-items:center; background:none; border:none; font:12px system-ui; color:var(--accent); }
 .reading-marks:hover { background:var(--accent-light); }
+.reader-block .end-marks { font:13px system-ui; color:var(--accent); background:var(--accent-light); margin-bottom:10px; }
+.selection-menu { max-width:calc(100vw - 16px); flex-wrap:wrap; }
 .reading-preview-controls, .selection-menu { display:flex; align-items:center; background:var(--paper); padding:4px; gap:3px; border:1px solid var(--line); border-radius:9px; box-shadow:var(--shadow); }
 .reading-preview-controls { position:absolute; left:50%; bottom:20px; transform:translateX(-50%); z-index:7; white-space:nowrap; }
 .selection-menu button { white-space:nowrap; font-size:13px; padding:7px 9px; min-height:32px; }

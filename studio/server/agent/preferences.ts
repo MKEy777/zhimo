@@ -1,10 +1,18 @@
+import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { defaultAgentPreferences, type AgentPreferences } from '../../shared/types.js'
+import type { Workbench } from '../contract.js'
 import { AgentProblem } from './problem.js'
 
 const legacyTurns = z.number().int().min(0).max(4)
-const context = z.object({ lookup: z.boolean(), includePreferences: z.boolean() })
+const context = z.object({
+  lookup: z.boolean(),
+  includePreferences: z.boolean(),
+  includeMap: z.boolean().optional(),
+  includeNotes: z.boolean().optional(),
+  includePosition: z.boolean().optional(),
+})
 export const turnContext = z.union([
   context.extend({ includeHistory: z.boolean() }).strict(),
   context.extend({ historyTurns: legacyTurns }).strict(),
@@ -19,6 +27,14 @@ const preferences = z.union([
   fields.extend({ historyTurns: legacyTurns }).strict().transform(({ historyTurns, ...value }): AgentPreferences =>
     ({ ...value, memory: historyTurns === 0 ? 'off' : 'auto' })),
 ])
+
+export function modelPreferences(workbench: Workbench, groupId: string, include: boolean) {
+  const entries = include ? workbench.preferences(groupId) : []
+  const enabled = entries.filter(entry => entry.enabled)
+  const key = include ? createHash('sha256').update(JSON.stringify(entries.map(({ id, scope, enabled, revision, text }) =>
+    [id, scope, enabled, revision, enabled ? text : null]))).digest('hex') : null
+  return { key, enabled }
+}
 
 export function agentPreferences(db: DatabaseSync) {
   db.exec(`CREATE TABLE IF NOT EXISTS agent_preferences (

@@ -18,6 +18,7 @@ export interface NoteSearchRow {
 
 export interface ReaderMark {
   id: string
+  atEnd?: boolean
   chapterId: string
   blockId: string
   from: number
@@ -34,7 +35,9 @@ export interface ReaderPanelProps {
 }
 
 export interface NotebookProps extends ReaderPanelProps {
-  intent?: { action: 'open' | 'note' | 'highlight' | 'list'; target?: NoteTarget; ids?: string[]; serial: number }
+  onAttach?(noteId: string): void
+  onSource?(id: string): void
+  intent?: { action: 'open' | 'note' | 'highlight' | 'list'; target?: NoteTarget; targets?: NoteTarget[]; ids?: string[]; serial: number }
   onMarks(marks: ReaderMark[]): void
   onChanged(): void
 }

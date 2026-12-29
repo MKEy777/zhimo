@@ -15,6 +15,8 @@ import type { Paragraph, ReadingBundle, ReadingPosition } from '../../shared/typ
 import { AgentProblem } from '../agent/problem.js'
 import { sampleBundle } from '../sample.js'
 import { pauseRestoredActiveJobs, runMigrations } from './migrate.js'
+import { replayRewrites } from '../rewrites/index.js'
+import { installPersonalConcepts } from '../workbench/concepts.js'
 import { browserSettingsSchema, FORBIDDEN_TABLES, inspectLibrarySummary } from './snapshot.js'
 
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -584,6 +586,12 @@ export async function verifyAndPrepareRestoredDir(
       if (unappliedEdits > 0) {
         warnings.push(`有 ${unappliedEdits} 条本地段落改写因原段已变化未能自动套用（原记录已保留）。`)
       }
+    }
+
+    // Reconstruct the same edition used by the reader, including anchors on personal cards.
+    for (const bundle of bundles.values()) {
+      installPersonalConcepts(db, bundle)
+      replayRewrites(db, bundle)
     }
 
     // 5. Verify annotations against post-edit text

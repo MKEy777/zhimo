@@ -4,7 +4,10 @@ import { api, change, groupApi, messageOf, request } from './api'
 import { Dialog, Trouble } from './ui'
 import type { LightGroup } from './volume'
 
-interface RemovalSummary { generated: boolean; notes: number; highlights: number; trashed: number; threads: number; revision: string }
+interface RemovalSummary {
+  generated: boolean; notes: number; highlights: number; trashed: number; threads: number; revision: string
+  concepts?: number; preferences?: number; revisions?: number; artifacts?: number
+}
 
 export function GroupManager({ groups, onClose, onChange, offline }: {
   offline?: boolean
@@ -77,6 +80,8 @@ export function GroupManager({ groups, onClose, onChange, offline }: {
           (summary?.generated ?? Boolean((remove.light || remove.format) && !remove.sample)) ? <>
             <p>{summary ? '将永久删除本机导入副本、委托、会话和阅读记录。原文件保持不变。' : '同时移除本机导入副本、委托和相关阅读记录。'}</p>
             {summary && <p>包括 {summary.notes} 条笔记、{summary.highlights} 处划线、回收站 {summary.trashed} 项和 {summary.threads} 个会话。</p>}
+            {summary && Boolean(summary.concepts || summary.preferences || summary.revisions || summary.artifacts) &&
+              <p>同时删除 {summary.concepts ?? 0} 张个人词卡、{summary.preferences ?? 0} 条本组偏好、{summary.revisions ?? 0} 条改写记录和 {summary.artifacts ?? 0} 个展示对象。</p>}
             {summary && <a className="quiet" href={'#read/' + encodeURIComponent(remove.id)} onClick={onClose}>先打开读本，在笔记中导出</a>}
           </> : <p className="subtle">此书组将从书架隐藏。恢复后仍可查看原有的阅读记录和笔记。</p>}
         <div className="commission-actions">

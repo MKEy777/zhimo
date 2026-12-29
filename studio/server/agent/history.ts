@@ -1,17 +1,26 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import type { Compaction, Message, ModelSelection, Thread } from '../../shared/types.js'
+import { hasSqlTable } from '../reading-agent/privacy.js'
 import { AgentProblem } from './problem.js'
 import type { NativeState } from './session.js'
 
 export interface Conversation {
   compaction?: Compaction
-  turns: { id: number; user: Message; assistant: Message }[]
+  isolated?: boolean
+  turns: { id: number; user: Message; assistant: Message; isolated?: boolean; preferenceContext?: string }[]
+}
+
+// Keep the marker in the existing transcript row so backup and restore preserve isolation.
+type LocalMessage = Message & { localOnly?: boolean; preferenceContext?: string }
+function readAssistant(value: SQLOutputValue) {
+  const { localOnly, preferenceContext, ...message } = JSON.parse(String(value)) as LocalMessage
+  return { message, localOnly, preferenceContext }
 }
 
 function messagesFrom(row: Record<string, SQLOutputValue>): Message[] {
   const user = JSON.parse(String(row.user)) as Message
-  return row.assistant ? [user, JSON.parse(String(row.assistant)) as Message] : [user]
+  return row.assistant ? [user, readAssistant(row.assistant).message] : [user]
 }
 
 export function threadHistory(db: DatabaseSync) {
@@ -93,10 +102,23 @@ export function threadHistory(db: DatabaseSync) {
       const turns = completedTurns.all(groupId, threadId, row?.through_id ?? 0, legacyLimit ?? -1).reverse()
       return {
         compaction: row && JSON.parse(String(row.value)),
-        turns: turns.map(item => ({
-          id: Number(item.id), user: JSON.parse(String(item.user)), assistant: JSON.parse(String(item.assistant)),
-        })),
+        turns: turns.map(item => {
+          const { message, localOnly, preferenceContext } = readAssistant(item.assistant)
+          return { id: Number(item.id), user: JSON.parse(String(item.user)), assistant: message, isolated: localOnly, preferenceContext }
+        }),
       }
+    },
+    canAttachArtifact(groupId: string, artifactId: string, currentPreferences?: string | null): boolean {
+      if (!hasSqlTable(db, 'agent_artifact')) return true
+      const row = db.prepare(`
+        SELECT t.assistant FROM agent_artifact a
+        LEFT JOIN agent_turn t ON t.group_id = a.group_id AND t.thread_id = a.thread_id
+          AND json_extract(t.assistant, '$.id') = a.message_id
+        WHERE a.group_id = ? AND a.id = ?
+      `).get(groupId, artifactId)
+      if (!row?.assistant) return false
+      const { localOnly, preferenceContext } = readAssistant(row.assistant)
+      return !localOnly && (!preferenceContext || preferenceContext === currentPreferences)
     },
     native(groupId: string, threadId: string): NativeState | undefined {
       const row = readNative.get(groupId, threadId)
@@ -128,16 +150,27 @@ export function threadHistory(db: DatabaseSync) {
         throw error
       }
     },
-    finish(groupId: string, threadId: string, turnId: number | bigint, message: Message, state: NativeState) {
+    finish(
+      groupId: string,
+      threadId: string,
+      turnId: number | bigint,
+      message: Message,
+      state: NativeState,
+      isolated?: boolean,
+      preferenceContext?: string,
+    ) {
       db.exec('BEGIN IMMEDIATE')
       try {
-        completeTurn.run(JSON.stringify(message), turnId, groupId, threadId)
+        completeTurn.run(JSON.stringify({ ...message, localOnly: isolated || undefined, preferenceContext }), turnId, groupId, threadId)
         saveNative(groupId, threadId, state)
         db.exec('COMMIT')
       } catch (error) {
         db.exec('ROLLBACK')
         throw error
       }
+    },
+    finishReceiptOnly(groupId: string, threadId: string, turnId: number | bigint, message: Message) {
+      completeTurn.run(JSON.stringify({ ...message, localOnly: true }), turnId, groupId, threadId)
     },
   }
 }

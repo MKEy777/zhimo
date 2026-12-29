@@ -1,4 +1,6 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { computePosition, flip, offset, shift } from '@floating-ui/dom'
+import type { AppDestination, RewritePreview, RewriteResult } from '../shared/workbench'
 import { ArrowLeft, ArrowUpRight, BookOpen, Check, ChevronRight, List, Network, PanelLeftClose, Send, Sparkles, Type, Undo2, NotebookPen, Search, Highlighter } from 'lucide-react'
 import type { Chapter, Paragraph, Passage, ReaderGroup, ReadingPosition } from '../shared/types'
 import { AgentPanel, useAgent } from './agent'
@@ -20,6 +22,8 @@ import './reading/reading.css'
 import { ResearchGaps, ResearchTopics } from './research-progress'
 
 const localProgress = new Map<string, ReadingPosition>()
+const ReportGraphView = lazy(() => import('./workbench').then(module => ({ default: module.ReportGraphView })))
+const BackupDialog = lazy(() => import('./backup').then(module => ({ default: module.BackupDialog })))
 const progressWrites = new Map<string, Promise<unknown>>()
 
 function saveProgress(groupId: string, position: ReadingPosition, sampledAt: number) {
@@ -41,10 +45,12 @@ const ParagraphView = memo(function ParagraphView({ block, chapterId, located, c
   hit?: Hit; marks?: ReaderMark[]; onMarks: (ids: string[]) => void; onBlockNote?: (target: NoteTarget) => void
   quotes: ReaderGroup['citations']
 }) {
+  const endMarks = marks?.filter(mark => mark.atEnd)
+  const inline = endMarks?.length ? marks?.filter(mark => !mark.atEnd) : marks
   function run(from: number, to: number, insideTerm = false) {
     if (from === to) return null
-    if (!marks?.length && !hit) return block.text.slice(from, to)
-    return fragments(from, to, marks ?? [], hit).map(piece => {
+    if (!inline?.length && !hit) return block.text.slice(from, to)
+    return fragments(from, to, inline ?? [], hit).map(piece => {
       const value = block.text.slice(piece.from, piece.to)
       if (!piece.marks.length && !piece.found) return value
       const clickable = !!piece.marks.length && !insideTerm
@@ -88,8 +94,14 @@ const ParagraphView = memo(function ParagraphView({ block, chapterId, located, c
       : block.kind === 'h3' ? <h4>{text}{refs}</h4>
       : block.kind === 'quote' ? <blockquote>{text}{refs}</blockquote>
       : <p>{text}{refs}</p>}
-    {!!marks?.length && <button className="reading-marks" onClick={() => onMarks(marks.map(mark => mark.id))}
-      aria-label={`查看本段 ${marks.length} 条划线和笔记`}><NotebookPen size={14} />{marks.length}</button>}
+    {!!inline?.length && <button className="reading-marks" onClick={() => onMarks(inline.map(mark => mark.id))}
+      aria-label={`查看本段 ${inline.length} 条划线和笔记`}><NotebookPen size={14} />{inline.length}</button>}
+    {!!endMarks?.length && <button className="quiet end-marks" onClick={() => onMarks(endMarks.map(mark => mark.id))}>
+      <NotebookPen size={14} />{(['note', 'highlight'] as const).flatMap(kind => {
+        const count = new Set(endMarks.filter(mark => mark.kind === kind).map(mark => mark.id)).size
+        return count ? [count + (kind === 'note' ? ' 条笔记' : ' 处划线')] : []
+      }).join(' · ')}
+    </button>}
     {rich && onBlockNote && <button className="quiet" onClick={() => onBlockNote({ kind: 'block', chapterId, blockId: block.id })}>给本段记笔记</button>}
     {block.edited && <button className="quiet undo-button" onClick={() => onUndo(chapterId, block)}><Undo2 size={14} />撤销改写</button>}
   </div>
@@ -122,6 +134,9 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
   ReaderProps & { group: ReaderGroup & { light?: boolean }; setGroup: React.Dispatch<React.SetStateAction<(ReaderGroup & { light?: boolean }) | undefined>> }) {
   const { main, prefs, onPrefs } = settings
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [reportOpen, setReportOpen] = useState(false)
+  const [backup, setBackup] = useState(false)
+  const menu = useRef<HTMLDivElement>(null)
   const agent = useAgent(id, settings.agent.value, settings.models.value, Boolean(onCommission))
   const [side, setSide] = useState(initialAgent || work)
   const [sideOpenOnMobile, setSideOpenOnMobile] = useState(initialAgent)
@@ -277,19 +292,24 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
         if (!scroller.current || work) return
-        const selection = window.getSelection()
-        if (offline && selection && !selection.isCollapsed && selection.rangeCount) {
-          const range = selection.getRangeAt(0)
-          const start = range.startContainer.parentElement?.closest('[data-reading-block]')
-          const end = range.endContainer.parentElement?.closest('[data-reading-block]')
-          if (start && end && start !== end && scroller.current.contains(start)) setNotice('选区跨段，可复制全文或分段记录。')
-        }
-        setSelected(selectionIn(scroller.current))
+        setSelected(selectionIn(scroller.current, group))
       })
     }
     document.addEventListener('selectionchange', update)
     return () => { document.removeEventListener('selectionchange', update); cancelAnimationFrame(frame) }
-  }, [work, offline])
+  }, [work, group])
+  useLayoutEffect(() => {
+    const element = menu.current
+    if (!element || !selected) return
+    let current = true
+    const rect = selected.rect
+    void computePosition({ getBoundingClientRect: () => rect }, element, {
+      strategy: 'fixed', placement: 'top-start', middleware: [offset(8), flip(), shift({ padding: 8, crossAxis: true })],
+    }).then(({ x, y }) => {
+      if (current) Object.assign(element.style, { left: x + 'px', top: y + 'px', visibility: 'visible' })
+    })
+    return () => { current = false }
+  }, [selected])
   useEffect(() => {
     document.title = `知墨 · ${work ? 'Agent 工作台' : group.title}`
     if (work) { workClose.current?.focus({ preventScroll: true }); flush() }
@@ -365,7 +385,7 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
   }
   const exitLookup = useRef(leavePreview)
   exitLookup.current = leavePreview
-  const editNote = useCallback((target?: NoteTarget, ids?: string[]) => {
+  const editNote = useCallback((target?: NoteTarget, ids?: string[], targets?: NoteTarget[]) => {
     if (origin.current) exitLookup.current(false)
     if (scroller.current) lastLayout.current = readingAnchor(scroller.current, progress.current)
     setSelected(undefined)
@@ -379,14 +399,19 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
       if (previous === 'search') fromSearch.current = true
       return 'notes'
     })
-    setNoteIntent(last => ({ action: ids ? 'open' : 'note', ids, target, serial: (last?.serial ?? 0) + 1 }))
+    setNoteIntent(last => ({ action: ids ? 'open' : 'note', ids, target, targets, serial: (last?.serial ?? 0) + 1 }))
   }, [])
   const openMarks = useCallback((ids: string[]) => editNote(undefined, ids), [editNote])
   function annotate(highlight: boolean) {
     if (!selected) return
-    const target = { ...selected.passage, kind: 'reader' as const }
-    if (!highlight) return editNote(target)
-    setNoteIntent(last => ({ action: 'highlight', target, serial: (last?.serial ?? 0) + 1 }))
+    if (selected.parts.length > 64) {
+      setNotice('一次最多标记 64 段，请分次划选。')
+      return
+    }
+    const target = selected.targets[0]
+    const targets = selected.targets.length > 1 ? selected.targets : undefined
+    if (!highlight) return editNote(target, undefined, targets)
+    setNoteIntent(last => ({ action: 'highlight', target, targets, serial: (last?.serial ?? 0) + 1 }))
     setSelected(undefined)
     window.getSelection()?.removeAllRanges()
   }
@@ -431,12 +456,21 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
       setActive(chapter.id)
     })
   }
-  function showAgent(passage?: Passage) {
+  function showAgent(passage?: Passage, rewrite = false) {
+    if (passage && selected && selected.parts.length > (rewrite ? 64 : 200)) {
+      setNotice(rewrite ? '一次最多改写 64 段，请缩小选区。' : '一次最多发送 200 段，请缩小选区。')
+      return
+    }
+    if (passage && selected && selected.length > 12000) {
+      setNotice('选区超过 12,000 字符，请分段发送到对话。')
+      return
+    }
     if (origin.current) leavePreview(false)
     setIndex(undefined)
     setPanel(undefined)
     if (passage) {
-      agent.attach(passage)
+      agent.attach(passage, group.workbench && selected ? { parts: selected.parts } : undefined)
+      if (rewrite) agent.setIntent('rewrite')
       setSelected(undefined)
       window.getSelection()?.removeAllRanges()
     }
@@ -503,7 +537,58 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
     if (!block || block.text.slice(passage.from, passage.to) !== passage.text) throw new Error('原段已变化，请重新划选后生成预览。')
     return edit('replace', passage.chapterId, block, block.text.slice(0, passage.from) + replacement + block.text.slice(passage.to))
   }
-  const undo = useCallback((chapterId: string, block: Paragraph) => { void edit('undo', chapterId, block).catch(failure => setError(messageOf(failure))) }, [edit])
+  const pendingEdits = useRef(new Map<string, string>())
+  const applyRevision = useCallback(async (key: string, operation: 'apply' | 'undo') => {
+    if (writing.current) throw new Error('正在保存另一个改写，请稍候。')
+    writing.current = true
+    setError('')
+    const path = groupApi(id) + '/rewrites/' + encodeURIComponent(key) + '/' + operation
+    const opId = pendingEdits.current.get(path) ?? crypto.randomUUID()
+    pendingEdits.current.set(path, opId)
+    try {
+      flush()
+      await progressWrites.get(id)
+      const before = groupRef.current
+      const result = await change<RewriteResult>(path, 'POST', { opId })
+      pendingEdits.current.delete(path)
+      if (before.id !== groupRef.current.id) return
+      const updated = result.group
+      localProgress.delete(id)
+      progress.current = lastSaved.current = updated.progress
+      if (updated.progress) {
+        setActive(updated.progress.chapterId)
+        setPercent(updated.progress.percent)
+        notifyProgress.current(id, updated.progress)
+      }
+      origin.current = undefined
+      setPreview(undefined)
+      setSelected(undefined)
+      setFocusMark(undefined)
+      setGroup(updated)
+      setNotice(operation === 'apply' ? '已采纳改写' : '已恢复原文与批注位置')
+      changed()
+    } finally { writing.current = false }
+  }, [id, setGroup, changed, flush])
+  const undo = useCallback((chapterId: string, block: Paragraph) => {
+    const action = block.rewriteId ? applyRevision(block.rewriteId, 'undo') : edit('undo', chapterId, block)
+    void action.catch(failure => setError(messageOf(failure)))
+  }, [edit, applyRevision])
+  const refreshAgentData = useCallback(() => {
+    const prior = groupRef.current
+    changed()
+    void api<ReaderGroup>(groupApi(id)).then(updated => {
+      setGroup(current => current === prior ? updated : current)
+    }).catch(error => setError(messageOf(error)))
+  }, [id, changed, setGroup])
+  function destination(dest: AppDestination) {
+    if (dest === 'settings') return openSettings()
+    if (dest === 'backup') return setBackup(true)
+    if (dest === 'commission') return onCommission?.({ fromGroupId: id, fromGroupTitle: group.title })
+    if (dest === 'tasks') return onTasks?.()
+    if (dest === 'graph') return group.format === 'report' ? setReportOpen(true) : setIndex({})
+    if (work) onRead()
+    panelVisibility(dest)
+  }
 
   const volume = { ...group, light: group.light ?? light }
   const chapterNumber = (index: number) => {
@@ -521,7 +606,12 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
   }
   const toggleToc = () => { keepLayout(); setToc(value => !value) }
   const commonAgent = { group, model: main.value, modelError: settings.models.error || main.error || settings.agent.error, state: agent, chapterId: active, onExpand: onWork, onSettings: openSettings, onSource: openSource, onCommission, onTasks,
-    onReplace: replace, onRead: (passage: Passage) => jump(passage, passage.from) }
+    onReplace: replace, onRead: (passage: Passage) => jump(passage, passage.from),
+    onDestination: destination, onApply: (preview: RewritePreview) => applyRevision(preview.id, 'apply'),
+    onChanged: refreshAgentData, onVisit: (target: ReadingTarget) => {
+      if (target.kind === 'note' && work) onRead()
+      visit(target)
+    } }
   return <div className={`reader-screen${work ? ' work-mode' : ''}`} style={{ '--reading-size': `${prefs.size}px` } as React.CSSProperties}>
     <div className="reader-frame" inert={work}>
       <header className="topbar reader-topbar">
@@ -534,7 +624,9 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
             <button className="quiet" ref={notesTrigger} aria-label="笔记与划线" aria-expanded={panel === 'notes'}
               onClick={() => togglePanel('notes')}><NotebookPen size={18} /><span>笔记</span></button>
           </>}
-          {group.format !== 'report' && group.concepts.length > 0 && <button className="quiet" onClick={() => { setIndex({}); setPeek(undefined) }} aria-haspopup="dialog" aria-label="概念索引"><Network size={18} /><span>概念</span></button>}
+          {group.workbench && group.format === 'report' && <button className="quiet" onClick={() => setReportOpen(true)}
+            aria-haspopup="dialog" aria-label="报告主干图"><Network size={18} /><span>主干图</span></button>}
+          {(group.format !== 'report' || group.workbench) && group.concepts.length > 0 && <button className="quiet" onClick={() => { setIndex({}); setPeek(undefined) }} aria-haspopup="dialog" aria-label="概念索引"><Network size={18} /><span>概念</span></button>}
           <div className="settings-anchor"><button className="quiet" ref={settingsTrigger} aria-expanded={readerPrefs} aria-label="阅读设置" onClick={() => setReaderPrefs(value => !value)}><Type size={19} /><span>排版</span></button>
             {readerPrefs && <div className="read-settings" role="group" aria-label="阅读设置">
               <ReadingControls prefs={prefs} onPrefs={changePrefs} />
@@ -581,24 +673,29 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
           <div hidden={panel !== 'search'}><SearchPanel group={group} revision={revision} visible={panel === 'search'}
             onClose={closePanel} onVisit={visit} /></div>
           <div hidden={panel !== 'notes'}><Notebook group={group} intent={noteIntent} onMarks={setMarks} onChanged={changed}
+            onSource={openSource} onAttach={group.workbench ? noteId => { showAgent(); agent.attachNote(noteId) } : undefined}
             visible={panel === 'notes'} onClose={closePanel} onVisit={visit} /></div>
         </div>}
       </div>
       {preview && <div className="reading-preview-controls" aria-label="临时查阅">
-        <button className="quiet" onClick={() => leavePreview(false)}><ArrowLeft size={15} />返回{indexHidden ? '概念索引' : panel === 'search' ? '搜索' : '笔记'}</button>
+        <button className="quiet" onClick={() => leavePreview(false)}><ArrowLeft size={15} />返回{indexHidden ? '概念索引' : panel === 'search' ? '搜索' : panel === 'notes' ? '笔记' : '原位置'}</button>
         <button className="solid" onClick={() => leavePreview(true)}>从这里继续读</button>
       </div>}
     </div>
     {work && <AgentPanel {...commonAgent} kind="work" onClose={returnToReader} closeRef={workClose} />}
+    {reportOpen && <Suspense fallback={<p role="status">正在打开主干图…</p>}>
+      <ReportGraphView groupId={id} onVisit={target => { setReportOpen(false); visit(target) }}
+        onSource={openSource} onClose={() => setReportOpen(false)} />
+    </Suspense>}
+    {backup && <Suspense fallback={<p role="status">正在打开数据与备份…</p>}><BackupDialog onClose={() => setBackup(false)} /></Suspense>}
     {settingsOpen && <SettingsDialog {...settings} onPrefs={changePrefs} onClose={() => setSettingsOpen(false)} />}
     {!work && selected && (offline || selected.canSend) && !peek && !index && !citationId && !sourceHit &&
-      <div className="selection-menu" onPointerDown={event => event.preventDefault()} style={{
-        left: Math.max(8, Math.min(selected.rect.left, window.innerWidth - (offline ? 310 : 160))),
-        top: Math.max(8, Math.min(window.innerHeight - 52, selected.rect.top > 115 ? selected.rect.top - 51 : selected.rect.bottom + 8)) }}>
+      <div ref={menu} className="selection-menu" onPointerDown={event => event.preventDefault()} style={{ visibility: 'hidden' }}>
         {offline && <>
-          <button className="quiet" onClick={() => annotate(true)}><Highlighter size={15} />划线</button>
+          {selected.targets.every(target => target.kind === 'reader') && <button className="quiet" onClick={() => annotate(true)}><Highlighter size={15} />划线</button>}
           <button className="quiet" onClick={() => annotate(false)}><NotebookPen size={15} />记笔记</button>
         </>}
+        {group.workbench && selected.canSend && <button className="quiet" onClick={() => showAgent(selected.passage, true)}>改写</button>}
         {selected.canSend && <button className="solid" onClick={() => showAgent(selected.passage)} title="Ctrl + Enter"><Send size={15} />发送到对话</button>}
       </div>}
     {!work && peek && <ConceptPeek key={peek.ids.join('|')} peek={peek} onNote={offline ? editNote : undefined} group={group} onSource={openSource} onClose={() => setPeek(undefined)} onIndex={id => setIndex({ id })} />}

@@ -339,6 +339,8 @@ test('完整 WAL 备份与隔离恢复：真实 annotation 表结构（含原文
         { type: 'message', id: 'e2', message: { role: 'assistant', content: [{ type: 'text', text: '正常答复 Bearer sk-super-secret-123456' }], headers: { authorization: 'Bearer sk-header-secret-777' } } },
       ],
       selection: { profileId: 'prof-1', thinking: 'low' },
+      isolated: true,
+      preferenceContext: 'e'.repeat(64),
       compaction: { summary: '讨论了善假于物', turns: 1 },
       contextUsage: { tokens: 1200, contextWindow: 200000 },
     }),
@@ -567,6 +569,9 @@ test('完整 WAL 备份与隔离恢复：真实 annotation 表结构（含原文
   const restoredThreads = (await verifyApp.inject('/api/groups/learning/threads')).json()
   assert.equal(restoredThreads.length, 1)
   assert.equal(restoredThreads[0].compaction.summary, '讨论了善假于物')
+  const session = JSON.parse(String(verifyDb.prepare('SELECT value FROM agent_pi_session WHERE thread_id=?').get('th-1')?.value))
+  assert.equal(session.isolated, true)
+  assert.equal(session.preferenceContext, 'e'.repeat(64))
   assert.deepEqual(restoredThreads[0].contextUsage, { tokens: 1200, contextWindow: 200000 })
 
   const restoredPrefs = (await verifyApp.inject('/api/agent/preferences')).json()
@@ -769,14 +774,15 @@ test('可重入数据迁移记录与失败事务回滚', async t => {
   `)
 
   const first = runMigrations(db)
-  assert.deepEqual(first.appliedVersions, [1, 2, 3])
+  assert.deepEqual(first.appliedVersions, [1, 2, 3, 4])
+  assert.ok(db.prepare('PRAGMA table_info(annotation_anchor)').all().some(col => col.name === 'at_end'))
   assert.deepEqual(first.skippedVersions, [])
   assert.ok(db.prepare('PRAGMA table_info(research_request)').all().some(col => col.name === 'unknown'))
   assert.ok(db.prepare('PRAGMA table_info(ocr_config)').all().some(col => col.name === 'profile_id'))
 
   const second = runMigrations(db)
   assert.deepEqual(second.appliedVersions, [])
-  assert.deepEqual(second.skippedVersions, [1, 2, 3])
+  assert.deepEqual(second.skippedVersions, [1, 2, 3, 4])
 
   assert.throws(() => runMigrations(db, [
     {

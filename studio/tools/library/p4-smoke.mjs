@@ -224,6 +224,18 @@ async function run(target, previous) {
       await reading.getByText('按研究要点查看正文').click()
       await reading.getByRole('button', { name: '怎样找出疑问？', exact: true }).click()
       await expect(reading.locator('[data-reading-block="' + group.topics[0].argumentIds[0] + '"]')).toBeFocused()
+    } else {
+      const beforeGraph = calls
+      await reading.getByRole('button', { name: '报告主干图' }).click()
+      const graph = reading.getByRole('dialog', { name: /报告主干图/ })
+      await graph.locator('.wb-graph-node.is-cite').first().click()
+      await graph.getByRole('button', { name: '核验原文出处' }).click()
+      const original = await reading.locator('.source-target mark').textContent()
+      assert.ok(files.some(([, text]) => text === original))
+      await reading.keyboard.press('Escape')
+      if (await graph.isVisible()) await reading.keyboard.press('Escape')
+      await expect(graph).toBeHidden()
+      assert.equal(calls, beforeGraph)
     }
     const cite = reading.locator('.citation').first()
     await cite.click()
@@ -272,8 +284,13 @@ async function verifyLibrary(deep, report) {
   const summary = await api(path + '/removal')
   assert.equal(summary.notes, 1)
   await call(path, 'DELETE', undefined, {}, 409)
-  await call(path, 'DELETE', undefined, { 'X-Zhimo-Removal': summary.revision })
+  await call(path + '/preferences', 'POST', { text: '先给原文再解释', scope: 'group' }, {}, 201)
+  await call(path, 'DELETE', undefined, { 'X-Zhimo-Removal': summary.revision }, 409)
+  const updated = await api(path + '/removal')
+  assert.equal(updated.preferences, 1)
+  await call(path, 'DELETE', undefined, { 'X-Zhimo-Removal': updated.revision })
   await call(path + '/annotations', 'GET', undefined, {}, 404)
+  await call(path + '/preferences', 'GET', undefined, {}, 404)
   assert.equal((await api('groups/' + report.id + '/removal')).notes, 1)
   console.log('Verified both published formats, source anchors, isolated backup and removal.')
 }

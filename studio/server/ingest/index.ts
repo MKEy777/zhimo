@@ -4,6 +4,7 @@ import { checkPage, readOcrBlocks } from './text.js'
 
 export type IngestJob =
   | { operation: 'inspect'; path: string; name: string }
+  | { operation: 'illustration'; path: string; section: string; image: number }
   | { operation: 'render'; path: string; page: number }
 
 type IngestReply<T> = { result: T } | { error: string }
@@ -52,3 +53,7 @@ export async function renderPage(path: string, page: number, signal?: AbortSigna
 }
 
 export const ocrBlocks = readOcrBlocks
+
+export function readIllustration(path: string, section: string, image: number, signal?: AbortSignal) {
+  return run<{ type: string; data: Uint8Array }>({ operation: 'illustration', path, section, image }, signal)
+}

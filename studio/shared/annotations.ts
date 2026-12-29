@@ -53,6 +53,7 @@ export function safeSliceText(text: string, maxUnits: number): string {
 }
 
 export interface AnnotationAnchorView {
+  atEnd?: boolean
   target: NoteTarget
   excerpt: string
   contentHash: string
@@ -71,6 +72,8 @@ export interface AnnotationAnchorView {
 
 export interface AnnotationRecord {
   id: string
+  anchors?: AnnotationAnchorView[]
+  artifactIds?: string[]
   groupId: string
   kind: AnnotationKind
   body: string
@@ -125,6 +128,8 @@ export interface AnnotationDetailResponse {
 
 export interface CreateAnnotationInput {
   opId?: string
+  targets?: NoteTarget[]
+  artifactIds?: string[]
   kind: AnnotationKind
   body?: string
   color?: string
@@ -135,6 +140,7 @@ export interface CreateAnnotationInput {
 
 export interface UpdateAnnotationInput {
   opId?: string
+  artifactIds?: string[]
   revision: number
   body?: string
   color?: string
@@ -149,6 +155,7 @@ export interface RevisionOpInput {
 
 export interface ReattachAnnotationInput extends RevisionOpInput {
   target: NoteTarget
+  targets?: NoteTarget[]
 }
 
 export interface EmptyTrashInput {

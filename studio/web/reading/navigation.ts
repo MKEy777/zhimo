@@ -1,8 +1,6 @@
-import type { ReadingPosition } from '../../shared/types'
-
-function readingText(node: Node | null) {
-  return (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>('[data-reading-text]')
-}
+import type { Passage, ReaderGroup, ReadingPosition } from '../../shared/types'
+import type { NoteTarget } from '../../shared/location'
+import { validRange } from '../../shared/location'
 
 function withinText(element: HTMLElement, node: Node, offset: number) {
   const range = document.createRange()
@@ -67,18 +65,49 @@ export function readingAnchor(box: HTMLElement, previous?: ReadingPosition) {
     relativeTop: rect.top - frame.top, scrollTop: box.scrollTop }
 }
 
-export function selectionIn(scroller: HTMLElement) {
+export function selectionIn(scroller: HTMLElement, group: ReaderGroup) {
   const selection = window.getSelection()
   if (!selection || selection.isCollapsed || !selection.rangeCount) return
   const range = selection.getRangeAt(0)
-  const text = readingText(range.startContainer)
-  if (!text || text !== readingText(range.endContainer) || !scroller.contains(text)) return
-  const block = text.closest<HTMLElement>('[data-reading-block]')
-  if (!block?.dataset.chapter || !block.dataset.readingBlock || !['p', 'quote', 'list'].includes(block.dataset.kind || '')) return
-  const from = withinText(text, range.startContainer, range.startOffset)
-  const to = withinText(text, range.endContainer, range.endOffset)
-  const fragment = text.textContent?.slice(from, to) || ''
-  if (!fragment.trim()) return
+  if (!scroller.contains(range.commonAncestorContainer)) return
+  const closestBlock = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('[data-reading-block]')
+  const first = closestBlock(range.startContainer)
+  const last = closestBlock(range.endContainer)
+  if (!first || !last || (!group.workbench && first !== last)) return
+  const blocks = first === last ? [first] : Array.from(scroller.querySelectorAll<HTMLElement>('[data-reading-block]'))
+  const start = blocks.indexOf(first)
+  const end = blocks.indexOf(last)
+  if (start < 0 || end < start) return
+  const parts: Passage[] = []
+  const targets: NoteTarget[] = []
+  let length = 0
+  for (const block of blocks.slice(start, end + 1)) {
+    const { chapter: chapterId, readingBlock: blockId, kind } = block.dataset
+    if (!chapterId || !blockId || !kind) return
+    if (!group.workbench && !['p', 'quote', 'list'].includes(kind)) return
+    const element = block.querySelector<HTMLElement>('[data-reading-text]')
+    // Markdown may render the same substring more than once. Use the whole source block in that case.
+    if (!element && kind === 'rich') {
+      const source = group.chapters.find(ch => ch.id === chapterId)?.blocks.find(row => row.id === blockId)
+      if (!source?.text || !range.intersectsNode(block.querySelector('.markdown') ?? block)) return
+      parts.push({ chapterId, blockId, from: 0, to: source.text.length, text: source.text })
+      targets.push({ kind: 'block', chapterId, blockId })
+      length += source.text.length
+      continue
+    }
+    if (!element || !range.intersectsNode(element)) continue
+    const value = element.textContent ?? ''
+    const from = element.contains(range.startContainer) ? withinText(element, range.startContainer, range.startOffset) : 0
+    const to = element.contains(range.endContainer) ? withinText(element, range.endContainer, range.endOffset) : value.length
+    if (from === to) continue
+    const text = value.slice(from, to)
+    if (!validRange(value, from, to, text)) return
+    const part = { chapterId, blockId, from, to, text }
+    parts.push(part)
+    targets.push({ kind: 'reader', ...part })
+    length += text.length
+  }
+  if (!parts.some(part => part.text.trim())) return
   const rect = range.getBoundingClientRect()
-  return { canSend: block.dataset.kind === 'p', passage: { chapterId: block.dataset.chapter, blockId: block.dataset.readingBlock, from, to, text: fragment }, rect }
+  return { passage: parts[0], parts, targets, length, rect, canSend: group.workbench || first.dataset.kind === 'p' }
 }

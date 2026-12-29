@@ -14,6 +14,10 @@ import { annotationCounts, deleteAnnotations, hasAnnotations, noteSearchRows, re
 import { registerSearch } from './search/index.js'
 import { registerBackup } from './backup/index.js'
 import { resolveBootstrap } from './backup/bootstrap.js'
+import { runMigrations, WORKBENCH_MIGRATION } from './backup/migrate.js'
+import { installPersonalConcepts, registerWorkbench } from './workbench/index.js'
+import { removeRewrites } from './rewrites/schema.js'
+import { registerReportGraph } from './report-graph.js'
 
 const options = { defaultDir: resolve('.local'), customDir: Boolean(process.env.ZHIMO_DATA_DIR) }
 const port = Number(process.env.ZHIMO_PORT || 18769)
@@ -29,6 +33,7 @@ async function start() {
     app.addHook('onClose', async () => db.close())
     db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;')
     const store = new Store(db)
+    runMigrations(db, [WORKBENCH_MIGRATION])
     const bundles = store.shelf([...await loadLegacy(dataDir), sampleBundle()])
     const mutations = new Set<object>()
     app.addHook('onRequest', async (req, res) => {
@@ -62,12 +67,37 @@ async function start() {
       res.raw.once('finish', () => { void app.close() })
       return {ok:true}
     })
-    const getBundle = registerReader(app, db, bundles, (id, chapter, block) => hasAnnotations(db, id, chapter, block))
-    await registerAgent(app, { db, dataDir, getBundle, activeThreads })
+    const getBundle = registerReader(app, db, bundles,
+      (id, chapter, block) => hasAnnotations(db, id, chapter, block),
+      bundle => {
+        bundle.group.workbench = true
+        installPersonalConcepts(db, bundle)
+      })
+    const workbench = registerWorkbench(app, db, getBundle)
+    registerReportGraph(app, getBundle)
+    await registerAgent(app, { db, dataDir, getBundle, activeThreads, workbench, preview: getBundle.preview })
     registerAnnotations(app, db, getBundle)
     const search = registerSearch(app, getBundle, id => noteSearchRows(db, id), { indexDir: join(dataDir, 'search-index') })
     await app.register(registerCommissions, { store, directory: dataDir, reader: getBundle,
-      personal: { counts: (id: string) => annotationCounts(db, id), remove: (id: string) => deleteAnnotations(db, id), evict: search.evict } })
+      personal: {
+        counts(id) {
+          const count = (table: string) => Number(db.prepare(`SELECT count(*) AS n FROM ${table} WHERE group_id=?`).get(id)?.n)
+          return {
+            ...annotationCounts(db, id),
+            concepts: count('workbench_concept'),
+            preferences: count('workbench_preference'),
+            revisions: count('rewrite_revision'),
+            artifacts: count('agent_artifact'),
+          }
+        },
+        busy: id => [...activeThreads].some(key => JSON.parse(key)[0] === id),
+        remove(id) {
+          deleteAnnotations(db, id)
+          removeRewrites(db, id)
+          workbench.remove(id)
+        },
+        evict: search.evict,
+      } })
     if (existsSync('dist/index.html')) await app.register(staticFiles, {root:resolve('dist')})
     const address = await app.listen({ host, port })
     boot.confirmHealthy()

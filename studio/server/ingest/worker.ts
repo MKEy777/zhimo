@@ -76,6 +76,10 @@ if (!parentPort) throw new Error('书稿导入必须在 Node worker 中运行。
 try {
   if (job.operation === 'inspect') {
     parentPort.postMessage({ result: await inspect(job.path, job.name) })
+  } else if (job.operation === 'illustration') {
+    const bytes = await readManuscript(job.path, manuscriptLimitMiB('epub') * mib)
+    const result = await (await import('./epub.js')).epubIllustration(bytes, job.section, job.image)
+    parentPort.postMessage({ result })
   } else {
     checkPage(job.page)
     const bytes = await readManuscript(job.path, manuscriptLimitMiB('pdf') * mib)

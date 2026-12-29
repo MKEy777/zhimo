@@ -4,14 +4,23 @@ import { z } from 'zod'
 import { SessionManager } from '@earendil-works/pi-coding-agent'
 import type { AgentEvent, Message } from '../../shared/types.js'
 import type { RegisterAgent } from '../contract.js'
-import { answer, validateSelection } from './answer.js'
+import { GroupMapCache } from '../reading-agent/map.js'
+import { createReadingSearchEngine } from '../reading-agent/search.js'
+import { analyzeTurnIntents, MAX_SELECTION_PARTS, selectionSnapshot, selectionUnchanged, validateReadingSelection } from '../reading-agent/selection.js'
+import { createPrivacyTracker, resolveTurnNotePermission } from '../reading-agent/privacy.js'
+import { answer } from './answer.js'
 import { threadHistory } from './history.js'
 import { modelSelection, modelSettings } from './model.js'
-import { agentPreferences, turnContext } from './preferences.js'
+import { agentPreferences, modelPreferences, turnContext } from './preferences.js'
 import { AgentProblem } from './problem.js'
-import { measureContext, nativeManager, openNativeSession, recordModel, saveNative } from './session.js'
+import { measureContext, modelHistory, nativeManager, openNativeSession, recordModel, saveNative } from './session.js'
 
 const id = z.string().min(1).max(256)
+const passage = z.object({
+  chapterId: id, blockId: id,
+  from: z.number().int().nonnegative(), to: z.number().int().nonnegative(),
+  text: z.string().min(1).max(12000),
+})
 const agentRequest = z.object({
   question: z.string().trim().min(1).max(6000),
   intent: z.enum(['ask', 'rewrite']),
@@ -20,11 +29,11 @@ const agentRequest = z.object({
   selection: modelSelection.optional(),
   chapterId: id.optional(),
   threadId: id.optional(),
-  passage: z.object({
-    chapterId: id, blockId: id,
-    from: z.number().int().nonnegative(), to: z.number().int().nonnegative(),
-    text: z.string().min(1).max(12000),
-  }).optional(),
+  passage: passage.optional(),
+  range: z.object({ parts: z.array(passage).min(1).max(MAX_SELECTION_PARTS) }).optional(),
+  requestId: z.uuid().optional(),
+  noteIds: z.array(id).max(20).optional(),
+  artifactIds: z.array(id).max(12).optional(),
 })
 
 function problem(error: unknown) {
@@ -42,13 +51,17 @@ function clientSignal(reply: FastifyReply, shutdown: AbortSignal, timeout: numbe
   return { disconnected: disconnected.signal, signal: AbortSignal.any([disconnected.signal, shutdown, AbortSignal.timeout(timeout)]) }
 }
 
-export const registerAgent: RegisterAgent = async (app, { db, getBundle, dataDir, activeThreads }) => {
+export const registerAgent: RegisterAgent = async (app, { db, getBundle, dataDir, activeThreads, workbench, preview }) => {
   const settings = modelSettings(db)
   const preferences = agentPreferences(db)
   const threads = threadHistory(db)
   const active = activeThreads ?? new Set<string>()
+  const activeRequests = new Set<string>()
+  const mapCache = new GroupMapCache()
+  const searchEngine = workbench && preview ? createReadingSearchEngine() : undefined
   const shutdown = new AbortController()
   app.addHook('preClose', async () => shutdown.abort())
+  app.addHook('onClose', async () => searchEngine?.close())
 
   app.get('/api/agent/preferences', async (_request, reply) => {
     try { return preferences.info() } catch (error) { return replyProblem(reply, error) }
@@ -98,10 +111,16 @@ export const registerAgent: RegisterAgent = async (app, { db, getBundle, dataDir
     return bundle
   }
 
+  app.get<GroupRoute>('/api/groups/:groupId/map', async (request, reply) => {
+    try { return mapCache.get(db, group(request.params.groupId)).map } catch (error) { return replyProblem(reply, error) }
+  })
+
   app.get<GroupRoute>('/api/groups/:groupId/threads', async (request, reply) => {
     try {
-      group(request.params.groupId)
-      return threads.list(request.params.groupId)
+      const { groupId } = request.params
+      group(groupId)
+      const list = threads.list(groupId)
+      return workbench?.refreshActions?.(groupId, list) ?? list
     } catch (error) {
       return replyProblem(reply, error)
     }
@@ -128,7 +147,8 @@ export const registerAgent: RegisterAgent = async (app, { db, getBundle, dataDir
         const manager = SessionManager.inMemory(dataDir, undefined, state.entries)
         recordModel(manager, `zhimo-${profile.id}`, profile.model, value)
         contextUsage = measureContext(manager, profile.contextWindow, value.profileId === state.selection.profileId ? state.contextUsage?.tokens : undefined)
-        threads.saveNative(groupId, threadId, saveNative(manager, value, '', contextUsage))
+        threads.saveNative(groupId, threadId, { ...saveNative(manager, value, '', contextUsage),
+          isolated: state.isolated, preferenceContext: state.preferenceContext })
       } else threads.select(groupId, threadId, value)
       return { ...value, contextUsage }
     } catch (error) { return replyProblem(reply, error) }
@@ -142,11 +162,14 @@ export const registerAgent: RegisterAgent = async (app, { db, getBundle, dataDir
       group(groupId)
       if (preferences.info().memory === 'off') throw new AgentProblem(409, '已在 Agent 设置中关闭会话历史。')
       locked = lockThread(groupId, threadId)
-      const history = threads.context(groupId, threadId)
+      const preferenceContext = workbench && searchEngine ? modelPreferences(workbench, groupId, true).key : undefined
+      const history = modelHistory(threads.context(groupId, threadId), preferenceContext)
       if (history.turns.length < 2) throw new AgentProblem(409, '可压缩的旧问答不足。最近一轮会保留原文。')
       const { value } = settings.selection(threads.selection(groupId, threadId))
       const model = await settings.active(signal, value)
-      const manager = nativeManager(dataDir, model, history, threads.native(groupId, threadId))
+      const prior = threads.native(groupId, threadId)
+      const usePrior = (!history.isolated || prior?.isolated) && prior?.preferenceContext === preferenceContext
+      const manager = nativeManager(dataDir, model, history, usePrior ? prior : undefined)
       const native = await openNativeSession({ directory: dataDir, connection: model, manager, selection: value, signal,
         systemPrompt: '你是知墨的精读助手。', automatic: false, manualCompaction: true })
       try {
@@ -154,6 +177,8 @@ export const registerAgent: RegisterAgent = async (app, { db, getBundle, dataDir
         signal.throwIfAborted()
         const contextUsage = measureContext(manager, model.model.contextWindow, native.session.getContextUsage()?.tokens)
         const state = saveNative(manager, value, model.key, contextUsage)
+        if (history.isolated || prior?.isolated) state.isolated = true
+        state.preferenceContext = preferenceContext
         threads.saveNative(groupId, threadId, state)
         return { ...state.compaction, contextUsage }
       } catch (error) {
@@ -172,35 +197,56 @@ export const registerAgent: RegisterAgent = async (app, { db, getBundle, dataDir
   })
   app.post<GroupRoute>('/api/groups/:groupId/agent', async (request, reply) => {
     const { groupId } = request.params
-    const { signal, disconnected } = clientSignal(reply, shutdown.signal, 90000)
+    const input = agentRequest.safeParse(request.body).data
+    const intents = input && analyzeTurnIntents(input)
+    const structured = Boolean(searchEngine)
+    const { signal, disconnected } = clientSignal(reply, shutdown.signal, structured && intents?.isComplexCombo ? 180000 : 90000)
     let locked: string | undefined
+    let requestLock: string | undefined
     let streaming = false
+    let thread: ReturnType<typeof threads.start> | undefined
+    const messageId = randomUUID()
+    const receipt: Message = { id: messageId, role: 'assistant', text: '' }
     const send = (event: AgentEvent) => {
+      if (event.type === 'action') (receipt.actions ??= []).push(event.action)
+      if (event.type === 'artifact') (receipt.artifacts ??= []).push(event.artifact)
+      if (event.type === 'evidence') (receipt.evidence ??= []).push(event.evidence)
+      if (event.type === 'rewrite_preview') receipt.preview = event.preview
       if (!disconnected.aborted && !reply.raw.writableEnded) reply.raw.write(`data: ${JSON.stringify(event)}\n\n`)
     }
     try {
       const bundle = group(groupId)
-      const input = agentRequest.safeParse(request.body).data
-      if (!input) throw new AgentProblem(422, '请输入问题，并检查选区和会话。')
-      validateSelection(bundle, input)
+      if (!input || !intents) throw new AgentProblem(422, '请输入问题，并检查选区和会话。')
+      const validate = (edition: typeof bundle) => validateReadingSelection(edition, input, { allowStructuredRewrite: structured })
+      validate(bundle)
       if (input.threadId) locked = lockThread(groupId, input.threadId)
+      const requestId = input.requestId ?? randomUUID()
+      const requestKey = JSON.stringify([groupId, requestId])
+      if (activeRequests.has(requestKey)) throw new AgentProblem(409, '此请求正在处理，请等待或先停止。')
+      activeRequests.add(requestKey)
+      requestLock = requestKey
       const previous = input.threadId ? threads.selection(groupId, input.threadId) : undefined
       const { value } = settings.selection(input.selection ?? previous)
       const model = await settings.active(signal, value)
       signal.throwIfAborted()
       // Credential access is asynchronous. Recheck against the latest reader edits.
       const currentBundle = group(groupId)
-      const { chapter, block } = validateSelection(currentBundle, input)
-      const original = block?.text
-      const prefs = preferences.forTurn(input.context)
+      const selection = validate(currentBundle)
+      const original = selectionSnapshot(selection)
+      const turnPrefs = preferences.forTurn(input.context)
+      const prefs = workbench ? { ...turnPrefs, instructions: '' } : turnPrefs
+      const scopedPreferences = workbench && searchEngine ? modelPreferences(workbench, groupId, input.context?.includePreferences !== false) : undefined
+      const preferenceContext = scopedPreferences?.key
       const legacyLimit = input.context && 'historyTurns' in input.context ? input.context.historyTurns : undefined
       const native = input.threadId ? threads.native(groupId, input.threadId) : undefined
-      const fullHistory = input.threadId && !native ? threads.context(groupId, input.threadId) : { turns: [] }
+      const fullHistory = modelHistory(input.threadId ? threads.context(groupId, input.threadId) : { turns: [] }, preferenceContext)
       const historicalClient = input.threadId && legacyLimit !== undefined && prefs.memory !== 'off'
-      const history = historicalClient ? threads.context(groupId, input.threadId!, legacyLimit)
+      const history = historicalClient ? modelHistory(threads.context(groupId, input.threadId!, legacyLimit), preferenceContext)
         : prefs.memory === 'off' ? { turns: [] } : fullHistory
-      const user: Message = { id: randomUUID(), role: 'user', text: input.question, passage: input.passage }
-      const thread = threads.start(groupId, input.threadId, user, value)
+      const user: Message = { id: randomUUID(), role: 'user', text: input.question, passage: input.passage, range: input.range }
+      const notePermission = resolveTurnNotePermission({ db, groupId, savedPrefs: preferences.info(), context: input.context,
+        explicitNoteRead: intents.explicitNoteRead, requestedNoteIds: input.noteIds })
+      thread = threads.start(groupId, input.threadId, user, value)
       if (!locked) {
         locked = JSON.stringify([groupId, thread.id])
         active.add(locked)
@@ -215,22 +261,39 @@ export const registerAgent: RegisterAgent = async (app, { db, getBundle, dataDir
       reply.raw.writeHead(200)
       send({ type: 'start', threadId: thread.id })
       const outcome = await answer({
-        bundle: currentBundle, request: input, chapter, block, history, prefs, model, signal, send, native,
+        bundle: currentBundle, request: input, readingSelection: selection, history, prefs, model, signal, send,
+        native: (!fullHistory.isolated || native?.isolated) && native?.preferenceContext === preferenceContext ? native : undefined,
+        messageId,
+        p6: workbench && preview && searchEngine ? {
+          db, workbench, preview, searchEngine, mapCache, getBundle, requestId, threadId: thread.id, intents, notePermission,
+          privacyTracker: createPrivacyTracker([...notePermission.attachedIds]),
+          includeMap: input.context?.includeMap,
+          includePosition: input.context?.includePosition !== false,
+          includePreferences: input.context?.includePreferences !== false,
+          scopedPreferences: scopedPreferences!,
+          lookupEnabled: () => preferences.info().lookup,
+          canAttachArtifact: id => threads.canAttachArtifact(groupId, id, preferenceContext),
+        } : undefined,
         directory: dataDir, selection: value, legacyHistory: historicalClient || prefs.memory === 'off' ? fullHistory : undefined,
       })
       signal.throwIfAborted()
-      if (input.intent === 'rewrite' && original !== validateSelection(group(groupId), input).block?.text) {
+      if (input.intent === 'rewrite' && !structured && !selectionUnchanged(group(groupId), selection, original)) {
         throw new AgentProblem(409, '段落内容已变化，请重新划选后再预览改写。')
       }
-      threads.finish(groupId, thread.id, thread.turnId, outcome.message, outcome.native)
+      threads.finish(groupId, thread.id, thread.turnId, outcome.message, outcome.native, outcome.isolated, outcome.preferenceContext)
       send({ type: 'done', message: outcome.message, contextUsage: outcome.native.contextUsage })
     } catch (error) {
       if (!streaming && disconnected.aborted) return reply.hijack()
       const issue = signal.aborted ? new AgentProblem(504, '等待模型回复超时或服务已关闭，可以重试。') : problem(error)
-      if (streaming) send({ type: 'error', error: issue.message })
+      if (streaming && thread && (receipt.actions?.length || receipt.artifacts?.length || receipt.preview)) {
+        receipt.text = issue.message
+        threads.finishReceiptOnly(groupId, thread.id, thread.turnId, receipt)
+        send({ type: 'done', message: receipt })
+      } else if (streaming) send({ type: 'error', error: issue.message })
       else return replyProblem(reply, issue)
     } finally {
       if (locked) active.delete(locked)
+      if (requestLock) activeRequests.delete(requestLock)
       if (streaming && !disconnected.aborted) reply.raw.end()
     }
   })

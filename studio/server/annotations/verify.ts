@@ -36,6 +36,8 @@ export interface StoredAnchorRow {
   excerpt: string
   content_hash: string
   status: 'attached' | 'stale' | 'detached'
+  at_end?: number
+  binding_id?: string
 }
 
 export interface PreparedAnchor {
@@ -50,6 +52,20 @@ export interface PreparedAnchor {
   endOffset: number | null
   excerpt: string
   contentHash: string
+  atEnd?: boolean
+}
+
+export function targetKey(target: NoteTarget): string {
+  if (target.kind === 'reader') {
+    return JSON.stringify([target.kind, target.chapterId, target.blockId, target.from, target.to, target.text])
+  }
+  if (target.kind === 'source') {
+    return JSON.stringify([target.kind, target.sourceId, target.block, target.from, target.to, target.text])
+  }
+  if (target.kind === 'block') {
+    return JSON.stringify([target.kind, target.chapterId, target.blockId])
+  }
+  return `concept:${target.conceptId}`
 }
 
 export function digestText(text: string): string {
@@ -298,8 +314,16 @@ export function buildAnchorView(bundle: ReadingBundle, row: StoredAnchorRow): An
     const bookIds = Array.from(new Set([...(row.book_id ? [row.book_id] : []), ...inferred]))
     const primaryBook = bookIds.length === 1 ? booksById.get(bookIds[0]) : undefined
     const chapterTitle = chapter?.title
-    const locationLabel = chapterTitle ? `整段 · ${chapterTitle}` : '读本段落'
+    const atEnd = Number(row.at_end ?? 0) === 1
+    const locationLabel = atEnd
+      ? chapterTitle
+        ? `段尾 · ${chapterTitle}`
+        : '读本段尾'
+      : chapterTitle
+        ? `整段 · ${chapterTitle}`
+        : '读本段落'
     return {
+      ...(atEnd ? { atEnd: true } : {}),
       target: {
         kind: 'block',
         chapterId: row.chapter_id,
@@ -366,15 +390,17 @@ export function createOrderIndex(bundle: ReadingBundle): BundleOrderIndex {
   return { chapterIndex, blockIndex, sourceIndex, conceptIndex }
 }
 
-export function readingOrderTuple(index: BundleOrderIndex, record: AnnotationRecord): [number, number, number, number] {
-  const anchor = record.anchor
-  if (!anchor) return [4, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER]
+export function anchorOrderTuple(
+  index: BundleOrderIndex,
+  anchor: AnnotationAnchorView,
+): [number, number, number, number] {
   const t = anchor.target
   if (t.kind === 'reader' || t.kind === 'block') {
     const c = index.chapterIndex.get(t.chapterId)
     const b = index.blockIndex.get(`${t.chapterId}\0${t.blockId}`)
     if (c === undefined || b === undefined) return [3, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, 0]
-    return [0, c, b, t.kind === 'reader' ? t.from : -1]
+    const pos = t.kind === 'reader' ? t.from : anchor.atEnd ? Number.MAX_SAFE_INTEGER : -1
+    return [0, c, b, pos]
   }
   if (t.kind === 'source') {
     const s = index.sourceIndex.get(t.sourceId)
@@ -386,41 +412,105 @@ export function readingOrderTuple(index: BundleOrderIndex, record: AnnotationRec
   return [2, ci, 0, 0]
 }
 
-export function compareReadingOrder(index: BundleOrderIndex, a: AnnotationRecord, b: AnnotationRecord): number {
-  const ta = readingOrderTuple(index, a)
-  const tb = readingOrderTuple(index, b)
+function compareTuples(a: [number, number, number, number], b: [number, number, number, number]): number {
   for (let i = 0; i < 4; i++) {
-    if (ta[i] !== tb[i]) return ta[i] - tb[i]
+    if (a[i] !== b[i]) return a[i] - b[i]
   }
+  return 0
+}
+
+export function readingOrderTuple(index: BundleOrderIndex, record: AnnotationRecord): [number, number, number, number] {
+  const list = record.anchors?.length ? record.anchors : record.anchor ? [record.anchor] : []
+  if (!list.length) return [4, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER]
+  let best = anchorOrderTuple(index, list[0])
+  for (let i = 1; i < list.length; i++) {
+    const candidate = anchorOrderTuple(index, list[i])
+    if (compareTuples(candidate, best) < 0) best = candidate
+  }
+  return best
+}
+
+export function compareReadingOrder(index: BundleOrderIndex, a: AnnotationRecord, b: AnnotationRecord): number {
+  const cmp = compareTuples(readingOrderTuple(index, a), readingOrderTuple(index, b))
+  if (cmp !== 0) return cmp
   if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt
   return a.id.localeCompare(b.id)
 }
 
 export function buildReaderMarks(records: AnnotationRecord[], bundle: ReadingBundle): ReaderMark[] {
   const index = createOrderIndex(bundle)
-  const verified = records.filter(
-    item =>
-      !item.private &&
-      item.deletedAt === null &&
-      item.anchor?.status === 'verified' &&
-      item.anchor.target.kind === 'reader',
-  )
-  verified.sort((a, b) => {
-    const cmp = compareReadingOrder(index, a, b)
-    if (cmp !== 0) return cmp
-    if (a.kind !== b.kind) return a.kind === 'highlight' ? -1 : 1
-    return a.id.localeCompare(b.id)
-  })
-  return verified.map(item => {
-    const target = item.anchor!.target as Extract<NoteTarget, { kind: 'reader' }>
-    return {
-      id: item.id,
-      chapterId: target.chapterId,
-      blockId: target.blockId,
-      from: target.from,
-      to: target.to,
-      color: item.color,
-      kind: item.kind,
+  const blockLengths = new Map<string, number>()
+  for (const chapter of bundle.group.chapters) {
+    for (const block of chapter.blocks) {
+      blockLengths.set(`${chapter.id}\0${block.id}`, block.text.length)
     }
+  }
+
+  const seenAtEnd = new Set<string>()
+  const collected: { mark: ReaderMark; chapterIdx: number; blockIdx: number; createdAt: number }[] = []
+
+  for (const item of records) {
+    if (item.private || item.deletedAt !== null) continue
+    const anchors = item.anchors?.length ? item.anchors : item.anchor ? [item.anchor] : []
+    for (const anchor of anchors) {
+      if (anchor.status !== 'verified') continue
+      if (anchor.target.kind === 'reader') {
+        const chapterIdx = index.chapterIndex.get(anchor.target.chapterId)
+        const blockIdx = index.blockIndex.get(`${anchor.target.chapterId}\0${anchor.target.blockId}`)
+        if (chapterIdx === undefined || blockIdx === undefined) continue
+        collected.push({
+          mark: {
+            id: item.id,
+            chapterId: anchor.target.chapterId,
+            blockId: anchor.target.blockId,
+            from: anchor.target.from,
+            to: anchor.target.to,
+            color: item.color,
+            kind: item.kind,
+          },
+          chapterIdx,
+          blockIdx,
+          createdAt: item.createdAt,
+        })
+      } else if (anchor.target.kind === 'block' && anchor.atEnd) {
+        const key = `${item.id}\0${anchor.target.chapterId}\0${anchor.target.blockId}`
+        if (seenAtEnd.has(key)) continue
+        const chapterIdx = index.chapterIndex.get(anchor.target.chapterId)
+        const blockIdx = index.blockIndex.get(`${anchor.target.chapterId}\0${anchor.target.blockId}`)
+        const len = blockLengths.get(`${anchor.target.chapterId}\0${anchor.target.blockId}`)
+        if (chapterIdx === undefined || blockIdx === undefined || len === undefined) continue
+        seenAtEnd.add(key)
+        collected.push({
+          mark: {
+            id: item.id,
+            atEnd: true,
+            chapterId: anchor.target.chapterId,
+            blockId: anchor.target.blockId,
+            from: len,
+            to: len,
+            color: item.color,
+            kind: item.kind,
+          },
+          chapterIdx,
+          blockIdx,
+          createdAt: item.createdAt,
+        })
+      }
+    }
+  }
+
+  collected.sort((a, b) => {
+    if (a.chapterIdx !== b.chapterIdx) return a.chapterIdx - b.chapterIdx
+    if (a.blockIdx !== b.blockIdx) return a.blockIdx - b.blockIdx
+    const aEnd = a.mark.atEnd ? 1 : 0
+    const bEnd = b.mark.atEnd ? 1 : 0
+    if (aEnd !== bEnd) return aEnd - bEnd
+    if (a.mark.from !== b.mark.from) return a.mark.from - b.mark.from
+    if (a.mark.to !== b.mark.to) return a.mark.to - b.mark.to
+    if (a.mark.kind !== b.mark.kind) return a.mark.kind === 'highlight' ? -1 : 1
+    if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt
+    return a.mark.id.localeCompare(b.mark.id)
   })
+
+  return collected.map(entry => entry.mark)
 }

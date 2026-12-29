@@ -4,9 +4,16 @@ export const ANNOTATION_TABLES = [
   'annotation',
   'annotation_anchor',
   'annotation_tag',
+  'annotation_artifact',
   'annotation_operation',
   'annotation_revision',
 ] as const
+
+export function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
+  if (!hasTable(db, table)) return false
+  const rows = db.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[]
+  return rows.some(row => row.name === column)
+}
 
 export function ensureAnnotationTables(db: DatabaseSync): void {
   db.exec(`
@@ -44,6 +51,8 @@ export function ensureAnnotationTables(db: DatabaseSync): void {
       excerpt TEXT NOT NULL DEFAULT '',
       content_hash TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'attached' CHECK (status IN ('attached', 'stale', 'detached')),
+      at_end INTEGER NOT NULL DEFAULT 0 CHECK (at_end IN (0, 1)),
+      binding_id TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (group_id, annotation_id, seq),
       FOREIGN KEY (group_id, annotation_id) REFERENCES annotation(group_id, id) ON DELETE CASCADE
     );
@@ -64,6 +73,17 @@ export function ensureAnnotationTables(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_annotation_tag_group
       ON annotation_tag (group_id, tag);
 
+    CREATE TABLE IF NOT EXISTS annotation_artifact (
+      group_id TEXT NOT NULL,
+      annotation_id TEXT NOT NULL,
+      seq INTEGER NOT NULL DEFAULT 0,
+      artifact_id TEXT NOT NULL,
+      PRIMARY KEY (group_id, annotation_id, artifact_id),
+      FOREIGN KEY (group_id, annotation_id) REFERENCES annotation(group_id, id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_annotation_artifact_order
+      ON annotation_artifact (group_id, annotation_id, seq);
+
     CREATE TABLE IF NOT EXISTS annotation_operation (
       group_id TEXT NOT NULL,
       op_id TEXT NOT NULL,
@@ -81,6 +101,12 @@ export function ensureAnnotationTables(db: DatabaseSync): void {
       updated_at INTEGER NOT NULL
     );
   `)
+  if (!hasColumn(db, 'annotation_anchor', 'at_end')) {
+    db.exec('ALTER TABLE annotation_anchor ADD COLUMN at_end INTEGER NOT NULL DEFAULT 0 CHECK (at_end IN (0, 1))')
+  }
+  if (!hasColumn(db, 'annotation_anchor', 'binding_id')) {
+    db.exec("ALTER TABLE annotation_anchor ADD COLUMN binding_id TEXT NOT NULL DEFAULT ''")
+  }
 }
 
 export function hasTable(db: DatabaseSync, name: string): boolean {
@@ -90,7 +116,26 @@ export function hasTable(db: DatabaseSync, name: string): boolean {
   return Boolean(row)
 }
 
+let savepointSeq = 0
+
 export function withTransaction<T>(db: DatabaseSync, action: () => T): T {
+  if (db.isTransaction) {
+    const sp = `sp_zhimo_${++savepointSeq}`
+    db.exec(`SAVEPOINT ${sp}`)
+    try {
+      const result = action()
+      db.exec(`RELEASE SAVEPOINT ${sp}`)
+      return result
+    } catch (error) {
+      try {
+        db.exec(`ROLLBACK TO SAVEPOINT ${sp}`)
+        db.exec(`RELEASE SAVEPOINT ${sp}`)
+      } catch {
+        // Ignore rollback errors if transaction was already closed by SQLite.
+      }
+      throw error
+    }
+  }
   db.exec('BEGIN IMMEDIATE')
   try {
     const result = action()

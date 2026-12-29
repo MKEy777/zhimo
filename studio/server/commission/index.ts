@@ -6,7 +6,7 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { AgentProblem } from '../agent/problem.js'
 import { modelSettings } from '../agent/model.js'
-import { renderPage } from '../ingest/index.js'
+import { readIllustration, renderPage } from '../ingest/index.js'
 import { loadLegacy } from '../library/index.js'
 import { sampleBundle } from '../sample.js'
 import { getCoverage, initRuntime, listActivity, listTasks, taskSummary } from '../runtime/index.js'
@@ -23,7 +23,9 @@ interface CommissionOptions {
   directory: string
   reader: ReturnType<typeof registerReader>
   personal?: {
-    counts(id: string): { notes: number; highlights: number; trashed: number }
+    counts(id: string): { notes: number; highlights: number; trashed: number
+      concepts?: number; preferences?: number; revisions?: number; artifacts?: number }
+    busy?(id: string): boolean
     remove(id: string): void
     evict?(id: string): void
   }
@@ -149,6 +151,39 @@ export async function registerCommissions(app: FastifyInstance, { store, directo
     return reply.type('image/png').send(Buffer.from(bytes))
   })
 
+  app.get<{ Params: Scope & { sourceId: string } }>('/api/groups/:id/sources/:sourceId/illustration', async (request, reply) => {
+    const { id, sourceId } = request.params
+    const bundle = reader(id)
+    const source = bundle?.sources.find(value => value.id === sourceId)
+    if (!source) throw new AgentProblem(404, '当前书组找不到该原著。')
+    const query = input(z.union([
+      z.object({ page: z.coerce.number().int().positive() }).strict(),
+      z.object({ block: z.coerce.number().int().nonnegative(), image: z.coerce.number().int().nonnegative().default(0) }).strict(),
+    ]), request.query)
+    const job = store.get(id)
+    const book = materialOf(job, job.materials.some(item => item.id === sourceId) ? sourceId : source.bookId)
+    const path = bookPath(directory, job, book.id)
+    const signal = AbortSignal.timeout(45000)
+    const checkCurrent = () => {
+      if (reader(id) !== bundle) throw new AgentProblem(409, '书组已变更，请重新打开。')
+    }
+    if ('page' in query && book.format === 'pdf' && query.page <= (book.pages ?? 0)) {
+      const bytes = await renderPage(path, query.page, signal)
+      checkCurrent()
+      return reply.type('image/png').send(Buffer.from(bytes))
+    }
+    if ('block' in query && book.format === 'epub') {
+      const section = source.blocks[query.block]?.href
+      if (section) {
+        const image = await readIllustration(path, section, query.image, signal)
+          .catch(() => { throw new AgentProblem(404, '该章节没有可显示的本地插图。') })
+        checkCurrent()
+        return reply.type(image.type).send(Buffer.from(image.data))
+      }
+    }
+    throw new AgentProblem(404, '找不到对应的原书页面或插图。')
+  })
+
   app.post<{ Params: Scope }>(item + '/actions', async request => {
     const command = input(actionInput, request.body)
     const job = store.get(request.params.id)
@@ -185,7 +220,9 @@ export async function registerCommissions(app: FastifyInstance, { store, directo
     const generated = Boolean(db.prepare('SELECT 1 FROM publication WHERE job=?').get(id))
     const counts = personal?.counts(id) ?? { notes: 0, highlights: 0, trashed: 0 }
     const threads = Number(db.prepare('SELECT count(*) AS n FROM agent_thread WHERE group_id=?').get(id)?.n)
-    return { generated, ...counts, threads, revision: [counts.notes, counts.highlights, counts.trashed, threads].join('-') }
+    const revision = [counts.notes, counts.highlights, counts.trashed, threads,
+      counts.concepts ?? 0, counts.preferences ?? 0, counts.revisions ?? 0, counts.artifacts ?? 0].join('-')
+    return { generated, ...counts, threads, revision }
   }
   if (personal) app.get<{ Params: Scope }>('/api/groups/:id/removal', async request => removalSummary(request.params.id))
   app.delete<{ Params: Scope }>('/api/groups/:id', async request => {
@@ -193,9 +230,11 @@ export async function registerCommissions(app: FastifyInstance, { store, directo
     const bundle = reader(id)
     if (!bundle) throw new AgentProblem(404, '找不到这部读本。')
     const generated = Boolean(db.prepare('SELECT 1 FROM publication WHERE job=?').get(id))
+    if (personal?.busy?.(id)) throw new AgentProblem(409, '书组还有对话正在处理，请等待完成或先停止生成。')
     if (generated && personal) {
       const summary = removalSummary(id)
-      if ((summary.notes || summary.highlights || summary.trashed || request.headers['x-zhimo-removal']) &&
+      if ((summary.notes || summary.highlights || summary.trashed || summary.concepts || summary.preferences ||
+          summary.revisions || summary.artifacts || request.headers['x-zhimo-removal']) &&
           request.headers['x-zhimo-removal'] !== summary.revision)
         throw new AgentProblem(409, '书组记录已变化，请重新查看移除范围。')
     }

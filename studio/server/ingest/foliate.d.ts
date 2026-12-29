@@ -16,7 +16,7 @@ declare module 'foliate-js/epub.js' {
       cfis: string[]
       getItemByID(id: string): { href: string; mediaType: string } | undefined
     }
-    sections: { id: string; cfi: string; createDocument(): Promise<Document> }[]
+    sections: { id: string; cfi: string; createDocument(): Promise<Document>; resolveHref(href: string): string }[]
     metadata: { title?: Localized; author?: Author | Author[] }
   }
 }
