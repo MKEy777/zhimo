@@ -11,6 +11,9 @@ import { registerAgent } from '../server/agent/index.js'
 import { modelSettings, providerPayload } from '../server/agent/model.js'
 import { analyzeTurnIntents, previousTableSave } from '../server/reading-agent/selection.js'
 import { sampleBundle } from '../server/sample.js'
+import { threadHistory } from '../server/agent/history.js'
+import { registerReader } from '../server/reader.js'
+import { registerWorkbench } from '../server/workbench/index.js'
 import type { Workbench } from '../server/contract.js'
 import { validateMermaidSyntax } from '../server/reading-agent/artifacts.js'
 import { verifyCitationInBundle } from '../server/reading-agent/search.js'
@@ -235,6 +238,51 @@ test('明确保存上一轮表格时笔记与词卡共享原表，重复回执�
   for (const text of ['不要' + question, question + '可以吗？', '如何把刚才的表格存成笔记']) {
     assert.equal(previousTableSave(text, analyzeTurnIntents({ question: text, intent: 'ask' })), undefined)
   }
+})
+
+test('工作台组合保存事务回滚不留半条记录，成功后当前读本与地图立即可见词卡', async t => {
+  const db = new DatabaseSync(':memory:')
+  const app = Fastify()
+  t.after(async () => { await app.close(); db.close() })
+  const getBundle = registerReader(app, db, [sampleBundle()])
+  const workbench = registerWorkbench(app, db, getBundle)
+  await registerAgent(app, { db, dataDir: tmpdir(), getBundle, workbench, preview: getBundle.preview })
+  await modelSettings(db).save({ baseUrl: 'http://127.0.0.1:1/v1', model: 'offline' })
+  const { value: selection } = modelSettings(db).selection()
+  const history = threadHistory(db)
+  const { id, turnId } = history.start('learning', undefined,
+    { id: randomUUID(), role: 'user', text: '生成表格' }, selection)
+  const messageId = randomUUID()
+  const table = workbench.storeArtifact('learning', id, messageId, { id: randomUUID(), title: '两书',
+    content: { kind: 'table', columns: ['原著', '关键词'], rows: [['师说', '解惑']] }, citations: ['ask'] })
+  history.finish('learning', id, turnId, { id: messageId, role: 'assistant', text: '表格', artifacts: [table] },
+    { selection, entries: [] })
+  const url = '/api/groups/learning'
+  const save = async (requestId: string) => {
+    const result = await app.inject({ method: 'POST', url: url + '/agent', payload: {
+      requestId, threadId: id, intent: 'ask', question: '请将上一轮的表格保存为笔记，并为“请教”创建概念卡。',
+    } })
+    return result.body.split('\n\n').filter(row => row.startsWith('data: ')).map(row => JSON.parse(row.slice(6)) as AgentEvent)
+  }
+  const cards = async (path: string) => (await app.inject({ method: 'GET', url: path })).json().concepts as { id: string }[]
+  const initial = await cards(url + '/map')
+  db.exec("CREATE TEMP TRIGGER fail_card BEFORE INSERT ON workbench_concept BEGIN SELECT RAISE(ABORT, 'fail_card'); END")
+  const failed = await save(randomUUID())
+  assert.equal(failed.at(-1)?.type, 'error')
+  assert.equal(failed.some(event => event.type === 'action'), false)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM annotation').get()!.n, 0)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM workbench_action').get()!.n, 0)
+  db.exec('DROP TRIGGER fail_card')
+  const requestId = randomUUID()
+  const saved = done(await save(requestId))
+  const target = saved.actions?.find(action => action.target?.kind === 'concept')?.target
+  assert(target?.kind === 'concept')
+  assert.equal(initial.some(c => c.id === target.conceptId), false)
+  assert.ok((await cards(url)).some(c => c.id === target.conceptId), '当前读本未更新')
+  assert.ok((await cards(url + '/map')).some(c => c.id === target.conceptId), '地图未更新')
+  assert.deepEqual(done(await save(requestId)).actions, saved.actions)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM annotation').get()!.n, 1)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM workbench_concept').get()!.n, 1)
 })
 
 test('一个图表用尽修正机会后，另一个类型仍可正常提交', async t => {

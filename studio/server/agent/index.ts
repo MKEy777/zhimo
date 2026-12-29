@@ -293,6 +293,10 @@ export const registerAgent: RegisterAgent = async (app, { db, getBundle, dataDir
           threads.finishReceiptOnly(groupId, current.id, current.turnId, message)
           return message
         })
+        // Nested writes deliberately defer the in-memory view until the outer commit.
+        if (saved.actions?.some(action => action.status === 'applied' && action.target?.kind === 'concept')) {
+          workbench.install(currentBundle)
+        }
         for (const action of saved.actions ?? []) send({ type: 'action', action })
         send({ type: 'done', message: saved })
         return
