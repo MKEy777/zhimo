@@ -82,7 +82,7 @@ async function exercise(mode, browser) {
     if (!response.ok()) {
       // Only classify errors issued by Studio. Never log the request or credentials.
       const { error } = await response.json().catch(() => ({}))
-      const reasons = ['限流', '额度不足', '拒绝访问', '未找到', '无法连接', '超时', '暂时不可用', '没有返回完整', '凭据']
+      const reasons = ['HTTP 402', '限流', '额度不足', '拒绝访问', '未找到', '无法连接', '超时', '暂时不可用', '没有返回完整', '凭据']
       const reason = reasons.find(label => typeof error === 'string' && error.includes(label))
       throw Error(`模型测试 HTTP ${response.status()} ${reason ?? '连接测试失败'}`)
     }

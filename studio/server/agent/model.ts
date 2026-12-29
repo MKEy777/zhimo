@@ -398,6 +398,7 @@ async function connection(endpoint: URL, id: string, signal: AbortSignal, draftK
   const failure = () => {
     if (signal.aborted) return new AgentProblem(504, '等待模型服务超时或连接已关闭，可以重试。')
     if (status === 401 || status === 403) return new AgentProblem(502, '模型服务拒绝访问，请检查 API 密钥和模型权限。')
+    if (status === 402) return new AgentProblem(502, '模型服务要求付费（HTTP 402），请检查账户余额、可用额度和计费设置。')
     if (status === 404) return new AgentProblem(502, '模型或接口未找到，请检查接口地址和模型名称。')
     if (status === 429) return new AgentProblem(502, '模型服务额度不足或请求过于频繁，请稍后重试。')
     if (status && status >= 300 && status < 400) return new AgentProblem(502, '模型服务要求重定向，请填写最终接口地址。')

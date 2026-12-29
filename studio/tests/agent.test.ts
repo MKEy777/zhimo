@@ -668,6 +668,18 @@ test('browser abort closes the upstream stream and the same thread can recover',
   }
 })
 
+test('连接测试遇到 HTTP 402 时提示检查计费，隐藏服务商响应且不重试', async t => {
+  const mock = await provider(t, (_hit, res) => {
+    res.writeHead(402).end('private billing details')
+  })
+  const app = await studio(t)
+  const result = await app.testModel(mock.baseUrl)
+  assert.equal(result.statusCode, 502)
+  assert.match(result.json().error, /HTTP 402.*计费/)
+  assert.doesNotMatch(result.body, /private billing details|流式/)
+  assert.equal(mock.hits.length, 1)
+})
+
 test('redirects are refused and provider errors and repeated tool calls have bounded requests', async t => {
   const destination = await provider(t, (_hit, res) => { res.end() })
   const mock = await provider(t, (_hit, res, count) => {
