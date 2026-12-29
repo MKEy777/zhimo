@@ -7,10 +7,11 @@ $base = "http://127.0.0.1:$port"
 $defaultDir = Join-Path $PSScriptRoot '.local'
 $statePath = Join-Path $defaultDir '.zhimo-library-state.json'
 
-function Test-StudioReady {
+function Test-StudioReady([string]$ExpectedInstanceId) {
     try {
         $health = Invoke-RestMethod -Uri "$base/api/health" -TimeoutSec 2
-        return $health.app -eq 'zhimo-studio'
+        return $health.app -eq 'zhimo-studio' -and
+            (-not $ExpectedInstanceId -or ($health.instanceId -eq $ExpectedInstanceId -and $health.bootId))
     } catch { return $false }
 }
 
@@ -36,12 +37,26 @@ function Get-ActiveDataDir {
     if ($env:ZHIMO_DATA_DIR) { return $env:ZHIMO_DATA_DIR }
     $state = Read-SwitchState
     if ($state -and $state.activeDir) {
-        $candidate = [System.IO.Path]::GetFullPath([string]$state.activeDir)
-        $restoredPrefix = [System.IO.Path]::GetFullPath((Join-Path $defaultDir 'restored-libraries')) + [System.IO.Path]::DirectorySeparatorChar
-        if (($candidate.Equals($defaultDir, [System.StringComparison]::OrdinalIgnoreCase) -or
-            $candidate.StartsWith($restoredPrefix, [System.StringComparison]::OrdinalIgnoreCase)) -and
-            (Test-Path -LiteralPath $candidate)) {
-            return $candidate
+        $source = [string]$state.activeDir
+        $libraryId = $null
+        if ($state.version -eq 2 -and $state.originalDir -eq '.' -and $source -cmatch '^restored-libraries/([a-zA-Z0-9][a-zA-Z0-9_-]{0,95})$') {
+            $libraryId = $Matches[1]
+        } elseif ($state.version -eq 1 -and $state.originalDir -and [System.IO.Path]::IsPathRooted($source)) {
+            $formerRestored = [System.IO.Path]::GetFullPath((Join-Path $state.originalDir 'restored-libraries')) + '\'
+            if ($source.StartsWith($formerRestored, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $suffix = $source.Substring($formerRestored.Length)
+                if ($suffix -cmatch '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$') { $libraryId = $suffix }
+            }
+        }
+        if ($libraryId -and $libraryId -notmatch '^(con|prn|aux|nul|com[1-9]|lpt[1-9])$') {
+            $restoredDir = Join-Path $defaultDir 'restored-libraries'
+            $candidate = Join-Path $restoredDir $libraryId
+            $dbFile = Join-Path $candidate 'studio.sqlite3'
+            if (Test-Path -LiteralPath $dbFile -PathType Leaf) {
+                $linked = Get-Item -LiteralPath $restoredDir, $candidate, $dbFile -Force |
+                    Where-Object { $_.Attributes -band [System.IO.FileAttributes]::ReparsePoint }
+                if (-not $linked) { return $candidate }
+            }
         }
     }
     return $defaultDir
@@ -61,12 +76,14 @@ function Invoke-NativeRollback([string]$Reason) {
         return
     }
     if (Test-Path -LiteralPath $statePath) {
+        $state = Read-SwitchState
+        if ($state.version -gt 2) { throw 'The library state requires a newer version of Zhimo.' }
         $tmp = Join-Path $defaultDir (".tmp-rollback-{0}.json" -f [Guid]::NewGuid().ToString('N'))
         $payload = @{
-            version = 1
-            activeDir = $defaultDir
+            version = 2
+            activeDir = '.'
             previousDir = $null
-            originalDir = $defaultDir
+            originalDir = '.'
             status = if ($Reason) { 'rolled_back' } else { 'stable' }
             switchedAt = (Get-Date).ToUniversalTime().ToString('o')
             pendingAttempts = 0
@@ -74,7 +91,7 @@ function Invoke-NativeRollback([string]$Reason) {
         if ($Reason) {
             $payload.lastFailure = @{
                 at = (Get-Date).ToUniversalTime().ToString('o')
-                failedDir = $defaultDir
+                failedDir = '.'
                 reason = $Reason
             }
         }
@@ -87,9 +104,16 @@ function Invoke-NativeRollback([string]$Reason) {
 function Start-StudioOnce([string]$NodeExe) {
     $dataDir = Get-ActiveDataDir
     $null = New-Item -ItemType Directory -Path $dataDir -Force
-    $instance = Start-Process -FilePath $NodeExe -ArgumentList 'build/server/main.js' -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $dataDir 'server.log') -RedirectStandardError (Join-Path $dataDir 'server.err.log')
+    $previousId = $env:ZHIMO_INSTANCE_ID
+    $expectedId = [Guid]::NewGuid().ToString()
+    try {
+        $env:ZHIMO_INSTANCE_ID = $expectedId
+        $instance = Start-Process -FilePath $NodeExe -ArgumentList 'build/server/main.js' -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $dataDir 'server.log') -RedirectStandardError (Join-Path $dataDir 'server.err.log')
+    } finally {
+        $env:ZHIMO_INSTANCE_ID = $previousId
+    }
     $limit = (Get-Date).AddSeconds(30)
-    while (-not (Test-StudioReady)) {
+    while (-not (Test-StudioReady $expectedId)) {
         if ($instance.HasExited -or (Get-Date) -gt $limit) {
             if (-not $instance.HasExited) {
                 try { Stop-Process -Id $instance.Id -Force -ErrorAction SilentlyContinue } catch {}

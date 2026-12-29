@@ -1,6 +1,4 @@
 import { spawn } from 'node:child_process'
-import { mkdirSync, openSync, closeSync } from 'node:fs'
-import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { readSwitchState, rollbackPendingSwitch } from './bootstrap.js'
 
@@ -14,6 +12,8 @@ interface RespawnPayload {
   port: number
   defaultDir: string
   customDir: boolean
+  instanceId: string
+  bootId: string
 }
 
 function isPidAlive(pid: number): boolean {
@@ -26,57 +26,45 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
-async function probeHealth(host: string, port: number): Promise<boolean> {
+async function probeHealth(payload: RespawnPayload): Promise<boolean> {
   try {
-    const response = await fetch(`http://${host}:${port}/api/health`, {
+    const response = await fetch(`http://${payload.host}:${payload.port}/api/health`, {
       signal: AbortSignal.timeout(1500),
     })
     if (!response.ok) return false
-    const body = await response.json().catch(() => null) as { app?: string } | null
-    return body?.app === 'zhimo-studio'
+    const body = await response.json() as { app?: string; bootId?: string; instanceId?: string }
+    return body.app === 'zhimo-studio' && body.instanceId === payload.instanceId &&
+      Boolean(body.bootId) && body.bootId !== payload.bootId
   } catch {
     return false
   }
 }
 
-function logDirFor(defaultDir: string, customDir: boolean): string {
-  if (customDir && process.env.ZHIMO_DATA_DIR) return resolve(process.env.ZHIMO_DATA_DIR)
-  const state = readSwitchState(defaultDir)
-  return state?.activeDir || resolve(defaultDir)
-}
-
 async function launchOnce(payload: RespawnPayload): Promise<{ healthy: boolean; childPid?: number }> {
-  const logDir = logDirFor(payload.defaultDir, payload.customDir)
-  mkdirSync(logDir, { recursive: true })
-  const outFd = openSync(join(logDir, 'server.log'), 'a')
-  const errFd = openSync(join(logDir, 'server.err.log'), 'a')
   let exited = false
-  let childPid: number | undefined
-  try {
-    const child = spawn(payload.execPath, [...payload.execArgv, ...payload.argv], {
-      cwd: payload.cwd,
-      env: process.env,
-      detached: true,
-      windowsHide: true,
-      stdio: ['ignore', outFd, errFd],
-    })
-    childPid = child.pid
-    child.once('exit', () => { exited = true })
-    child.unref()
+  let cleanExit = false
+  const child = spawn(payload.execPath, [...payload.execArgv, ...payload.argv], {
+    cwd: payload.cwd,
+    env: { ...process.env, ZHIMO_PORT: String(payload.port), ZHIMO_INSTANCE_ID: payload.instanceId },
+    detached: true,
+    windowsHide: true,
+    // Startup errors may embed absolute user paths or process arguments.
+    stdio: 'ignore',
+  })
+  // A user can quit or switch again as soon as the new page responds, before
+  // our next health probe. A clean service exit must never resurrect that copy.
+  child.once('exit', code => { cleanExit = code === 0; exited = true })
+  child.once('error', () => { exited = true })
+  child.unref()
 
-    const deadline = Date.now() + 25_000
-    while (Date.now() < deadline) {
-      if (await probeHealth(payload.host, payload.port)) {
-        return { healthy: true, childPid }
-      }
-      if (exited) return { healthy: false, childPid }
-      await delay(250)
+  const deadline = Date.now() + 25_000
+  while (!exited && Date.now() < deadline) {
+    if (await probeHealth(payload) && !exited) {
+      return { healthy: true, childPid: child.pid }
     }
-    return { healthy: false, childPid }
-  } finally {
-    try { closeSync(outFd) } catch { /* ignore */ }
-    try { closeSync(errFd) } catch { /* ignore */ }
+    await delay(250)
   }
+  return { healthy: cleanExit, childPid: exited ? undefined : child.pid }
 }
 
 async function main() {
@@ -89,6 +77,7 @@ async function main() {
   while (Date.now() < waitUntil && isPidAlive(payload.parentPid)) {
     await delay(150)
   }
+  if (isPidAlive(payload.parentPid)) process.exit(1)
   await delay(150)
 
   const first = await launchOnce(payload)
@@ -111,4 +100,4 @@ async function main() {
   process.exit(1)
 }
 
-void main()
+void main().catch(() => { process.exitCode = 1 })

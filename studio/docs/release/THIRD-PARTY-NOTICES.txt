@@ -1,0 +1,6 @@
+知墨 Studio 源码版
+
+主程序使用 MIT 许可证。第三方组件保留各自的版权和许可条件。
+依赖版本及来源见 package-lock.json。安装后可查看各 node_modules 目录的许可证。
+研究流程参考项目的授权见 docs/licenses/open-deep-research.txt。
+发行构建按实际随包文件生成 THIRD-PARTY-NOTICES.txt、SBOM.cdx.json 和 licenses 目录。

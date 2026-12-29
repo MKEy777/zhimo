@@ -172,6 +172,7 @@ test('Notebook UI end-to-end: background highlight, drafts/retry, 409 conflict, 
       host: '127.0.0.1',
       port: 0,
       hmr: false,
+      watch: null,
       proxy: { '/api': { target: backend } },
     },
   })

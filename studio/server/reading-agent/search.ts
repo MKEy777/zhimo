@@ -7,13 +7,13 @@ import { validRange } from '../../shared/location.js'
 import type { Commission } from '../../shared/commission.js'
 import type { Citation, ReadingBundle, SourceDocument } from '../../shared/types.js'
 import type { EvidenceLink, SourceImageRef } from '../../shared/workbench.js'
-import { EvidenceIndex } from '../commission/search.js'
+import { EvidenceIndex } from '../retrieval/index.js'
 import { digest } from '../commission/store.js'
 import { readIllustration } from '../ingest/index.js'
 import { listZip, openZip, readZipEntry } from '../ingest/zip.js'
 import { decodeText } from '../ingest/decode.js'
 import { SearchEngine } from '../search/engine.js'
-import { normalizeOptions } from '../search/normalize.js'
+import { isValidUtf16Boundary, normalizeOptions } from '../search/normalize.js'
 import { buildFacets, computeContentRevision, computeDynamicRevision, computeSourceRevision } from '../search/revision.js'
 import { hasSqlTable } from './privacy.js'
 
@@ -91,8 +91,8 @@ export function createReadingSearchEngine(): SearchEngine {
 
 /**
  * Full-text search across ALL primary source blocks of THIS group (including materials
- * not cited by the reader), prioritizing the existing `SearchEngine` and falling back
- * to QMD (`EvidenceIndex`) + Chinese word segmentation when literal matches are empty.
+ * not cited by the reader). Literal results use the existing FTS5 search engine.
+ * When there are no literal results, use segmented recall with optional QMD ranking.
  */
 export async function searchAllSources(input: {
   engine: SearchEngine
@@ -177,7 +177,8 @@ export async function searchAllSources(input: {
     })
   }
 
-  // Fallback: QMD (EvidenceIndex) / multi-term recall across all matching primary sources
+  signal?.throwIfAborted()
+  // Multi-term recall across all matching primary sources, including uncited material.
   const candidateSources = bundle.sources.filter(src => {
     if (sourceId && src.id !== sourceId) return false
     if (bookId && src.bookId !== bookId) return false
@@ -188,48 +189,21 @@ export async function searchAllSources(input: {
   const flatRows = candidateSources.flatMap(src =>
     src.blocks.map((blk, blockIndex) => ({ src, blk, blockIndex })),
   )
-  const useDiskQmd = Boolean(dataDir && dataDir !== '.' && existsSync(dataDir))
-  let hitIndices: number[] = []
-  if (useDiskQmd) {
-    const searchRoot = /^[a-f0-9-]{36}$/i.test(groupId)
+  const searchRoot = dataDir && dataDir !== '.' && existsSync(dataDir)
+    ? (/^[a-f0-9-]{36}$/i.test(groupId)
       ? join(dataDir, 'materials', groupId, 'index')
-      : join(dataDir, 'library-index', digest(groupId).slice(0, 24))
-    const qmdIndex = new EvidenceIndex(
-      searchRoot,
-      { id: `${groupId}:all-sources`, blocks: flatRows.map(r => ({ text: r.blk.text })) },
-      'source',
-    )
-    hitIndices = await qmdIndex.search(query, limit, signal ?? new AbortController().signal).catch(() => [])
-  } else {
-    // Pure in-memory Chinese word-segmented scoring fallback when no real dataDir exists (e.g. :memory: tests)
-    const terms = Array.from(new Intl.Segmenter('zh', { granularity: 'word' }).segment(query))
-      .filter(seg => seg.isWordLike && seg.segment.trim().length > 1)
-      .map(seg => seg.segment.trim().toLowerCase())
-      .slice(0, 16)
-    if (!terms.length) terms.push(query.toLowerCase())
-    const scored: { idx: number; score: number }[] = []
-    for (let idx = 0; idx < flatRows.length; idx++) {
-      signal?.throwIfAborted()
-      const lower = flatRows[idx].blk.text.toLowerCase()
-      const hits = terms.filter(t => lower.includes(t)).length
-      if (hits > 0) scored.push({ idx, score: hits })
-    }
-    scored.sort((a, b) => b.score - a.score)
-    hitIndices = scored.slice(0, limit).map(s => s.idx)
-  }
+      : join(dataDir, 'library-index', digest(groupId).slice(0, 24)))
+    : undefined
+  const index = new EvidenceIndex(searchRoot, { id: `${groupId}:all-sources`, blocks: flatRows.map(r => r.blk) })
+  const hits = await index.searchHits(query, limit, signal, options)
 
-  return hitIndices.slice(0, limit).flatMap(idx => {
-    const row = flatRows[idx]
-    if (!row) return []
-    const { src, blk, blockIndex } = row
-    const terms = Array.from(new Intl.Segmenter('zh', { granularity: 'word' }).segment(query))
-      .filter(seg => seg.isWordLike && seg.segment.trim().length > 1)
-      .map(seg => seg.segment.trim())
-    const firstTerm = terms.find(t => blk.text.toLowerCase().includes(t.toLowerCase())) ?? query
-    const pos = blk.text.toLowerCase().indexOf(firstTerm.toLowerCase())
-    const from = pos >= 0 ? pos : 0
-    const to = pos >= 0 ? pos + firstTerm.length : Math.min(blk.text.length, 40)
-    return [{
+  return hits.map(hit => {
+    const { src, blk, blockIndex } = flatRows[hit.index]
+    // Semantic hits without a literal match use a verified original context excerpt.
+    const from = hit.match?.from ?? 0
+    let to = hit.match?.to ?? Math.min(40, blk.text.length)
+    if (!isValidUtf16Boundary(blk.text, to)) to--
+    return {
       sourceId: src.id,
       sourceTitle: src.title,
       bookId: src.bookId,
@@ -243,8 +217,8 @@ export async function searchAllSources(input: {
       to,
       matchText: blk.text.slice(from, to),
       citedByIds: citedMap.get(`${src.id}\0${blockIndex}`) ?? [],
-      engine: 'qmd' as const,
-    }]
+      engine: hit.engine,
+    }
   })
 }
 

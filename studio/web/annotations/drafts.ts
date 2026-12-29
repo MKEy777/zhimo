@@ -22,12 +22,14 @@ export interface NoteDraft {
 
 const PREFIX = 'zhimo:ann:draft:v1:'
 
-function groupPrefix(groupId: string): string {
-  return `${PREFIX}${encodeURIComponent(libraryId())}:${encodeURIComponent(groupId)}:`
+function groupPrefix(groupId: string): string | undefined {
+  const library = libraryId()
+  if (library) return `${PREFIX}${encodeURIComponent(library)}:${encodeURIComponent(groupId)}:`
 }
 
-function storageKey(groupId: string, key: string): string {
-  return `${groupPrefix(groupId)}${encodeURIComponent(key)}`
+function storageKey(groupId: string, key: string): string | undefined {
+  const prefix = groupPrefix(groupId)
+  if (prefix) return `${prefix}${encodeURIComponent(key)}`
 }
 
 export function makeOpId(): string {
@@ -53,6 +55,7 @@ export function targetDraftKey(target: NoteTarget | null): string {
 export function syncPublicDraft(groupId: string, draft: NoteDraft): void {
   try {
     const key = storageKey(groupId, draft.key)
+    if (!key) return
     if (draft.private || !draft.dirty) {
       window.localStorage.removeItem(key)
       return
@@ -65,7 +68,8 @@ export function syncPublicDraft(groupId: string, draft: NoteDraft): void {
 
 export function removePublicDraft(groupId: string, draftKey: string): void {
   try {
-    window.localStorage.removeItem(storageKey(groupId, draftKey))
+    const key = storageKey(groupId, draftKey)
+    if (key) window.localStorage.removeItem(key)
   } catch {
     // Ignore storage errors.
   }
@@ -75,6 +79,7 @@ export function loadPublicDrafts(groupId: string): Map<string, NoteDraft> {
   const result = new Map<string, NoteDraft>()
   try {
     const prefix = groupPrefix(groupId)
+    if (!prefix) return result
     for (let i = window.localStorage.length - 1; i >= 0; i--) {
       const fullKey = window.localStorage.key(i)
       if (!fullKey || !fullKey.startsWith(prefix)) continue
@@ -95,6 +100,7 @@ export function loadPublicDrafts(groupId: string): Map<string, NoteDraft> {
 
 export function clearPublicDrafts(groupId: string) {
   const prefix = groupPrefix(groupId)
+  if (!prefix) return
   try {
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const key = localStorage.key(i)

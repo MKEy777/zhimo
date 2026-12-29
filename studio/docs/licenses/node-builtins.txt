@@ -1,0 +1,9 @@
+Node.js 24.22.0 内置数据与组件
+
+ICU 78.3 的语言数据和词边界字典随官方 Node.js Windows x64 运行时分发。
+运行时完整 LICENSE 包含 Unicode License v3 及附带的 ICU 数据通知。
+https://github.com/nodejs/node/tree/v24.22.0/deps/icu-small
+
+SQLite 3.53.4 随 Node.js 官方二进制分发。SQLite 项目把可交付代码贡献到公有领域。
+https://www.sqlite.org/copyright.html
+https://github.com/nodejs/node/tree/v24.22.0/deps/sqlite

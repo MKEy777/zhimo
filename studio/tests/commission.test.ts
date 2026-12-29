@@ -709,7 +709,9 @@ test('自动恢复限流和已确认截断的回复，连接中断造成的未�
 })
 
 async function waitForCalls(calls: Input[], count: number) {
-  for (let i = 0; i < 300 && calls.length < count; i++) await delay(30)
+  // Optional QMD loads native modules in a separate process for each manuscript.
+  const deadline = Date.now() + 30_000
+  while (calls.length < count && Date.now() < deadline) await delay(30)
   assert.equal(calls.length, count)
 }
 

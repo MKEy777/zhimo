@@ -203,6 +203,7 @@ createRoot(document.getElementById('root')).render(<Harness />)
       port: 0,
       proxy: { '/api': { target: backend } },
       hmr: false,
+      watch: null,
     },
   })
   await vite.listen()

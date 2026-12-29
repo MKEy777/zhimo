@@ -37,6 +37,18 @@ export const WORKBENCH_MIGRATION: MigrationStep = {
   },
 }
 
+export const READING_PREFERENCES_MIGRATION: MigrationStep = {
+  version: 5,
+  name: 'reading-preferences',
+  apply(db) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS reading_preferences (
+        singleton INTEGER PRIMARY KEY CHECK (singleton = 1), value TEXT NOT NULL
+      );
+    `)
+  },
+}
+
 export const CORE_MIGRATIONS: MigrationStep[] = [
   {
     version: 1,
@@ -183,9 +195,16 @@ export const CORE_MIGRATIONS: MigrationStep[] = [
     },
   },
   WORKBENCH_MIGRATION,
+  READING_PREFERENCES_MIGRATION,
 ]
 
 export function runMigrations(db: DatabaseSync, steps: MigrationStep[] = CORE_MIGRATIONS): MigrationReport {
+  const supported = Math.max(...CORE_MIGRATIONS.map(step => step.version), ...steps.map(step => step.version))
+  const future = hasTable(db, 'schema_migration') &&
+    db.prepare('SELECT 1 FROM schema_migration WHERE version > ? LIMIT 1').get(supported)
+  if (future || Number(db.prepare('PRAGMA user_version').get()?.user_version) > supported) {
+    throw new AgentProblem(422, '此资料库由更新版本的知墨创建，请使用支持该数据版本的知墨打开。')
+  }
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migration (
       version INTEGER PRIMARY KEY,
@@ -213,7 +232,7 @@ export function runMigrations(db: DatabaseSync, steps: MigrationStep[] = CORE_MI
       db.exec('COMMIT')
       appliedVersions.push(step.version)
       existing.add(step.version)
-    } catch (error) {
+    } catch {
       try { db.exec('ROLLBACK') } catch { /* ignore */ }
       throw new AgentProblem(
         500,

@@ -774,7 +774,7 @@ test('可重入数据迁移记录与失败事务回滚', async t => {
   `)
 
   const first = runMigrations(db)
-  assert.deepEqual(first.appliedVersions, [1, 2, 3, 4])
+  assert.deepEqual(first.appliedVersions, [1, 2, 3, 4, 5])
   assert.ok(db.prepare('PRAGMA table_info(annotation_anchor)').all().some(col => col.name === 'at_end'))
   assert.deepEqual(first.skippedVersions, [])
   assert.ok(db.prepare('PRAGMA table_info(research_request)').all().some(col => col.name === 'unknown'))
@@ -782,7 +782,7 @@ test('可重入数据迁移记录与失败事务回滚', async t => {
 
   const second = runMigrations(db)
   assert.deepEqual(second.appliedVersions, [])
-  assert.deepEqual(second.skippedVersions, [1, 2, 3, 4])
+  assert.deepEqual(second.skippedVersions, [1, 2, 3, 4, 5])
 
   assert.throws(() => runMigrations(db, [
     {

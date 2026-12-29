@@ -153,6 +153,16 @@ async function setup(t: TestContext, reply: (wire: Wire, round: number, db: Data
 }
 
 const toolNames = (wire: Wire) => wire.tools?.map(tool => tool.function.name) ?? []
+test('普通查证用完三轮工具后仅留下答复，不再请求查阅', async t => {
+  const { ask, captured } = await setup(t, (wire, round) => {
+    if (round < 4) return [['find_concept', { query: '概念甲' }]]
+    assert.deepEqual(toolNames(wire), [])
+    assert.match(JSON.stringify(wire.messages), /最后答复/)
+    return '根据查到的材料作答。'
+  })
+  assert.equal(done(await ask()).text, '根据查到的材料作答。')
+  assert.equal(captured.length, 4)
+})
 function done(events: AgentEvent[]): Message {
   const last = events.at(-1)
   assert(last?.type === 'done', JSON.stringify(events))
@@ -163,6 +173,19 @@ function threadOf(events: AgentEvent[]) {
   assert(start.type === 'start')
   return start.threadId
 }
+
+test('一个图表用尽修正机会后，另一个类型仍可正常提交', async t => {
+  const { ask } = await setup(t, (_wire, round) => {
+    if (round === 1) return [
+      ['create_artifact', { title: '对照', kind: 'table', columns: ['标题', '正文'], rows: [['甲']] }],
+      ['create_artifact', { title: '对照', kind: 'table', columns: ['标题', '正文'], rows: [['乙']] }],
+      ['create_artifact', { title: '计算式', kind: 'math', text: '1+2=3' }],
+    ]
+    return '公式已保存，对照表格式有误。'
+  })
+  const result = done(await ask({ question: '请用工作台保存对照表和公式。' }))
+  assert.deepEqual(result.artifacts?.map(a => a.content.kind), ['math'])
+})
 
 test('Pi 组合任务连接三项技能、全文证据、改写预览、展示、笔记和导航回执', async t => {
   let citeId = ''

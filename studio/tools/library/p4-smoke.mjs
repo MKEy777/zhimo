@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium, expect } from '@playwright/test'
 import { deepReply } from '../../tests/support/p4-wire.ts'
 
-const cwd = fileURLToPath(new URL('../../', import.meta.url))
+const cwd = process.env.ZHIMO_TEST_PROGRAM || fileURLToPath(new URL('../../', import.meta.url))
 await Promise.all(['build/server/main.js', 'dist/index.html'].map(path => access(join(cwd, path))))
 const dir = await mkdtemp(join(tmpdir(), 'zhimo-p4-smoke-'))
 const host = '127.0.0.1'

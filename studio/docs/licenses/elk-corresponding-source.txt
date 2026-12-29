@@ -1,0 +1,16 @@
+ELK 对应源码
+
+知墨按 EPL-2.0 分发 elkjs 0.12.2 及其生成的 Eclipse Layout Kernel 代码。
+EPL-2.0 正文随 elkjs 的许可文件分发。
+
+elkjs 0.12.2，含 Java/JavaScript 源码、Gradle 构建定义和 JavaScript 生成步骤
+https://github.com/kieler/elkjs/tree/4ef2a1def157aab8a5ba6ae0807f888c982f8f7d
+https://codeload.github.com/kieler/elkjs/tar.gz/4ef2a1def157aab8a5ba6ae0807f888c982f8f7d
+
+该发行版明确以 Eclipse Layout Kernel 0.12.2 为基础
+https://github.com/kieler/elkjs/releases/tag/0.12.2
+https://github.com/eclipse-elk/elk/tree/cd287dc28adc79628ebaaee93d4e47b9e54f4622
+https://codeload.github.com/eclipse-elk/elk/tar.gz/cd287dc28adc79628ebaaee93d4e47b9e54f4622
+
+按照 elkjs README 的 Build from sources 小节，将上述两个源码树放在相邻的 elkjs
+和 elk 目录中。前端经 Vite 打包，知墨的构建定义随源码发行包提供。

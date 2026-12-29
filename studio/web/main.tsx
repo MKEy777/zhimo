@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowRight, ArrowUpRight, Check, LibraryBig, Plus, Sparkles, X } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Check, Info, LibraryBig, Plus, Sparkles, X } from 'lucide-react'
 import type { AgentPreferences, ModelCatalog, ModelInfo, OcrInfo, ReadingPosition } from '../shared/types'
 import type { Commission } from '../shared/commission'
 import { api, configured, messageOf } from './api'
@@ -8,15 +8,17 @@ import { CommissionDialog, readerHref, type CommissionScreen } from './commissio
 import { useCommissions } from './commission-api'
 import { allowBookDrop, filesFromDrop, type CommissionSeed } from './commission-files'
 import { GroupManager } from './group-manager'
+import { QuickModelDialog } from './quick-model'
+import { useReadingPreferences } from './reading/preferences'
 import { SettingsButton, SettingsDialog, useSetting } from './settings'
-import type { Preferences, SettingsProps } from './settings'
+import type { SettingsProps } from './settings'
 import { Brand, Trouble } from './ui'
 import { chapterCount, type LightGroup } from './volume'
 import './styles.css'
 const BackupDialog = lazy(() => import('./backup').then(m => ({ default: m.BackupDialog })))
-
 const ReaderSpace = lazy(() => import('./reader').then(module => ({ default: module.ReaderSpace })))
-const preferences: Preferences = { size: 19, theme: 'paper' }
+const AboutDialog = lazy(() => import('./system').then(module => ({ default: module.AboutDialog })))
+const DiagnosticsDialog = lazy(() => import('./system').then(module => ({ default: module.DiagnosticsDialog })))
 
 type Route = { id: string; work: boolean }
 function activeRoute(): Route | undefined {
@@ -24,12 +26,7 @@ function activeRoute(): Route | undefined {
   if (match) try { return { id: decodeURIComponent(match[2]), work: match[1] === 'work' } } catch { return undefined }
 }
 const workspaceHref = (id: string) => `#work/${encodeURIComponent(id)}`
-function stored<T,>(key: string, fallback: T): T {
-  try { return JSON.parse(localStorage.getItem(key) || 'null') as T ?? fallback } catch { return fallback }
-}
-function store(key: string, value: unknown) {
-  try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* User preferences remain in this tab. */ }
-}
+const launchView = () => new URLSearchParams(window.location.search).get('view')
 
 function Cover({ group }: { group: LightGroup }) {
   const sample = group.sample
@@ -52,13 +49,13 @@ function Cover({ group }: { group: LightGroup }) {
   </div>
 }
 
-function Shelf({ groups, loading, error, retry, settings, onAgent, local, commission, offline }: {
+function Shelf({ groups, loading, error, retry, settings, onAgent, onAbout, local, commission, offline }: {
   offline: boolean
   groups: LightGroup[]; loading: boolean; error: string; retry: () => void;
-  settings: SettingsProps; onAgent: () => void; local: boolean
+  settings: SettingsProps; onAgent: () => void; onAbout: () => void; local: boolean
   commission?: { count: number; start: (seed?: CommissionSeed) => void; tasks: () => void; manage: () => void }
 }) {
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState<'quick' | 'advanced'>()
   const [backup, setBackup] = useState(false)
   const model = settings.main.value
   useEffect(() => { document.title = '知墨 · 书架' }, [])
@@ -67,7 +64,10 @@ function Shelf({ groups, loading, error, retry, settings, onAgent, local, commis
     if (files.length) commission.start({ files })
   } : undefined}>
     <header className="topbar shelf-topbar"><div className="shelf-wrap topbar-inner"><Brand />
-      <SettingsButton onClick={() => setSettingsOpen(true)} /></div></header>
+      <div className="shelf-topbar-actions">
+        <button className="quiet" type="button" aria-haspopup="dialog" onClick={onAbout}><Info size={17} />关于</button>
+        <SettingsButton onClick={() => setSettingsOpen('advanced')} />
+      </div></div></header>
     <main className="shelf-wrap shelf-main">
       <div className="shelf-intro"><div><h1>书架</h1><p>{loading ? '正在整理本机读本…' : `${groups.length} 部读本`}</p></div>
         {local && <span className="local-library"><LibraryBig size={16} />本机书库</span>}</div>
@@ -83,17 +83,18 @@ function Shelf({ groups, loading, error, retry, settings, onAgent, local, commis
         const progress = Math.round(group.progress?.percent ?? 0)
         const started = Boolean(group.progress)
         const lastChapter = group.chapters.find(chapter => chapter.id === group.progress?.chapterId)
-        return <article className="book-card" key={group.id}>
+        return <article className={group.sample ? 'book-card sample-card' : 'book-card'} key={group.id}>
           <a className="cover-link" href={readerHref(group.id)} aria-label={`打开《${group.title}》`}><Cover group={group} /></a>
           <div className="book-info">
             <div className="book-meta"><span>{group.sample ? '公版试读' : group.format === 'report' ? '研究报告' : '综合读本'}</span><span>{group.books.length} 部原著 <i /> {chapterCount(group)}</span></div>
             <h2>{group.title}</h2>
+            {group.sample && <p className="sample-card-summary subtle">离线读三节正文，随读查词、核对原句。</p>}
             {group.incomplete && <span className="shelf-gap">有缺口 · 草稿可读</span>}
             <div className="book-progress"><div><span>{started ? lastChapter?.title || '已开始阅读' : '未开始'}</span><strong>{progress}%</strong></div>
               <progress max={100} value={progress} aria-label={`${group.title}阅读进度`} /></div>
             <a className="book-read" href={readerHref(group.id)}>{started ? '继续阅读' : group.sample ? '开始试读' : '开始阅读'}<ArrowUpRight size={17} /></a>
             {commission && <button className="quiet shelf-reresearch" aria-label={`用《${group.title}》的原著新建委托`}
-              onClick={() => commission.start({ fromGroupId: group.id, fromGroupTitle: group.title })}>沿用原著新建委托</button>}
+              onClick={() => commission.start({ fromGroupId: group.id, fromGroupTitle: group.title })}>{group.sample ? '沿用示例原著' : '沿用原著新建委托'}</button>}
           </div>
         </article>
       })}</div>
@@ -101,17 +102,20 @@ function Shelf({ groups, loading, error, retry, settings, onAgent, local, commis
     </main>
     {(groups.length > 0 || commission) && <div className="shelf-agent-wrap"><div className="shelf-wrap"><aside className="shelf-agent">
       <span className="agent-symbol"><Sparkles size={20} /></span><div><h2>精读 Agent</h2><p>{configured(model) ? '可以讨论读本，也可以委托编书。' : '配置主模型后，可以就读本提问或改写选段。'}</p></div>
-      {!configured(model) && <button className="quiet shelf-config" onClick={() => setSettingsOpen(true)}>配置主模型</button>}
+      {!configured(model) && <button className="quiet shelf-config" onClick={() => setSettingsOpen('quick')}>配置主模型</button>}
       {commission && <button className="quiet" onClick={() => commission.start()}>委托编书</button>}
       {groups.length > 0 && <button className="quiet shelf-agent-open" onClick={onAgent}>{configured(model) ? '打开对话' : '打开 Agent'}<ArrowRight size={17} /></button>}
     </aside></div></div>}
-    {settingsOpen && <SettingsDialog {...settings} onClose={() => setSettingsOpen(false)} />}
+    {settingsOpen === 'advanced' && <SettingsDialog {...settings} onClose={() => setSettingsOpen(undefined)} />}
+    {settingsOpen === 'quick' && <QuickModelDialog {...settings} onClose={() => setSettingsOpen(undefined)} onAdvanced={() => setSettingsOpen('advanced')} />}
     {backup && <Suspense fallback={<p role="status">正在打开数据与备份…</p>}><BackupDialog onClose={() => setBackup(false)} /></Suspense>}
   </div>
 }
 
 function App() {
   const [route, setRoute] = useState(activeRoute)
+  const [view, setView] = useState(launchView)
+  const [about, setAbout] = useState(false)
   const [groups, setGroups] = useState<LightGroup[]>([])
   const [libraryLoading, setLibraryLoading] = useState(true)
   const [libraryError, setLibraryError] = useState('')
@@ -135,7 +139,7 @@ function App() {
   const ocr = useSetting<OcrInfo>('/api/ocr')
   const agent = useSetting<AgentPreferences>('/api/agent/preferences')
   const [startAgent, setStartAgent] = useState<string>()
-  const [recentGroup, setRecentGroup] = useState(() => stored('zhimo-recent-group', ''))
+  const { prefs, setPrefs, recentGroup } = useReadingPreferences(route?.id)
   const previousGroup = useRef(route?.id)
   useEffect(() => {
     if (!hasCommission) return
@@ -146,26 +150,24 @@ function App() {
     url.searchParams.delete('commission')
     window.history.replaceState(window.history.state, '', url)
   }, [hasCommission])
-  const [prefs, setPrefs] = useState<Preferences>(() => {
-    const saved = stored('zhimo-reading-preferences', preferences)
-    return { size: Number.isInteger(saved?.size) ? Math.min(28, Math.max(15, saved.size)) : preferences.size,
-      theme: saved?.theme === 'night' || saved?.theme === 'white' ? saved.theme : 'paper' }
-  })
   useEffect(() => {
-    const update = () => { const route = activeRoute(); setRoute(route); if (!route) setStartAgent(undefined) }
+    const update = () => {
+      const route = activeRoute()
+      setRoute(route)
+      setView(launchView())
+      if (!route) setStartAgent(undefined)
+    }
     window.addEventListener('hashchange', update)
     window.addEventListener('popstate', update)
     return () => { window.removeEventListener('hashchange', update); window.removeEventListener('popstate', update) }
   }, [])
   useEffect(() => {
-    if (route?.id) { setRecentGroup(route.id); store('zhimo-recent-group', route.id) }
-    else if (previousGroup.current) requestAnimationFrame(() => {
+    if (!route?.id && previousGroup.current) requestAnimationFrame(() => {
       const active = document.activeElement
       if (active === document.body) document.querySelector<HTMLElement>('.shelf-topbar .brand')?.focus({ preventScroll: true })
     })
     previousGroup.current = route?.id
   }, [route?.id])
-  useEffect(() => { document.documentElement.dataset.theme = prefs.theme; store('zhimo-reading-preferences', prefs) }, [prefs])
   useEffect(() => {
     const controller = new AbortController()
     setLibraryLoading(true)
@@ -203,9 +205,18 @@ function App() {
     count: commissioned.items.filter(item => !['published', 'cancelled'].includes(item.status)).length,
     start: startCommission, tasks: showTasks, manage: () => setManage(true),
   } : undefined
+  const currentCommission = commissionScreen ?? (hasCommission && view === 'tasks' ? { kind: 'list' } as const : undefined)
+  function updateView(next?: 'diagnostics') {
+    const url = new URL(window.location.href)
+    if (next) url.searchParams.set('view', next)
+    else url.searchParams.delete('view')
+    if (next) window.history.pushState(window.history.state, '', url)
+    else window.history.replaceState(window.history.state, '', url)
+    setView(next ?? null)
+  }
   return <>
     {!route ? <Shelf groups={groups} settings={settings} loading={libraryLoading} error={libraryError} offline={offline}
-      retry={() => setRetry(value => value + 1)} local={local} onAgent={openAgent} commission={commission} />
+      retry={() => setRetry(value => value + 1)} local={local} onAgent={openAgent} onAbout={() => setAbout(true)} commission={commission} />
       : <Suspense fallback={<p className="loading-body" role="status">正在打开读本…</p>}>
         <ReaderSpace key={route.id} id={route.id} offline={offline} light={groups.find(group => group.id === route.id)?.light} work={route.work} initialAgent={startAgent === route.id}
           settings={settings} onWork={openWorkspace} onRead={returnToReader} onProgress={onProgress}
@@ -215,11 +226,22 @@ function App() {
       {published.map(item => <div key={item.id}><Check size={17} /><span>《{item.outline?.title || item.title}》{item.incomplete ? '草稿可读 · 有缺口' : item.format === 'report' ? '已生成' : '已成书'}</span>
         <a className="quiet" href={readerHref(item.id)} onClick={() => setPublished(current => current.filter(task => task.id !== item.id))}>{item.format === 'report' ? '打开报告' : '打开读本'}<ArrowUpRight size={15} /></a></div>)}
     </div><button className="icon-btn" aria-label="关闭成书通知" onClick={() => setPublished([])}><X size={18} /></button></aside>}
-    {commissionScreen && <CommissionDialog initial={commissionScreen} library={commissioned} settings={settings} onClose={() => setCommissionScreen(undefined)} />}
+    {currentCommission && <CommissionDialog key={currentCommission.kind === 'task' ? currentCommission.id : currentCommission.kind}
+      initial={currentCommission} library={commissioned} settings={settings} onClose={() => {
+      setCommissionScreen(undefined)
+      if (view === 'tasks') updateView()
+    }} />}
     {manage && <GroupManager groups={groups} offline={offline} onClose={() => setManage(false)} onChange={async () => {
       await refreshGroups()
       void commissioned.refresh().catch(() => undefined)
     }} />}
+    {about && <Suspense fallback={null}><AboutDialog onClose={() => setAbout(false)} onDiagnostics={() => {
+      setAbout(false)
+      updateView('diagnostics')
+    }} /></Suspense>}
+    {view === 'diagnostics' && <Suspense fallback={<p className="loading-body" role="status">正在打开诊断…</p>}>
+      <DiagnosticsDialog onClose={() => updateView()} />
+    </Suspense>}
   </>
 }
 

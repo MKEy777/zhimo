@@ -23,10 +23,11 @@ import type {
   RestorePreflightResult,
 } from '../../shared/backup'
 import { messageOf } from '../api'
+import { libraryId as boundLibraryId } from '../library'
+import { updateReadingPreferences, useReadingSettingsSnapshot } from '../reading/preferences'
 import { Dialog, Trouble } from '../ui'
 import {
   acknowledgeBrowserSettings,
-  applyBrowserSettings,
   cancelBackupJob,
   cancelPreflight,
   commitRestore,
@@ -37,12 +38,12 @@ import {
   formatTime,
   pollBackupJob,
   preflightBackupFile,
-  readBrowserSettings,
   rollbackLibrary,
   startBackupJob,
   switchLibrary,
   themeLabel,
   waitForServerHealth,
+  type RestartResult,
 } from './api'
 import './backup.css'
 
@@ -61,6 +62,7 @@ function describeBrowserSettings(settings?: BrowserSettingsSnapshot | null): str
 }
 
 export function BackupDialog({ onClose }: { onClose: () => void }) {
+  const currentBrowserSettings = useReadingSettingsSnapshot()
   const [tab, setTab] = useState<BackupTab>('create')
   const [overview, setOverview] = useState<BackupOverview>()
   const [loading, setLoading] = useState(true)
@@ -148,8 +150,7 @@ export function BackupDialog({ onClose }: { onClose: () => void }) {
     setBackupError('')
     setDownloadNotice('')
     try {
-      const browserSettings = includeBrowserSettings ? readBrowserSettings() : undefined
-      const job = await startBackupJob(browserSettings)
+      const job = await startBackupJob(includeBrowserSettings)
       setBackupJob(job)
     } catch (error) {
       setBackupError(messageOf(error))
@@ -258,52 +259,44 @@ export function BackupDialog({ onClose }: { onClose: () => void }) {
     }
   }
 
-  async function executeSwitchAndRestart(libraryId: string, browserSettings?: BrowserSettingsSnapshot | null) {
+  async function confirmRestart(result: RestartResult, signal: AbortSignal) {
+    if (!result.restarting) {
+      setSwitchSuccess(result.message)
+      await refreshOverview()
+      return
+    }
+    const currentLibrary = boundLibraryId()
+    if (!result.restartFrom || !currentLibrary) throw new Error('无法确认本次启动身份，请重新打开知墨。')
+    const separator = currentLibrary.indexOf(':')
+    const scope = separator < 0 ? '' : currentLibrary.slice(0, separator + 1)
+    const expected = scope + (result.activeLibraryId ?? 'original')
+    const health = await waitForServerHealth(result.restartFrom, signal)
+    if (!health) throw new Error('等待服务重启超时，请重新打开知墨或使用启动器的回退入口。')
+    if (health.library !== expected) {
+      const next = await refreshOverview(signal)
+      throw new Error(next?.lastFailure?.reason ?? '切换未能完成，已恢复到可用资料库。')
+    }
+    setSwitchingMessage('资料库已就绪，正在刷新页面…')
+    window.location.reload()
+  }
+
+  async function executeSwitchAndRestart(targetLibraryId: string) {
     setSwitchError('')
     setSwitchSuccess('')
-    setSwitchingMessage('正在写入切换标记并重启知墨，请稍候…')
+    setSwitchingMessage('正在切换资料库并检查重启状态…')
     const controller = new AbortController()
     switchAbort.current = controller
     try {
-      const currentBrowserSettings = readBrowserSettings()
       const result = await switchLibrary({
-        libraryId,
+        libraryId: targetLibraryId,
         applyBrowserSettings: applyRestoredPrefs,
-        currentBrowserSettings,
         restart: true,
       })
-      if (!result.restarting) {
-        if (applyRestoredPrefs && browserSettings) applyBrowserSettings(browserSettings)
-        setSwitchingMessage('')
-        setSwitchSuccess(result.message)
-        await refreshOverview()
-        return
-      }
-      setSwitchingMessage('服务正在重启并检查新资料库健康状态…')
-      const healthy = await waitForServerHealth(controller.signal)
-      if (!healthy) {
-        setSwitchingMessage('')
-        setSwitchError('等待服务重启超时。如果服务未自动恢复，请在命令行运行 launch.ps1 -Rollback 回到原资料库。')
-        return
-      }
-      const next = await fetchBackupOverview(controller.signal)
-      setOverview(next)
-      if (next.lastFailure) {
-        setSwitchingMessage('')
-        setSwitchError(`新资料库健康检查未通过，已自动回退到原资料库：${next.lastFailure.reason}`)
-        return
-      }
-      if (applyRestoredPrefs && (next.pendingBrowserSettings || browserSettings)) {
-        applyBrowserSettings(next.pendingBrowserSettings || browserSettings)
-        await acknowledgeBrowserSettings().catch(() => undefined)
-      }
-      setSwitchingMessage('新资料库已就绪，正在刷新页面…')
-      window.location.reload()
+      await confirmRestart(result, controller.signal)
+      if (!result.restarting) setSwitchingMessage('')
     } catch (error) {
       setSwitchingMessage('')
-      if (!controller.signal.aborted) {
-        setSwitchError(messageOf(error))
-      }
+      if (!controller.signal.aborted) setSwitchError(messageOf(error))
     } finally {
       if (switchAbort.current === controller) switchAbort.current = null
     }
@@ -322,49 +315,32 @@ export function BackupDialog({ onClose }: { onClose: () => void }) {
         restorePreviousBrowserSettings: restorePreviousPrefs,
         restart: true,
       })
+      await confirmRestart(result, controller.signal)
       if (!result.restarting) {
-        if (restorePreviousPrefs && result.appliedBrowserSettings) {
-          applyBrowserSettings(result.appliedBrowserSettings)
-        }
         setSwitchingMessage('')
         setRollbackConfirmed(false)
-        setSwitchSuccess(result.message)
-        await refreshOverview()
-        return
       }
-      setSwitchingMessage('正在等待原资料库启动完成…')
-      const healthy = await waitForServerHealth(controller.signal)
-      if (!healthy) {
-        setSwitchingMessage('')
-        setSwitchError('等待服务重启超时，请手动重新打开知墨或运行 launch.ps1 -Rollback。')
-        return
-      }
-      const next = await fetchBackupOverview(controller.signal)
-      setOverview(next)
-      if (restorePreviousPrefs && (next.pendingBrowserSettings || result.appliedBrowserSettings)) {
-        applyBrowserSettings(next.pendingBrowserSettings || result.appliedBrowserSettings)
-        await acknowledgeBrowserSettings().catch(() => undefined)
-      }
-      setSwitchingMessage('已回到原资料库，正在刷新页面…')
-      window.location.reload()
     } catch (error) {
       setSwitchingMessage('')
-      if (!controller.signal.aborted) {
-        setSwitchError(messageOf(error))
-      }
+      if (!controller.signal.aborted) setSwitchError(messageOf(error))
     } finally {
       if (switchAbort.current === controller) switchAbort.current = null
     }
   }
 
   async function handleApplySavedPrefs(settings: BrowserSettingsSnapshot) {
-    applyBrowserSettings(settings)
-    await acknowledgeBrowserSettings().catch(() => undefined)
-    setSwitchSuccess(`已应用阅读偏好（${describeBrowserSettings(settings)}）。刷新页面后生效于全部组件。`)
-    void refreshOverview()
+    setSwitchError('')
+    try {
+      await updateReadingPreferences(settings)
+      await acknowledgeBrowserSettings()
+      setSwitchSuccess(`已应用阅读偏好（${describeBrowserSettings(settings)}）。`)
+      void refreshOverview()
+    } catch (error) {
+      setSwitchError(messageOf(error))
+    }
   }
 
-  const currentBrowserSummary = describeBrowserSettings(readBrowserSettings())
+  const currentBrowserSummary = describeBrowserSettings(currentBrowserSettings)
   const availableBrowserToApply = overview?.pendingBrowserSettings || overview?.savedBrowserSettings
 
   return (
@@ -684,7 +660,7 @@ export function BackupDialog({ onClose }: { onClose: () => void }) {
                     <p className="subtle">点击“切换并重启”后，知墨将切换到新资料库并执行启动健康检查；若启动或健康检查失败，将自动回退到原资料库。</p>
                     <div className="bk-actions">
                       <button type="button" className="solid" disabled={overview.busy || locked}
-                        onClick={() => void executeSwitchAndRestart(restored.libraryId, restored.browserSettings)}>
+                        onClick={() => void executeSwitchAndRestart(restored.libraryId)}>
                         <RefreshCw size={16} />切换并重启
                       </button>
                       <button type="button" className="outline" disabled={locked} onClick={() => setRestored(undefined)}>
@@ -755,7 +731,7 @@ export function BackupDialog({ onClose }: { onClose: () => void }) {
                 <div className="bk-actions">
                   <button type="button" className="outline" disabled={locked}
                     onClick={() => void handleApplySavedPrefs(availableBrowserToApply)}>
-                    应用到当前浏览器
+                    应用到当前资料库
                   </button>
                 </div>
               </section>
@@ -787,7 +763,7 @@ export function BackupDialog({ onClose }: { onClose: () => void }) {
                 </ul>
               )}
               <p className="subtle">
-                如遇异常无法打开界面，可在知墨目录运行 <code className="bk-code">.\launch.ps1 -Rollback</code> 直接切回原资料库。
+                如遇异常无法打开界面，可在知墨目录用 <code className="bk-code">知墨.exe --rollback</code> 切回原资料库。源码版使用 <code className="bk-code">.\launch.ps1 -Rollback</code>。
               </p>
             </section>
           </>

@@ -1,5 +1,5 @@
 import Fastify from 'fastify'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import staticFiles from '@fastify/static'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -13,19 +13,30 @@ import { Store } from './commission/store.js'
 import { annotationCounts, deleteAnnotations, hasAnnotations, noteSearchRows, registerAnnotations } from './annotations/index.js'
 import { registerSearch } from './search/index.js'
 import { registerBackup } from './backup/index.js'
-import { resolveBootstrap } from './backup/bootstrap.js'
-import { runMigrations, WORKBENCH_MIGRATION } from './backup/migrate.js'
+import { getOrCreateLibraryRootId, resolveBootstrap } from './backup/bootstrap.js'
+import { runMigrations, WORKBENCH_MIGRATION, READING_PREFERENCES_MIGRATION } from './backup/migrate.js'
+import { appVersion, diagnostics, registerSystem } from './system/index.js'
+import { registerReadingPreferences } from './system/reading-preferences.js'
+import { changeJob } from './commission/actions.js'
+import { isActive } from './commission/runner.js'
+import { modelSettings } from './agent/model.js'
 import { installPersonalConcepts, registerWorkbench } from './workbench/index.js'
 import { removeRewrites } from './rewrites/schema.js'
 import { registerReportGraph } from './report-graph.js'
 
-const options = { defaultDir: resolve('.local'), customDir: Boolean(process.env.ZHIMO_DATA_DIR) }
+if (process.env.ZHIMO_DATA_DIR) delete process.env.ZHIMO_PORTABLE_ROOT
+const portable = process.env.ZHIMO_PORTABLE_ROOT
+const options = { defaultDir: portable ? resolve(portable, '资料') : resolve('.local'), customDir: !!process.env.ZHIMO_DATA_DIR }
+const instanceId = process.env.ZHIMO_INSTANCE_ID ||= randomUUID()
+const bootId = randomUUID()
 const port = Number(process.env.ZHIMO_PORT || 18769)
 const host = '127.0.0.1'
 async function start() {
   const boot = resolveBootstrap(options)
   const { dataDir } = boot
-  const library = boot.activeLibraryId ?? (boot.customDir ? createHash('sha256').update(dataDir).digest('hex') : 'original')
+  const library = portable ? getOrCreateLibraryRootId(options.defaultDir) + ':' + (boot.activeLibraryId ?? 'original')
+    : boot.activeLibraryId ?? (boot.customDir ? createHash('sha256').update(dataDir).digest('hex') : 'original')
+  const log = diagnostics(dataDir)
   const app = Fastify({bodyLimit: 256 * 1024})
   try {
     mkdirSync(dataDir, { recursive: true })
@@ -33,7 +44,7 @@ async function start() {
     app.addHook('onClose', async () => db.close())
     db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;')
     const store = new Store(db)
-    runMigrations(db, [WORKBENCH_MIGRATION])
+    runMigrations(db, [WORKBENCH_MIGRATION, READING_PREFERENCES_MIGRATION])
     const bundles = store.shelf([...await loadLegacy(dataDir), sampleBundle()])
     const mutations = new Set<object>()
     app.addHook('onRequest', async (req, res) => {
@@ -44,14 +55,20 @@ async function start() {
       res.header('X-Frame-Options', 'DENY')
       res.header('Referrer-Policy', 'no-referrer')
       res.header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+      if (['/', '/index.html'].includes(req.url.split('?')[0])) {
+        res.header('Cache-Control', 'no-store')
+        res.header('Server-Timing', 'zhimo-instance;desc="' + instanceId + '", zhimo-library;desc="' + library + '"')
+      }
       if (req.url.startsWith('/api/')) {
         res.header('Cache-Control','no-store')
         res.header('X-Zhimo-Library', library)
-        if (req.headers['x-zhimo-library'] && req.headers['x-zhimo-library'] !== library)
+        res.header('X-Zhimo-Instance', instanceId)
+        if ((req.headers['x-zhimo-instance'] !== undefined && req.headers['x-zhimo-instance'] !== instanceId) ||
+            (req.headers['x-zhimo-library'] !== undefined && req.headers['x-zhimo-library'] !== library))
           return res.code(409).send({ error: '资料库已切换。请复制未保存的内容，刷新后再操作。' })
         if (req.url !== '/api/health' && req.headers['x-zhimo'] !== 'studio')
           return res.code(403).send({error:'请重新打开知墨。'})
-        if (!['GET', 'HEAD'].includes(req.method) && !req.url.startsWith('/api/backups') &&
+        if (!['GET', 'HEAD'].includes(req.method) && !req.url.startsWith('/api/backups') && req.url !== '/api/quit' &&
             !/^\/api\/groups\/[^/]+\/(search|annotations\/export)(\?|$)/.test(req.url)) {
           mutations.add(req)
           req.raw.once('aborted', () => mutations.delete(req))
@@ -60,10 +77,30 @@ async function start() {
       }
     })
     const activeThreads = new Set<string>()
-    await registerBackup(app, { db, dataDir, ...options,
-      busy: () => !!mutations.size || !!activeThreads.size || store.list().some(job => job.status === 'preparing' || job.status === 'running') })
-    app.get('/api/health', async () => ({app:'zhimo-studio', version:1, groups:getBundle.size(), commissions:true, offlineReading:true}))
-    app.post('/api/quit', async (_req, res) => {
+    const activeJob = db.prepare("SELECT 1 FROM commission WHERE json_extract(state, '$.status') IN ('preparing','running') LIMIT 1")
+    const busy = () => !!mutations.size || !!activeThreads.size || !!activeJob.get()
+    const backup = await registerBackup(app, { db, dataDir, ...options, busy, instanceId, bootId, appVersion })
+    registerReadingPreferences(app, db)
+    registerSystem(app, !!portable, log)
+    app.addHook('onError', async (_req, _res, error) => {
+      if (error.code === 'ENOSPC' || ('errcode' in error && error.errcode === 13)) log.record('storage-full')
+      else if (!error.statusCode || error.statusCode >= 500) log.record('request-failed')
+    })
+    app.get('/api/health', async () => ({app:'zhimo-studio', version:1, groups:getBundle.size(), commissions:true,
+      offlineReading:true, appVersion, instanceId, bootId, busy:busy() || backup.isMaintenance()}))
+    app.post('/api/quit', async (req, res) => {
+      if (portable && req.headers['x-zhimo-instance'] !== instanceId)
+        return res.code(409).send({error:'知墨已重新启动，请从当前托盘退出。'})
+      if (backup.isMaintenance()) return res.code(409).send({error:'资料库正在维护，请稍后退出。'})
+      const pause = (req.body as { pause?: boolean } | undefined)?.pause === true
+      if (portable && !pause && busy()) return res.code(409).send({error:'有任务在运行，请先暂停。'})
+      if (pause && activeJob.get()) {
+        const settings = modelSettings(db)
+        for (const job of store.list().filter(isActive)) {
+          changeJob(store, settings, job, { action:'pause', operationId:randomUUID(), revision:job.revision })
+        }
+      }
+      log.record('shutdown')
       res.raw.once('finish', () => { void app.close() })
       return {ok:true}
     })
@@ -98,17 +135,24 @@ async function start() {
         },
         evict: search.evict,
       } })
-    if (existsSync('dist/index.html')) await app.register(staticFiles, {root:resolve('dist')})
+    if (existsSync('dist/index.html')) await app.register(staticFiles, {root:resolve('dist'), cacheControl:false})
     const address = await app.listen({ host, port })
-    boot.confirmHealthy()
+    boot.confirmHealthy(db)
+    log.record('started')
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { void app.close() })
     console.log('知墨已启动', address)
   } catch (error) {
+    log.record('startup-failed')
     await app.close().catch(() => undefined)
     if (!boot.failBoot(error)) throw error
+    log.record('rollback')
     console.warn('恢复库启动失败，正在回到上一次可用的资料库。')
     await start()
   }
 }
 
-await start()
+await start().catch(error => {
+  if (!portable) throw error
+  console.error(error?.code === 'EADDRINUSE' ? 'EADDRINUSE' : error?.code === 'ENOSPC' ? 'ENOSPC' : 'STARTUP_FAILED')
+  process.exitCode = 1
+})

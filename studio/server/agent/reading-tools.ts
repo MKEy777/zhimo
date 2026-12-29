@@ -2,7 +2,7 @@ import { obj, str } from '@earendil-works/pi-schema'
 import { join } from 'node:path'
 import { defineTool, type AgentToolResult } from '@earendil-works/pi-coding-agent'
 import type { Citation, ReadingBundle } from '../../shared/types.js'
-import { EvidenceIndex } from '../commission/search.js'
+import { EvidenceIndex } from '../retrieval/index.js'
 import { digest } from '../commission/store.js'
 
 const querySchema = obj({ query: str({ minLength: 1, maxLength: 160 }) })
@@ -29,10 +29,10 @@ export function readingTools(bundle: ReadingBundle, directory?: string) {
     : join(directory, 'library-index', digest(group.id).slice(0, 24)))
   async function retrieve<T>(layer: 'concepts' | 'reader' | 'source', query: string, rows: T[],
     describe: (row: T) => string, signal?: AbortSignal) {
-    if (!searchRoot || !rows.length) return []
+    if (!rows.length) return []
     const index = new EvidenceIndex(searchRoot, { id: group.id, blocks: rows.map(row => ({ text: describe(row) })) }, layer)
-    const hits = await index.search(query, 6, signal ?? new AbortController().signal)
-    return hits.map(index => rows[index])
+    const hits = await index.searchHits(query, 6, signal)
+    return hits.map(hit => ({ row: rows[hit.index], offset: hit.match?.from }))
   }
   for (const citation of Object.values(group.citations)) {
     const source = sources.get(citation.sourceId)
@@ -66,7 +66,7 @@ export function readingTools(bundle: ReadingBundle, directory?: string) {
       if (!matches.length) {
         const related = await retrieve('concepts', term, group.concepts,
           concept => [concept.title, ...concept.aliases, concept.definition, concept.example, concept.distinction].filter(Boolean).join(' '), signal)
-        for (const concept of related) matches.push({ score: 0, concept })
+        for (const { row: concept } of related) matches.push({ score: 0, concept })
       }
       return result(matches.slice(0, 4).map(({ concept }) => ({
         id: concept.id, title: concept.title, bookId: concept.bookId,
@@ -92,7 +92,7 @@ export function readingTools(bundle: ReadingBundle, directory?: string) {
           const block = sources.get(cite.sourceId)!.blocks[cite.block]
           return cite.label + ' ' + snippet(block.text, cite.offset, 420)
         }, signal)
-        matches = related.map(cite => cite.id).slice(0, 4)
+        matches = related.map(({ row: cite }) => cite.id).slice(0, 4)
       }
       return result(refs(matches).map(reference => {
         const citation = anchored.get(reference.citationId)!
@@ -127,9 +127,10 @@ export function readingTools(bundle: ReadingBundle, directory?: string) {
       if (hits.length) return result(hits)
       const paragraphs = group.chapters.flatMap(chapter => chapter.blocks.map(block => ({ chapter, block })))
       const related = await retrieve('reader', term, paragraphs, row => row.chapter.title + ' ' + row.block.text, signal)
-      return result(related.map(({ chapter, block }) => ({
+      return result(related.map(({ row: { chapter, block }, offset }) => ({
         chapterId: chapter.id, chapterTitle: chapter.title, blockId: block.id,
-        text: snippet(block.text), references: refs(block.citations),
+        text: snippet(block.text, Math.max(0, (offset ?? 0) - chapter.title.length - 1)),
+        references: refs(block.citations),
       })))
     },
   })

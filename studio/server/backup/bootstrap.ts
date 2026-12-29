@@ -3,24 +3,28 @@ import {
   closeSync,
   existsSync,
   fsyncSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
 import type { BrowserSettingsSnapshot } from '../../shared/backup.js'
+import { browserSettingsSchema, writeReadingPreferences } from '../system/reading-preferences.js'
 
 export const STATE_FILENAME = '.zhimo-library-state.json'
+const ROOT_ID_FILENAME = '.zhimo-library-root.json'
 export const RESTORED_DIRNAME = 'restored-libraries'
 export const STAGING_DIRNAME = 'backup-staging'
 export const LIBRARY_META_FILENAME = '.zhimo-restored-meta.json'
 export const BROWSER_SETTINGS_FILENAME = 'browser-settings.json'
 
 const SAFE_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/
+const RESERVED_WINDOWS_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
 
 export interface LibraryFailureRecord {
   at: string
@@ -30,7 +34,7 @@ export interface LibraryFailureRecord {
 }
 
 export interface LibrarySwitchState {
-  version: 1
+  version: 1 | 2
   activeDir: string
   previousDir: string | null
   originalDir: string
@@ -55,7 +59,7 @@ export interface BootstrapResult {
   customDir: boolean
   activeLibraryId?: string
   rolledBack: boolean
-  confirmHealthy(): void
+  confirmHealthy(db?: DatabaseSync): void
   failBoot(error: unknown): boolean
 }
 
@@ -74,7 +78,7 @@ export function isInsideDir(parent: string, child: string): boolean {
 }
 
 export function isValidLibraryId(id: string): boolean {
-  return SAFE_ID_PATTERN.test(id)
+  return SAFE_ID_PATTERN.test(id) && !RESERVED_WINDOWS_NAME.test(id)
 }
 
 export function stateFilePath(defaultDir: string): string {
@@ -93,6 +97,32 @@ export function isAllowedManagedDir(defaultDir: string, candidate: string): bool
   if (!isInsideDir(restoredRoot, target)) return false
   const rel = relative(restoredRoot, target)
   return !rel.includes('/') && !rel.includes('\\') && isValidLibraryId(rel)
+}
+
+export function ensureManagedChildDir(parent: string, dir: string): void {
+  if (!samePath(dirname(dir), parent)) throw new Error('目标目录不在受控范围内。')
+  mkdirSync(parent, { recursive: true })
+  try {
+    mkdirSync(dir)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+  }
+  if (!lstatSync(dir).isDirectory()) throw new Error('受控目录不可用。')
+}
+
+export function getOrCreateLibraryRootId(defaultDir: string): string {
+  const file = join(defaultDir, ROOT_ID_FILENAME)
+  if (existsSync(file)) {
+    if (!lstatSync(file).isFile()) throw new Error('资料根目录标识无效。')
+    const { id } = JSON.parse(readFileSync(file, 'utf8')) as { id?: string }
+    if (typeof id !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) {
+      throw new Error('资料根目录标识无效。')
+    }
+    return id
+  }
+  const id = randomUUID()
+  writeAtomicJson(file, { id })
+  return id
 }
 
 function sleepSync(ms: number) {
@@ -146,32 +176,40 @@ export function sanitizeBootReason(error: unknown): string {
   if (/EACCES|EPERM/i.test(raw)) return '无法访问新资料库目录或权限不足，已自动回退。'
   if (/EBUSY|LOCKED/i.test(raw)) return '新资料库文件被占用，已自动回退。'
   if (/EADDRINUSE/i.test(raw)) return '本机服务端口被占用，未能完成切换。'
-  if (raw && /[\u4e00-\u9fff]/u.test(raw) && !/[a-zA-Z]:[\\/]|\/(?:Users|home|tmp|var|etc)\b/i.test(raw) && raw.length <= 160) {
+  if (raw && /[\u4e00-\u9fff]/u.test(raw) && !/[\\/\r\n]/.test(raw) && raw.length <= 160) {
     return raw
   }
   return '新资料库启动健康检查失败，已自动回退到原资料库。'
 }
 
 function validBrowserSettings(value: unknown): BrowserSettingsSnapshot | null | undefined {
-  if (value === undefined) return undefined
   if (value === null) return null
-  if (typeof value !== 'object') return undefined
-  const obj = value as Record<string, unknown>
-  if (obj.version !== 1) return undefined
-  const result: BrowserSettingsSnapshot = { version: 1 }
-  if (obj.readingPreferences && typeof obj.readingPreferences === 'object') {
-    const prefs = obj.readingPreferences as Record<string, unknown>
-    const size = Number(prefs.size)
-    const theme = prefs.theme
-    if (Number.isInteger(size) && size >= 15 && size <= 28 &&
-        (theme === 'paper' || theme === 'white' || theme === 'night')) {
-      result.readingPreferences = { size, theme }
-    }
+  const result = browserSettingsSchema.safeParse(value)
+  return result.success ? result.data : undefined
+}
+
+function readManagedPointer(root: string, value: unknown, formerRoot?: string): string | null {
+  if (typeof value !== 'string') return null
+  if (formerRoot) {
+    if (!isAbsolute(value) || !isAllowedManagedDir(formerRoot, value)) return null
+    return resolve(root, relative(formerRoot, value))
   }
-  if (typeof obj.recentGroup === 'string' && obj.recentGroup.length <= 200) {
-    result.recentGroup = obj.recentGroup
-  }
-  return result
+  if (value === '.') return root
+  const [folder, id, ...extra] = value.split('/')
+  if (folder !== RESTORED_DIRNAME || !id || extra.length || !isValidLibraryId(id)) return null
+  return join(root, folder, id)
+}
+
+function writeSwitchState(root: string, state: LibrarySwitchState): void {
+  const pointer = (dir: string) => relative(root, dir).replaceAll('\\', '/') || '.'
+  writeAtomicJson(stateFilePath(root), {
+    ...state,
+    version: 2,
+    originalDir: '.',
+    activeDir: pointer(state.activeDir),
+    previousDir: state.previousDir ? pointer(state.previousDir) : null,
+    lastFailure: state.lastFailure && { ...state.lastFailure, failedDir: pointer(state.lastFailure.failedDir) },
+  })
 }
 
 export function readSwitchState(defaultDir: string): LibrarySwitchState | null {
@@ -180,45 +218,47 @@ export function readSwitchState(defaultDir: string): LibrarySwitchState | null {
   if (!existsSync(file)) return null
   let parsed: unknown
   try {
+    if (!lstatSync(file).isFile()) return null
     parsed = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))
   } catch {
     return null
   }
   if (!parsed || typeof parsed !== 'object') return null
   const obj = parsed as Record<string, unknown>
-  if (obj.version !== 1) return null
+  if (typeof obj.version === 'number' && obj.version > 2) {
+    throw new Error('资料库切换记录由更新版本的知墨创建，请使用支持该版本的知墨打开。')
+  }
+  if (obj.version !== 1 && obj.version !== 2) return null
   if (typeof obj.activeDir !== 'string' || typeof obj.originalDir !== 'string') return null
   if (obj.status !== 'stable' && obj.status !== 'pending' && obj.status !== 'rolled_back') return null
 
-  const activeDir = resolve(obj.activeDir)
-  const originalDir = resolve(obj.originalDir)
-  const previousDir = typeof obj.previousDir === 'string' ? resolve(obj.previousDir) : null
-
-  if (!samePath(originalDir, root)) return null
-  if (!isAllowedManagedDir(root, activeDir)) return null
-  if (previousDir !== null && !isAllowedManagedDir(root, previousDir)) return null
+  if (obj.version === 1 ? !isAbsolute(obj.originalDir) : obj.originalDir !== '.') return null
+  const formerRoot = obj.version === 1 ? obj.originalDir : undefined
+  const activeDir = readManagedPointer(root, obj.activeDir, formerRoot)
+  const previousDir = readManagedPointer(root, obj.previousDir, formerRoot)
+  if (!activeDir || (obj.previousDir != null && !previousDir)) return null
 
   let lastFailure: LibraryFailureRecord | undefined
   if (obj.lastFailure && typeof obj.lastFailure === 'object') {
     const fail = obj.lastFailure as Record<string, unknown>
-    if (typeof fail.at === 'string' && typeof fail.failedDir === 'string' && typeof fail.reason === 'string') {
+    const failedDir = readManagedPointer(root, fail.failedDir, formerRoot)
+    if (typeof fail.at === 'string' && failedDir && typeof fail.reason === 'string') {
       lastFailure = {
         at: fail.at,
-        failedDir: resolve(fail.failedDir),
-        failedLibraryId: typeof fail.failedLibraryId === 'string' ? fail.failedLibraryId : undefined,
-        reason: fail.reason,
+        failedDir,
+        failedLibraryId: libraryIdFromDir(root, failedDir),
+        reason: sanitizeBootReason(fail.reason),
       }
     }
   }
 
   return {
-    version: 1,
+    version: obj.version,
     activeDir,
     previousDir,
-    originalDir,
+    originalDir: root,
     status: obj.status,
-    activeLibraryId: typeof obj.activeLibraryId === 'string' && isValidLibraryId(obj.activeLibraryId)
-      ? obj.activeLibraryId : undefined,
+    activeLibraryId: libraryIdFromDir(root, activeDir),
     switchedAt: typeof obj.switchedAt === 'string' ? obj.switchedAt : undefined,
     pendingAttempts: typeof obj.pendingAttempts === 'number' && Number.isInteger(obj.pendingAttempts) && obj.pendingAttempts >= 0
       ? obj.pendingAttempts : 0,
@@ -228,9 +268,11 @@ export function readSwitchState(defaultDir: string): LibrarySwitchState | null {
   }
 }
 
-function hasDatabase(dir: string): boolean {
+export function hasManagedDatabase(root: string, dir: string): boolean {
   try {
-    return statSync(join(dir, 'studio.sqlite3')).isFile()
+    return isAllowedManagedDir(root, dir) &&
+      (samePath(root, dir) || (lstatSync(restoredLibrariesRoot(root)).isDirectory() && lstatSync(dir).isDirectory())) &&
+      lstatSync(join(dir, 'studio.sqlite3')).isFile()
   } catch {
     return false
   }
@@ -248,11 +290,11 @@ export function rollbackPendingSwitch(defaultDir: string, reason: string): Libra
   const state = readSwitchState(root)
   if (!state) return null
   if (state.status !== 'pending') return state
-  const target = state.previousDir && isAllowedManagedDir(root, state.previousDir) && existsSync(state.previousDir)
+  const target = state.previousDir && hasManagedDatabase(root, state.previousDir)
     ? state.previousDir
     : root
   const next: LibrarySwitchState = {
-    version: 1,
+    version: 2,
     activeDir: target,
     previousDir: null,
     originalDir: root,
@@ -269,7 +311,7 @@ export function rollbackPendingSwitch(defaultDir: string, reason: string): Libra
     pendingBrowserSettings: null,
     previousBrowserSettings: state.previousBrowserSettings ?? null,
   }
-  writeAtomicJson(stateFilePath(root), next)
+  writeSwitchState(root, next)
   return next
 }
 
@@ -284,6 +326,7 @@ export function stageSwitch(
   },
 ): LibrarySwitchState {
   const root = resolve(defaultDir)
+  readSwitchState(root) // Refuse to replace a pointer written by a future version.
   const target = resolve(options.targetDir)
   const current = resolve(options.currentDir)
   if (!isValidLibraryId(options.libraryId)) {
@@ -293,12 +336,12 @@ export function stageSwitch(
   if (!samePath(target, expectedTarget)) {
     throw new Error('目标资料库不在受控隔离目录内。')
   }
-  if (!hasDatabase(target)) {
+  if (!hasManagedDatabase(root, target)) {
     throw new Error('目标资料库缺少完整数据库文件，无法切换。')
   }
   const previous = isAllowedManagedDir(root, current) ? current : root
   const state: LibrarySwitchState = {
-    version: 1,
+    version: 2,
     activeDir: target,
     previousDir: samePath(previous, target) ? root : previous,
     originalDir: root,
@@ -309,7 +352,7 @@ export function stageSwitch(
     pendingBrowserSettings: options.pendingBrowserSettings ?? null,
     previousBrowserSettings: options.previousBrowserSettings ?? null,
   }
-  writeAtomicJson(stateFilePath(root), state)
+  writeSwitchState(root, state)
   return state
 }
 
@@ -319,11 +362,11 @@ export function stageRollback(
 ): LibrarySwitchState {
   const root = resolve(defaultDir)
   const current = readSwitchState(root)
-  const target = options?.toOriginal || !current?.previousDir || !existsSync(current.previousDir)
+  const target = options?.toOriginal || !current?.previousDir || !hasManagedDatabase(root, current.previousDir)
     ? root
     : current.previousDir
   const next: LibrarySwitchState = {
-    version: 1,
+    version: 2,
     activeDir: target,
     previousDir: null,
     originalDir: root,
@@ -331,18 +374,19 @@ export function stageRollback(
     activeLibraryId: libraryIdFromDir(root, target),
     switchedAt: new Date().toISOString(),
     pendingAttempts: 0,
-    pendingBrowserSettings: options?.restorePreviousBrowserSettings ? (current?.previousBrowserSettings ?? null) : null,
+    pendingBrowserSettings: options?.restorePreviousBrowserSettings && current?.previousDir &&
+      samePath(target, current.previousDir) ? (current.previousBrowserSettings ?? null) : null,
     previousBrowserSettings: null,
   }
-  writeAtomicJson(stateFilePath(root), next)
+  writeSwitchState(root, next)
   return next
 }
 
-export function acknowledgePendingBrowserSettings(defaultDir: string): void {
+export function acknowledgePendingBrowserSettings(defaultDir: string, dataDir: string): void {
   const root = resolve(defaultDir)
   const state = readSwitchState(root)
-  if (!state || !state.pendingBrowserSettings) return
-  writeAtomicJson(stateFilePath(root), { ...state, pendingBrowserSettings: null })
+  if (!state || state.status === 'pending' || !samePath(state.activeDir, dataDir) || !state.pendingBrowserSettings) return
+  writeSwitchState(root, { ...state, pendingBrowserSettings: null })
 }
 
 /**
@@ -384,8 +428,9 @@ export function resolveBootstrap(options: BootstrapOptions): BootstrapResult {
 
   if (state.status === 'pending') {
     const attempts = state.pendingAttempts ?? 0
-    if (attempts >= 1 || !hasDatabase(state.activeDir)) {
-      const reason = !hasDatabase(state.activeDir)
+    const hasDatabase = hasManagedDatabase(defaultDir, state.activeDir)
+    if (attempts >= 1 || !hasDatabase) {
+      const reason = !hasDatabase
         ? '新资料库缺少数据库文件，已自动回退到原资料库。'
         : '新资料库上次启动未通过健康检查，已自动回退到原资料库。'
       const rolled = rollbackPendingSwitch(defaultDir, reason)
@@ -401,7 +446,7 @@ export function resolveBootstrap(options: BootstrapOptions): BootstrapResult {
     }
 
     // Record trial boot attempt BEFORE opening DB so a hard crash/SIGKILL triggers auto-rollback next boot.
-    writeAtomicJson(stateFilePath(defaultDir), {
+    writeSwitchState(defaultDir, {
       ...state,
       pendingAttempts: attempts + 1,
     })
@@ -413,18 +458,20 @@ export function resolveBootstrap(options: BootstrapOptions): BootstrapResult {
       customDir: false,
       activeLibraryId: state.activeLibraryId,
       rolledBack: false,
-      confirmHealthy() {
+      confirmHealthy(db) {
         if (settled) return
-        settled = true
         const latest = readSwitchState(defaultDir)
         if (latest && latest.status === 'pending' && samePath(latest.activeDir, state.activeDir)) {
-          writeAtomicJson(stateFilePath(defaultDir), {
+          if (db && latest.pendingBrowserSettings) writeReadingPreferences(db, latest.pendingBrowserSettings)
+          writeSwitchState(defaultDir, {
             ...latest,
             status: 'stable',
             pendingAttempts: 0,
             lastFailure: undefined,
+            pendingBrowserSettings: db ? null : latest.pendingBrowserSettings,
           })
         }
+        settled = true
       },
       failBoot(error: unknown) {
         if (settled) return false
@@ -435,9 +482,9 @@ export function resolveBootstrap(options: BootstrapOptions): BootstrapResult {
     }
   }
 
-  if (!samePath(state.activeDir, defaultDir) && !hasDatabase(state.activeDir)) {
+  if (!samePath(state.activeDir, defaultDir) && !hasManagedDatabase(defaultDir, state.activeDir)) {
     const next: LibrarySwitchState = {
-      version: 1,
+      version: 2,
       activeDir: defaultDir,
       previousDir: null,
       originalDir: defaultDir,
@@ -454,7 +501,7 @@ export function resolveBootstrap(options: BootstrapOptions): BootstrapResult {
       pendingBrowserSettings: null,
       previousBrowserSettings: state.previousBrowserSettings ?? null,
     }
-    writeAtomicJson(stateFilePath(defaultDir), next)
+    writeSwitchState(defaultDir, next)
     return {
       dataDir: defaultDir,
       defaultDir,
@@ -472,7 +519,14 @@ export function resolveBootstrap(options: BootstrapOptions): BootstrapResult {
     customDir: false,
     activeLibraryId: state.activeLibraryId,
     rolledBack: state.status === 'rolled_back',
-    confirmHealthy() {},
+    confirmHealthy(db) {
+      const latest = readSwitchState(defaultDir)
+      if (!latest || latest.status === 'pending' || !samePath(latest.activeDir, state.activeDir)) return
+      if (db && latest.pendingBrowserSettings) writeReadingPreferences(db, latest.pendingBrowserSettings)
+      if (latest.version === 1 || (db && latest.pendingBrowserSettings)) {
+        writeSwitchState(defaultDir, { ...latest, pendingBrowserSettings: db ? null : latest.pendingBrowserSettings })
+      }
+    },
     failBoot() { return false },
   }
 }

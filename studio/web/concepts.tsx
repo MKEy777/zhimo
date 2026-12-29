@@ -10,7 +10,7 @@ import { SourceImage } from './source-image'
 import { Dialog, Trouble } from './ui'
 
 const ConceptGraph = lazy(() => import('./graph'))
-const SavedArtifact = lazy(() => import('./workbench').then(module => ({ default: module.SavedArtifact })))
+const SavedArtifact = lazy(() => import('./workbench/saved-artifact').then(module => ({ default: module.SavedArtifact })))
 
 export type OpenCitation = (id: string) => void
 export type ConceptPlace = { chapterId: string; blockId: string }

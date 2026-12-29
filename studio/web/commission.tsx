@@ -10,6 +10,7 @@ import { MaterialList, needsOcr } from './commission-materials'
 import { CommissionPlan, ResearchModes, researchModes } from './commission-plan'
 import { ModelPicker } from './model-picker'
 import { thinkingLabels } from './model-profiles'
+import { QuickModelDialog } from './quick-model'
 import { ResearchGaps, ResearchProgress } from './research-progress'
 import { SettingsDialog, type SettingsProps } from './settings'
 import { Dialog, Trouble } from './ui'
@@ -44,7 +45,8 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
   const lock = useRef(false)
   const [failure, setFailure] = useState('')
   const [queued, setQueued] = useState<QueuedFile[]>(() => seed?.files?.map(file => ({ file })) ?? [])
-  const [settingsTab, setSettingsTab] = useState<'model' | 'ocr'>()
+  const [settingsTab, setSettingsTab] = useState<'quick' | 'model' | 'ocr'>()
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [naming, setNaming] = useState(false)
   const [confirm, setConfirm] = useState<'cancel' | 'discard'>()
@@ -57,6 +59,7 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
   const catalog = settings.models.value
   const model = catalog?.profiles.find(profile => profile.id === (selection || task?.selection)?.profileId)
     || catalog?.profiles.find(profile => profile.id === catalog.defaultId)
+  const modelReady = configured(model || settings.main.value)
   const chosen = model ? (selection || task?.selection)?.profileId === model.id
     ? selection || task?.selection : { profileId: model.id, thinking: model.defaultThinking } : undefined
   const ocr = settings.ocr.value
@@ -71,7 +74,7 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
       .then(item => { if (!controller.signal.aborted) upsert(item) })
       .catch(error => { if (!controller.signal.aborted) setFailure(messageOf(error)) })
     return () => controller.abort()
-  }, [id, upsert])
+  }, [id, upsert, loadAttempt])
 
   async function run(label: string, job: () => Promise<void>, targetId = id) {
     if (lock.current) return false
@@ -195,7 +198,11 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
             <span>{file.name}</span><button type="button" className="quiet" aria-label={`移除原著 ${file.name}`}
               onClick={() => setQueued(current => current.filter((_, at) => at !== index))}>移除</button>
           </li>)}</ul>}
-          <div className="commission-actions"><button className="solid" disabled={Boolean(busy)}>创建书组</button></div>
+          <div className="commission-actions"><button className="solid" disabled={Boolean(busy)}>创建书组</button>
+            {!modelReady && <button type="button" className="outline" disabled={Boolean(busy)}
+              onClick={() => setSettingsTab('quick')}><Settings2 size={15} />配置主模型</button>}
+            <p className="subtle">创建时将原著导入本机。拟定计划前，可以核对材料和模型。</p>
+          </div>
         </form>
       </>}
       {screen.kind === 'task' && <>
@@ -233,15 +240,22 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
           <h3>{researchModes[researchMode].format}</h3>
           <ResearchModes value={researchMode} onChange={setMode} disabled={Boolean(busy)} />
           <label>想读懂什么？（可选）<textarea rows={2} maxLength={3000} value={question ?? task.question} disabled={Boolean(busy)} onChange={event => setQuestion(event.target.value)} /></label>
-          <div className="commission-actions">
-            <button className="outline" disabled={Boolean(busy)} onClick={() => catalog?.profiles.length ? setPickerOpen(true) : setSettingsTab('model')}>
-              {model ? <Cpu size={15} /> : <Settings2 size={15} />}{model?.name || '配置主模型'}</button>
-            <button className="solid" disabled={Boolean(busy) || status !== 'draft' || !committed || !configured(model || settings.main.value) || (needsOcr(task) && !ocrReady)}
-              onClick={() => actions([{ action: 'outline', question: (question ?? task.question).trim(), selection: chosen, mode: researchMode }])}>拟定研究计划</button>
+          <div className="commission-data-scope">
+            <p className="subtle">拟定计划会向所选模型发送委托问题、书目信息和用于抽样的原著正文。短篇可能整篇发送。</p>
+            {modelReady && <p className="subtle">计划使用的接口：{(model || settings.main.value)?.baseUrl}</p>}
+            {needsOcr(task) && <p className="subtle">选用 OCR 的原页图像会发送至已配置的识别服务。</p>}
           </div>
           {needsOcr(task) && !ocrReady && <div className="commission-actions"><p className="subtle">已选 OCR 页。请先配置识别服务。</p>
             <button className="outline" onClick={() => setSettingsTab('ocr')}>打开 OCR 设置</button></div>}
-          <p className="subtle">所选模型会根据问题和原著拟定计划。确认一次后，委托即可在后台进行。</p>
+          <div className="commission-actions">
+            <button className="outline" disabled={Boolean(busy)} onClick={() => {
+              if (catalog?.profiles.some(configured)) setPickerOpen(true)
+              else setSettingsTab('quick')
+            }}>{modelReady ? <><Cpu size={15} />{model?.name || settings.main.value?.model}</>
+              : <><Settings2 size={15} />配置主模型</>}</button>
+            <button className="solid" disabled={Boolean(busy) || queued.length > 0 || status !== 'draft' || !committed || !modelReady || (needsOcr(task) && !ocrReady)}
+              onClick={() => actions([{ action: 'outline', question: (question ?? task.question).trim(), selection: chosen, mode: researchMode }])}>拟定研究计划</button>
+          </div>
         </section>}
         {plan && <CommissionPlan key={task.id} commission={{ ...task, outline: plan }} busy={Boolean(busy)} model={planModel}
           failure={failure} onCancel={() => setConfirm('cancel')}
@@ -283,13 +297,14 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
             onOcr={() => setSettingsTab('ocr')} />
         </details>}
       </>}
-      {failure && !plan && <Trouble>{failure}</Trouble>}
+      {failure && !plan && <Trouble retry={id && !task ? () => { setFailure(''); setLoadAttempt(value => value + 1) } : undefined}>{failure}</Trouble>}
       {screen.kind === 'task' && !busy && queued.length > 0 && <div className="commission-actions">
         <button className="outline" onClick={() => importFiles(queued)}>重试上传（{queued.length}）</button>
         <button className="quiet" onClick={() => setQueued([])}>移除未上传文件</button>
       </div>}
     </div>
-    {settingsTab && <SettingsDialog {...settings} initial={settingsTab} onClose={() => setSettingsTab(undefined)} />}
+    {settingsTab && settingsTab !== 'quick' && <SettingsDialog {...settings} initial={settingsTab} onClose={() => setSettingsTab(undefined)} />}
+    {settingsTab === 'quick' && <QuickModelDialog {...settings} onClose={() => setSettingsTab(undefined)} onAdvanced={() => setSettingsTab('model')} />}
     {pickerOpen && <ModelPicker catalog={catalog} selection={chosen} title="研究模型" applyLabel="使用此模型" onApply={setSelection}
       onSettings={() => setSettingsTab('model')} onClose={() => setPickerOpen(false)} />}
     {confirm && <Dialog title={confirm === 'cancel' ? '取消委托' : '丢弃草稿'} className="commission-confirm" onClose={() => setConfirm(undefined)}>

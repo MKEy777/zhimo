@@ -222,7 +222,7 @@ export function buildP6ReadingTools(input: P6ReadingToolsInput): P6ReadingToolsR
   let destination: AppDestination | undefined
   let opSeq = 0
   let navSeq = 0
-  let artifactSyntaxErrors = 0
+  const artifactFailures = new Map<ArtifactContent['kind'], number>()
   const completedChanges = new Set<PersonalChange['kind']>()
   const existingActions = intents.explicitWrite ? workbench?.actions(groupId, requestId) ?? [] : []
   for (const action of existingActions) {
@@ -972,7 +972,7 @@ export function buildP6ReadingTools(input: P6ReadingToolsInput): P6ReadingToolsR
     tools.push(defineTool({
       name: 'create_artifact',
       label: '正在生成展示对象',
-      description: '创建并保存结构化展示对象（markdown、math、mermaid、table、graph、image）到工作台画布。仅在用户明确要求图表、表格、公式、插图或卡片时调用。图片只能使用本地 sourceId + page 或 block/image 索引。',
+      description: '仅在用户明确要求展示时调用。每个展示对象单独调用。table 必填 columns 字符串数组和 rows 二维字符串数组，每行长度等于列数。mermaid 在 text 中写完整源码，首行 flowchart TD，节点用 A["中文说明"]，不加代码围栏。markdown 和 math 也写在 text。graph 用 nodes 与 edges。图片只能使用本地 sourceId + page 或 block/image 索引。',
       parameters: createArtifactParams,
       async execute(_id, args: Static<typeof createArtifactParams>, signal) {
         signal?.throwIfAborted()
@@ -1015,6 +1015,7 @@ export function buildP6ReadingTools(input: P6ReadingToolsInput): P6ReadingToolsR
           content = { kind: 'image', image: args.image ?? { sourceId: '' } }
         }
 
+        const artifactSyntaxErrors = artifactFailures.get(content.kind) ?? 0
         if (artifactSyntaxErrors >= 2) {
           return fail('图表自主修正次数已用完，请改为纯文本说明。')
         }
@@ -1034,14 +1035,14 @@ export function buildP6ReadingTools(input: P6ReadingToolsInput): P6ReadingToolsR
         signal?.throwIfAborted()
 
         if (!validated.ok) {
-          artifactSyntaxErrors++
-          if (artifactSyntaxErrors === 1) {
+          artifactFailures.set(content.kind, artifactSyntaxErrors + 1)
+          if (artifactSyntaxErrors === 0) {
             return fail(`图表或展示对象校验失败：${validated.reason} 请修正后重新调用 create_artifact（仅允许一次自主修正）。`)
           }
           return fail(`图表或展示对象再次校验失败：${validated.reason} 已用完一次自主修正机会，请改为纯文本说明。`)
         }
 
-        artifactSyntaxErrors = 0
+        artifactFailures.delete(content.kind)
         const stored = workbench.storeArtifact(groupId, threadId, assistantMessageId, validated.artifact)
         for (const citationId of args.citations ?? []) {
           if (Object.hasOwn(group.citations, citationId)) continue

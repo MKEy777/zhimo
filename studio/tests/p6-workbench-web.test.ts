@@ -79,7 +79,8 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '/web/styles.css'
 import { AgentPanel, useAgent } from '/web/agent.tsx'
-import { ReportGraphView, SavedArtifact } from '/web/workbench/index.tsx'
+import { ReportGraphView } from '/web/workbench/report-graph.tsx'
+import { SavedArtifact } from '/web/workbench/saved-artifact.tsx'
 import { api, groupApi } from '/web/api.ts'
 
 const h = React.createElement
@@ -624,7 +625,7 @@ test('P6 工作台全链路：上下文/地图/偏好、富展示与安全渲染
     plugins: [harnessPlugin(), react()],
     cacheDir: join(temp, 'vite-cache'),
     optimizeDeps: { include: ['@assistant-ui/react', '@xyflow/react', '@dagrejs/dagre', 'streamdown/core', 'diff', 'dompurify', 'katex'] },
-    server: { host: '127.0.0.1', port: 0, hmr: false, proxy: { '/api': { target: backend } } },
+    server: { host: '127.0.0.1', port: 0, hmr: false, watch: null, proxy: { '/api': { target: backend } } },
   })
 
   let browser

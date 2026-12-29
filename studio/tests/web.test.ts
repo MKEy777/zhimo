@@ -13,6 +13,7 @@ import { createServer } from 'vite'
 import { registerReader } from '../server/reader.js'
 import { sampleBundle } from '../server/sample.js'
 import { loadLegacy } from '../server/library/index.js'
+import type { BrowserSettingsSnapshot } from '../shared/backup.js'
 import { defaultAgentPreferences, type AgentPreferences, type OcrConfig, type OcrInfo } from '../shared/types.js'
 import type { AgentEvent, AgentRequest, Message, ModelConfig, ModelCatalog, ModelInfo, ModelProfile,
   ModelSelection, Passage, ReadingBundle, ReadingPosition, Thread } from '../shared/types.js'
@@ -44,12 +45,18 @@ async function session(sample = sampleBundle(), viewport = { width: 1440, height
   let model = unconfigured
   const catalog: ModelCatalog = { defaultId: '', profiles: [] }
   let preferences = defaultAgentPreferences
+  let readingPreferences: BrowserSettingsSnapshot = { version: 1 }
   let ocr: OcrInfo = { mode: 'off', sharedModel: '', custom: unconfigured }
   let stopped = false
   app.addHook('onRequest', async (request, reply) => {
     if (request.headers['x-zhimo'] !== 'studio') return reply.code(403).send({ error: 'Missing X-Zhimo' })
   })
   app.get('/api/health', async () => ({ app: 'zhimo-studio' }))
+  app.get('/api/reading-preferences', async () => readingPreferences)
+  app.put<{ Body: BrowserSettingsSnapshot }>('/api/reading-preferences', async ({ body }) => {
+    readingPreferences = { ...readingPreferences, ...body }
+    return readingPreferences
+  })
   app.get('/api/model', async () => model)
   app.get('/api/models', async () => catalog)
   app.put<{ Body: Omit<ModelProfile, 'hasKey'> & { key?: string; makeDefault?: boolean } }>('/api/models', async ({ body }) => {
@@ -130,7 +137,7 @@ async function session(sample = sampleBundle(), viewport = { width: 1440, height
   const backend = await app.listen({ host: '127.0.0.1', port: 0 })
   const vite = await createServer({ root: studio, configFile: false, plugins: [react()], cacheDir: resolve(evidence, 'vite-cache'),
     optimizeDeps: { include: ['@assistant-ui/react', '@xyflow/react', '@dagrejs/dagre', 'streamdown/core', 'diff'] },
-    server: { host: '127.0.0.1', port: 0, proxy: { '/api': { target: backend } }, hmr: false } })
+    server: { host: '127.0.0.1', port: 0, proxy: { '/api': { target: backend } }, hmr: false, watch: null } })
   await vite.listen()
   const address = vite.httpServer?.address()
   assert.ok(address && typeof address !== 'string')

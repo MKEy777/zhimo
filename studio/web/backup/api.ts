@@ -1,15 +1,11 @@
 import type {
   BackupJobStatus,
   BackupOverview,
-  BrowserSettingsSnapshot,
   RestoreCommitResult,
   RestorePreflightResult,
   SwitchLibraryResult,
 } from '../../shared/backup'
 import { api, change, request } from '../api'
-
-const READING_PREFS_KEY = 'zhimo-reading-preferences'
-const RECENT_GROUP_KEY = 'zhimo-recent-group'
 
 export function formatBytes(bytes: number | undefined): string {
   if (bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return '未知'
@@ -30,57 +26,12 @@ export function themeLabel(theme: 'paper' | 'white' | 'night'): string {
   return { paper: '暖纸', white: '素白', night: '夜读' }[theme]
 }
 
-export function readBrowserSettings(): BrowserSettingsSnapshot | undefined {
-  const snapshot: BrowserSettingsSnapshot = { version: 1 }
-  try {
-    const rawPrefs = localStorage.getItem(READING_PREFS_KEY)
-    if (rawPrefs) {
-      const parsed = JSON.parse(rawPrefs) as { size?: unknown; theme?: unknown }
-      const size = Number(parsed?.size)
-      const theme = parsed?.theme
-      if (Number.isInteger(size) && size >= 15 && size <= 28 &&
-          (theme === 'paper' || theme === 'white' || theme === 'night')) {
-        snapshot.readingPreferences = { size, theme }
-      }
-    }
-  } catch { /* ignore invalid localStorage */ }
-  try {
-    const rawRecent = localStorage.getItem(RECENT_GROUP_KEY)
-    if (rawRecent) {
-      const parsed = JSON.parse(rawRecent) as unknown
-      if (typeof parsed === 'string' && parsed.trim()) {
-        snapshot.recentGroup = parsed.slice(0, 200)
-      }
-    }
-  } catch { /* ignore */ }
-  return snapshot.readingPreferences || snapshot.recentGroup ? snapshot : undefined
-}
-
-export function applyBrowserSettings(settings?: BrowserSettingsSnapshot | null): boolean {
-  if (!settings) return false
-  let applied = false
-  try {
-    if (settings.readingPreferences) {
-      localStorage.setItem(READING_PREFS_KEY, JSON.stringify(settings.readingPreferences))
-      document.documentElement.dataset.theme = settings.readingPreferences.theme
-      applied = true
-    }
-    if (typeof settings.recentGroup === 'string') {
-      localStorage.setItem(RECENT_GROUP_KEY, JSON.stringify(settings.recentGroup))
-      applied = true
-    }
-  } catch {
-    return false
-  }
-  return applied
-}
-
 export function fetchBackupOverview(signal?: AbortSignal) {
   return api<BackupOverview>('/api/backups/overview', { signal })
 }
 
-export function startBackupJob(browserSettings?: BrowserSettingsSnapshot) {
-  return change<BackupJobStatus>('/api/backups', 'POST', browserSettings ? { browserSettings } : {})
+export function startBackupJob(includeBrowserSettings: boolean) {
+  return change<BackupJobStatus>('/api/backups', 'POST', { includeBrowserSettings })
 }
 
 export function pollBackupJob(id: string, signal?: AbortSignal) {
@@ -176,10 +127,9 @@ export function commitRestore(preflightId: string, archiveSha256: string) {
 export function switchLibrary(options: {
   libraryId: string
   applyBrowserSettings?: boolean
-  currentBrowserSettings?: BrowserSettingsSnapshot
   restart?: boolean
 }) {
-  return change<SwitchLibraryResult>('/api/backups/switch', 'POST', {
+  return change<RestartResult>('/api/backups/switch', 'POST', {
     ...options,
     confirm: true,
   })
@@ -190,7 +140,7 @@ export function rollbackLibrary(options: {
   restorePreviousBrowserSettings?: boolean
   restart?: boolean
 }) {
-  return change<SwitchLibraryResult>('/api/backups/rollback', 'POST', {
+  return change<RestartResult>('/api/backups/rollback', 'POST', {
     ...options,
     confirm: true,
   })
@@ -200,19 +150,38 @@ export function acknowledgeBrowserSettings() {
   return change<{ ok: true }>('/api/backups/browser-settings/ack', 'POST', {})
 }
 
-export async function waitForServerHealth(signal: AbortSignal, timeoutMs = 35_000): Promise<boolean> {
+interface RestartIdentity {
+  instanceId: string
+  bootId: string
+}
+
+export type RestartResult = SwitchLibraryResult & { restartFrom?: RestartIdentity }
+
+export async function waitForServerHealth(
+  before: RestartIdentity,
+  signal: AbortSignal,
+  timeoutMs = 35_000,
+): Promise<{ library: string } | null> {
   const deadline = Date.now() + timeoutMs
-  // Wait briefly for the previous process to shut down before probing.
-  await new Promise(resolve => setTimeout(resolve, 600))
   while (Date.now() < deadline && !signal.aborted) {
     try {
-      const response = await fetch('/api/health', { cache: 'no-store', signal })
+      const remaining = Math.max(1, Math.min(1500, deadline - Date.now()))
+      const response = await fetch('/api/health', {
+        cache: 'no-store',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(remaining)]),
+      })
       if (response.ok) {
-        const body = await response.json().catch(() => null) as { app?: string } | null
-        if (body?.app === 'zhimo-studio') return true
+        const body = await response.json() as Partial<RestartIdentity> & { app?: string }
+        const library = response.headers.get('X-Zhimo-Library')
+        if (body?.app === 'zhimo-studio' && body.instanceId === before.instanceId &&
+            response.headers.get('X-Zhimo-Instance') === before.instanceId &&
+            typeof body.bootId === 'string' && body.bootId && body.bootId !== before.bootId && library) {
+          return { library }
+        }
       }
     } catch { /* server restarting */ }
+    if (signal.aborted) break
     await new Promise(resolve => setTimeout(resolve, 400))
   }
-  return false
+  return null
 }

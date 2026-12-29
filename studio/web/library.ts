@@ -1,10 +1,23 @@
-// Bind a tab and its unsaved local drafts to the library that supplied its first response.
-let library = ''
-export function identifyLibrary(response: Response) {
-  const id = response.headers.get('X-Zhimo-Library')
-  if (id && !library) library = id
+// Lock the tab to the navigation that supplied its page, even before the first API response.
+function navigationIdentity() {
+  const entry = globalThis.performance?.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+  return {
+    library: entry?.serverTiming?.find(value => value.name === 'zhimo-library')?.description,
+    instance: entry?.serverTiming?.find(value => value.name === 'zhimo-instance')?.description,
+  }
 }
-export function libraryId() { return library || 'original' }
+
+const identity = navigationIdentity()
+
+export function identifyLibrary(response: Response) {
+  if (identity.library || identity.instance || !response.ok) return
+  identity.library = response.headers.get('X-Zhimo-Library') || undefined
+  identity.instance = response.headers.get('X-Zhimo-Instance') || undefined
+}
+
+export function libraryId() { return identity.library }
+
 export function bindLibrary(headers: Headers) {
-  if (library) headers.set('X-Zhimo-Library', library)
+  if (identity.library) headers.set('X-Zhimo-Library', identity.library)
+  if (identity.instance) headers.set('X-Zhimo-Instance', identity.instance)
 }

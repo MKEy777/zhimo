@@ -17,7 +17,9 @@ import { sampleBundle } from '../sample.js'
 import { pauseRestoredActiveJobs, runMigrations } from './migrate.js'
 import { replayRewrites } from '../rewrites/index.js'
 import { installPersonalConcepts } from '../workbench/concepts.js'
-import { browserSettingsSchema, FORBIDDEN_TABLES, inspectLibrarySummary } from './snapshot.js'
+import { browserSettingsSchema } from '../system/reading-preferences.js'
+import { classifyAndValidateArchivePath } from './archive.js'
+import { FORBIDDEN_TABLES, inspectLibrarySummary } from './snapshot.js'
 
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 
@@ -243,6 +245,7 @@ async function verifyManuscriptFiles(db: DatabaseSync, targetDir: string) {
   if (tableExists(db, 'manuscript')) {
     for (const row of db.prepare('SELECT job, id FROM manuscript').all()) {
       const rel = `${String(row.job)}/${String(row.id)}`
+      classifyAndValidateArchivePath(`materials/${rel}`)
       const filePath = join(targetDir, 'materials', String(row.job), String(row.id))
       const info = await lstat(filePath).catch(() => null)
       if (!info || info.isSymbolicLink() || !info.isFile()) {
@@ -497,6 +500,9 @@ export async function verifyAndPrepareRestoredDir(
 
     // Run idempotent migrations & pause any active/unconfirmed tasks
     runMigrations(db)
+    if (db.prepare('SELECT 1 FROM reading_preferences LIMIT 1').get()) {
+      throw new AgentProblem(422, '备份中的阅读偏好应存放于独立设置文件，已拒绝导入此数据库。')
+    }
     const pausedOnRestore = pauseRestoredActiveJobs(db)
 
     // Re-check FK and integrity after migrations

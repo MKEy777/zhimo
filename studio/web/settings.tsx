@@ -111,7 +111,7 @@ export function SettingsDialog({ prefs, onPrefs, main, models, ocr, agent, onClo
           <blockquote style={{ fontSize: prefs.size }}>吾尝跂而望矣，不如登高之博见也。</blockquote>
           <figcaption>荀子《劝学》</figcaption>
         </figure>
-        <p className="subtle">字号和主题即时生效，自动保存在当前浏览器中。</p>
+        <p className="subtle">字号和主题即时生效，随本机资料库保存。</p>
       </div>
     </div>
   </Dialog>

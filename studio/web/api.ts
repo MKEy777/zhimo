@@ -15,7 +15,7 @@ export function configured(model?: ModelInfo) {
 export async function request(path: string, options: RequestInit = {}) {
   const headers = new Headers(options.headers)
   headers.set('X-Zhimo', 'studio')
-  if (!path.startsWith('/api/backups') && path !== '/api/health') bindLibrary(headers)
+  if (path !== '/api/health') bindLibrary(headers)
   if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
   const response = await fetch(path, { ...options, headers, credentials: 'same-origin' })
   identifyLibrary(response)

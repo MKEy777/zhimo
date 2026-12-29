@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { lstat, mkdir, rename, rm, statfs } from 'node:fs/promises'
+import { lstat, mkdir, readdir, rename, rm, statfs } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { PassThrough, Readable, type Writable } from 'node:stream'
 import { createGunzip, createGzip } from 'node:zlib'
@@ -23,6 +23,7 @@ export const FRAME_MANIFEST = 4
 export const FRAME_TRAILER = 5
 
 const SAFE_SEGMENT = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/
+const RESERVED_WINDOWS_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
 const SHA256_HEX = /^[0-9a-f]{64}$/
 
 export interface ArchiveLimits {
@@ -78,7 +79,7 @@ export function classifyAndValidateArchivePath(entryPath: string): BackupEntryKi
     if (jobId.toLowerCase() === 'index' || bookId.toLowerCase() === 'index') {
       throw new AgentProblem(422, '备份包含不允许的索引路径，已拒绝。')
     }
-    if (SAFE_SEGMENT.test(jobId) && SAFE_SEGMENT.test(bookId)) {
+    if ([jobId, bookId].every(segment => SAFE_SEGMENT.test(segment) && !RESERVED_WINDOWS_NAME.test(segment))) {
       return 'manuscript'
     }
   }
@@ -502,6 +503,9 @@ export async function extractAndVerifyArchive(
   const signal = options.signal
   const targetDir = resolve(options.targetDir)
   await mkdir(targetDir, { recursive: true })
+  if (!(await lstat(targetDir)).isDirectory() || (await readdir(targetDir)).length) {
+    throw new AgentProblem(422, '备份解压需要独立的空目录。')
+  }
 
   const initialSpace = await getSpace(targetDir)
   if (initialSpace !== undefined && initialSpace < limits.diskHeadroomBytes) {

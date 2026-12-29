@@ -85,6 +85,8 @@ async function fixture({ feature = true, dropStream = false }: { feature?: boole
     if (request.headers['x-zhimo'] !== 'studio') return reply.code(403).send({ error: '缺少请求头' })
   })
   app.get('/api/health', async () => ({ app: 'zhimo-studio', ...(feature ? { commissions: true } : {}) }))
+  app.get('/api/reading-preferences', async () => ({ version: 1 }))
+  app.put('/api/reading-preferences', async ({ body }) => body)
   app.get('/api/model', async () => model)
   app.get('/api/models', async () => ({ defaultId: model.id, profiles: [model] }))
   app.get('/api/agent/preferences', async () => defaultAgentPreferences)
@@ -189,7 +191,7 @@ async function fixture({ feature = true, dropStream = false }: { feature?: boole
   const backend = await app.listen({ port: 0, host: '127.0.0.1' })
   const vite = await createServer({ root: studio, configFile: false, plugins: [react()], cacheDir: join(dir, 'vite'),
     optimizeDeps: { include: ['@assistant-ui/react', '@xyflow/react', '@dagrejs/dagre', 'streamdown/core', 'diff'] },
-    server: { host: '127.0.0.1', port: 0, proxy: { '/api': { target: backend } }, hmr: false } })
+    server: { host: '127.0.0.1', port: 0, proxy: { '/api': { target: backend } }, hmr: false, watch: null } })
   await vite.listen()
   const address = vite.httpServer?.address()
   assert.ok(address && typeof address !== 'string')

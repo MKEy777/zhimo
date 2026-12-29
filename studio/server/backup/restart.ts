@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import type { FastifyInstance } from 'fastify'
 
@@ -8,6 +9,8 @@ export interface RestartOptions {
   customDir: boolean
   host: string
   port: number
+  instanceId: string
+  bootId: string
 }
 
 export function scheduleRestart(options: RestartOptions): void {
@@ -22,6 +25,8 @@ export function scheduleRestart(options: RestartOptions): void {
     port: options.port,
     defaultDir: options.defaultDir,
     customDir: options.customDir,
+    instanceId: options.instanceId,
+    bootId: options.bootId,
   }), 'utf8').toString('base64')
 
   void (async () => {
@@ -35,7 +40,12 @@ export function scheduleRestart(options: RestartOptions): void {
       windowsHide: true,
       stdio: 'ignore',
     })
-    child.unref()
-    process.exit(0)
+    try {
+      await once(child, 'spawn')
+      child.unref()
+    } catch {
+      process.exitCode = 1
+    }
+    process.exit(process.exitCode ?? 0)
   })()
 }

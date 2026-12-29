@@ -13,8 +13,10 @@ import Fastify from 'fastify'
 import { createServer, type Plugin } from 'vite'
 import { registerBackup } from '../server/backup/index.js'
 import { readSwitchState } from '../server/backup/bootstrap.js'
+import { READING_PREFERENCES_MIGRATION, runMigrations } from '../server/backup/migrate.js'
 import { registerReader } from '../server/reader.js'
 import { sampleBundle } from '../server/sample.js'
+import { registerReadingPreferences } from '../server/system/reading-preferences.js'
 
 const studio = fileURLToPath(new URL('../', import.meta.url))
 let browser: Browser
@@ -57,7 +59,9 @@ function backupHarnessPlugin(): Plugin {
         import { createRoot } from 'react-dom/client'
         import './web/styles.css'
         import { BackupDialog } from './web/backup/index'
+        import { useReadingPreferences } from './web/reading/preferences'
         function Harness() {
+          useReadingPreferences()
           const [open, setOpen] = useState(true)
           return React.createElement(
             'main',
@@ -77,6 +81,7 @@ async function createUiSession(viewport: { width: number; height: number }) {
   const viteCache = join(dataDir, 'vite-cache')
   const db = new DatabaseSync(join(dataDir, 'studio.sqlite3'))
   db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;')
+  runMigrations(db, [READING_PREFERENCES_MIGRATION])
 
   // Seed REAL production annotation schema (valid source_block note + drifted public + drifted private)
   db.exec(`
@@ -140,19 +145,26 @@ async function createUiSession(viewport: { width: number; height: number }) {
   }), 'utf8')
 
   let restartTriggered = false
+  const instanceId = 'backup-web-instance'
+  const bootId = 'backup-web-boot'
   const app = Fastify({ bodyLimit: 256 * 1024 })
   app.addHook('onRequest', async (req, res) => {
+    res.header('X-Zhimo-Instance', instanceId)
+    res.header('X-Zhimo-Library', 'original')
     if (req.url.startsWith('/api/') && req.url !== '/api/health' && req.headers['x-zhimo'] !== 'studio') {
       return res.code(403).send({ error: '缺少 X-Zhimo' })
     }
   })
-  app.get('/api/health', async () => ({ app: 'zhimo-studio', version: 1 }))
+  app.get('/api/health', async () => ({ app: 'zhimo-studio', version: 1, instanceId, bootId }))
+  registerReadingPreferences(app, db)
   registerReader(app, db, [sampleBundle()])
   await registerBackup(app, {
     db,
     dataDir,
     defaultDir: dataDir,
     customDir: false,
+    instanceId,
+    bootId,
     busy: () => false,
     onScheduleRestart: () => { restartTriggered = true },
   })
@@ -162,7 +174,7 @@ async function createUiSession(viewport: { width: number; height: number }) {
     configFile: false,
     cacheDir: viteCache,
     plugins: [react(), backupHarnessPlugin()],
-    server: { host: '127.0.0.1', port: 0, proxy: { '/api': { target: backend } }, hmr: false },
+    server: { host: '127.0.0.1', port: 0, proxy: { '/api': { target: backend } }, hmr: false, watch: null },
   })
   await vite.listen()
   const address = vite.httpServer?.address()
@@ -195,12 +207,13 @@ test('桌面端 BackupDialog 全流程：创建下载、损坏包拦截、预检
   const ui = await createUiSession({ width: 1330, height: 860 })
   const { page, base, dataDir } = ui
   try {
-    await page.goto(base)
-    await page.evaluate(() => {
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem('legacy-seeded')) return
+      sessionStorage.setItem('legacy-seeded', '1')
       localStorage.setItem('zhimo-reading-preferences', JSON.stringify({ size: 23, theme: 'night' }))
       localStorage.setItem('zhimo-recent-group', JSON.stringify('learning'))
     })
-    await page.reload()
+    await page.goto(base)
 
     const dialog = page.getByRole('dialog', { name: '数据与备份' })
     await expect(dialog).toBeVisible()
@@ -252,10 +265,13 @@ test('桌面端 BackupDialog 全流程：创建下载、损坏包拦截、预检
     await expect(dialog).toContainText('lib-')
     await expect(dialog).toContainText('launch.ps1 -Rollback')
 
-    await dialog.getByRole('button', { name: '应用到当前浏览器' }).click()
-    const appliedPrefs = await page.evaluate(() => JSON.parse(localStorage.getItem('zhimo-reading-preferences') || 'null'))
-    assert.deepEqual(appliedPrefs, { size: 24, theme: 'white' })
+    await dialog.getByRole('button', { name: '应用到当前资料库' }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'white')
+    await expect.poll(async () => {
+      const result = await page.request.get(base + '/api/reading-preferences', { headers: { 'X-Zhimo': 'studio' } })
+      return result.json()
+    }).toEqual({ version: 1, readingPreferences: { size: 24, theme: 'white' }, recentGroup: 'learning' })
+    assert.equal(await page.evaluate(() => localStorage.getItem('zhimo-reading-preferences')), null)
 
     // Verify switching stages switch pointer cleanly
     await dialog.getByRole('button', { name: '切换并重启' }).click()

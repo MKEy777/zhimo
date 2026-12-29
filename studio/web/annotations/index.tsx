@@ -63,7 +63,7 @@ import {
 import { ConflictPanel, ExportPanel, ReattachPanel, type ConflictState } from './panels'
 import './annotations.css'
 
-const SavedArtifact = lazy(() => import('../workbench').then(module => ({ default: module.SavedArtifact })))
+const SavedArtifact = lazy(() => import('../workbench/saved-artifact').then(module => ({ default: module.SavedArtifact })))
 
 function anchorList(record: AnnotationRecord) {
   return record.anchors ?? (record.anchor ? [record.anchor] : [])

@@ -10,6 +10,7 @@ import type { ConceptPlace, Peek } from './concepts'
 import { Brand, Dialog, Trouble } from './ui'
 import { Markdown } from './markdown'
 import { ReadingControls, SettingsButton, SettingsDialog } from './settings'
+import { SampleSources } from './sample-sources'
 import type { Preferences, SettingsProps } from './settings'
 import { chapterCount, chapterLabel } from './volume'
 import type { CommissionSeed } from './commission-files'
@@ -22,7 +23,7 @@ import './reading/reading.css'
 import { ResearchGaps, ResearchTopics } from './research-progress'
 
 const localProgress = new Map<string, ReadingPosition>()
-const ReportGraphView = lazy(() => import('./workbench').then(module => ({ default: module.ReportGraphView })))
+const ReportGraphView = lazy(() => import('./workbench/report-graph').then(module => ({ default: module.ReportGraphView })))
 const BackupDialog = lazy(() => import('./backup').then(module => ({ default: module.BackupDialog })))
 const progressWrites = new Map<string, Promise<unknown>>()
 
@@ -644,6 +645,7 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
           <article className="reading-article">
             <div className="reading-title"><div className="eyebrow"><BookOpen size={15} />{group.sample ? '试读卷' : group.format === 'report' ? '研究报告' : '综合读本'}</div><h1>{group.title}</h1><p>{group.description}</p>
               <div className="reading-meta">{group.sample ? group.books.map(item => `${item.author}《${item.title}》`).join(' × ') : `据 ${group.books.length} 部原著编排`}<span /><span>{chapterCount(volume)}</span></div>
+              {group.sample && <details className="reading-sample-sources"><summary>试读卷来源</summary><SampleSources /></details>}
             </div>
             <ResearchTopics topics={group.topics} jump={jump} />
             {group.incomplete && <ResearchGaps gaps={group.gaps} />}

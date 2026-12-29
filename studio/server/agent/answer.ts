@@ -179,11 +179,12 @@ export async function answer(input: {
     if (++rounds >= budget.rounds || toolCalls > budget.tools) return { action: 'end' }
     const repair = !requestedCitationRepair && work?.getPreview()?.citationIssues?.length &&
       rounds < budget.rounds - 1 && toolCalls < budget.tools && turn.message.stopReason === 'toolUse'
-    if (hasDeliverables && (rounds === 4 || rounds === 6 || rounds === 7) && turn.message.stopReason === 'toolUse') {
-      session.setActiveToolsByName(rounds === 7 ? [] : session.getActiveToolNames().filter(name => deliverableTools.has(name)))
-      if (!repair) steer(rounds === 7
-        ? '请依据已返回的回执作最后答复，并说明尚未完成的请求。'
-        : '请用已有核验材料直接完成用户明确要求的预览、展示和保存。依据不足时标出缺口。')
+    if ((rounds === budget.rounds - 1 || toolCalls === budget.tools) && turn.message.stopReason === 'toolUse') {
+      session.setActiveToolsByName([])
+      steer('现在请直接给出最后答复。引用已核验的材料时保留 [[cite:ID]]，只依据实际取得的材料和操作回执。未完成的请求或证据缺口请如实说明。')
+    } else if (hasDeliverables && (rounds === 4 || rounds === 6) && turn.message.stopReason === 'toolUse') {
+      session.setActiveToolsByName(session.getActiveToolNames().filter(name => deliverableTools.has(name)))
+      if (!repair) steer('请用已有核验材料直接完成用户明确要求的预览、展示和保存。依据不足时标出缺口。')
     }
     if (repair) {
       requestedCitationRepair = true

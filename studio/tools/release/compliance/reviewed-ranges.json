@@ -1,0 +1,14 @@
+[
+  {
+    "rule": "gitleaks/generic-api-key",
+    "path": "程序/build/server/startup.js",
+    "source": "https://github.com/earendil-works/pi/tree/145f6b3a1f9239e82e587ad60a17290227ae1b55",
+    "matches": [
+      { "sha256": "0031ef606125d771947413c082887daec7b20e23f21921763b9197033c508331", "reason": "Qwen China model catalog digest from the locked Pi bundle." },
+      { "sha256": "de8aab285c131008f481d5c80cfe4562b849daaaa45300ef9a70d2ee43faf285", "reason": "Qwen global model catalog digest from the locked Pi bundle." },
+      { "sha256": "c6e4d5d5a4bdee20d97887c90831036d747098a9614b955e8fdd4d6f0f3efd0a", "reason": "Xiaomi Amsterdam model catalog digest from the locked Pi bundle." },
+      { "sha256": "d8c8449b07844ce91612baed8a44e1aee705fbef1d8e9b31cd86a09adbce1076", "reason": "Xiaomi China model catalog digest from the locked Pi bundle." },
+      { "sha256": "33c07237bbc296c66d65bb101e8212098fa891a7beb5651862e658e16e184e2e", "reason": "Xiaomi Singapore model catalog digest from the locked Pi bundle." }
+    ]
+  }
+]

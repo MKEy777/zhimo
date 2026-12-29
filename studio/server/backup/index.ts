@@ -1,9 +1,10 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, createWriteStream, existsSync, readFileSync } from 'node:fs'
-import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { createReadStream, createWriteStream, existsSync, lstatSync, readFileSync } from 'node:fs'
+import { mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { DatabaseSync } from 'node:sqlite'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -18,6 +19,7 @@ import {
   type SwitchLibraryResult,
 } from '../../shared/backup.js'
 import { AgentProblem } from '../agent/problem.js'
+import { browserSettingsSchema, readReadingPreferences } from '../system/reading-preferences.js'
 import {
   DEFAULT_ARCHIVE_LIMITS,
   defaultDiskSpace,
@@ -29,6 +31,8 @@ import {
 import {
   acknowledgePendingBrowserSettings,
   BROWSER_SETTINGS_FILENAME,
+  ensureManagedChildDir,
+  hasManagedDatabase,
   isValidLibraryId,
   LIBRARY_META_FILENAME,
   readSwitchState,
@@ -40,7 +44,7 @@ import {
   writeAtomicJson,
 } from './bootstrap.js'
 import { scheduleRestart } from './restart.js'
-import { browserSettingsSchema, createCleanSnapshot, inspectLibrarySummary } from './snapshot.js'
+import { createCleanSnapshot, inspectLibrarySummary } from './snapshot.js'
 import { verifyAndPrepareRestoredDir } from './verify.js'
 
 export interface BackupOptions {
@@ -49,6 +53,9 @@ export interface BackupOptions {
   defaultDir: string
   customDir: boolean
   busy: () => boolean
+  appVersion?: string
+  instanceId?: string
+  bootId?: string
   /** Optional overrides for deterministic testing (not required in production). */
   getAvailableSpace?: DiskSpaceProvider
   limits?: Partial<ArchiveLimits>
@@ -78,6 +85,7 @@ const RECONFIGURE_MODEL_NOTICE = '恢复完成后需要重新配置模型服务�
 
 const createBackupInput = z.object({
   browserSettings: browserSettingsSchema.optional(),
+  includeBrowserSettings: z.boolean().optional(),
 }).strict().optional()
 
 const restoreCommitInput = z.object({
@@ -132,8 +140,8 @@ function formatTimestampForFile(date = new Date()): string {
 
 function readBrowserSettingsFile(dir: string): BrowserSettingsSnapshot | null {
   const file = join(dir, BROWSER_SETTINGS_FILENAME)
-  if (!existsSync(file)) return null
   try {
+    if (!lstatSync(file).isFile()) return null
     const parsed = browserSettingsSchema.safeParse(JSON.parse(readFileSync(file, 'utf8')))
     return parsed.success ? parsed.data : null
   } catch {
@@ -143,16 +151,17 @@ function readBrowserSettingsFile(dir: string): BrowserSettingsSnapshot | null {
 
 async function listRestoredLibraries(managedRoot: string, currentDir: string): Promise<RestoredLibrarySummary[]> {
   const root = restoredLibrariesRoot(managedRoot)
-  if (!existsSync(root)) return []
+  if (!existsSync(root) || !lstatSync(root).isDirectory()) return []
   const items: RestoredLibrarySummary[] = []
   const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.isSymbolicLink() || !isValidLibraryId(entry.name)) continue
     const dir = join(root, entry.name)
-    if (!existsSync(join(dir, 'studio.sqlite3'))) continue
+    if (!hasManagedDatabase(managedRoot, dir)) continue
     let meta: RestoredMetaFile | null = null
     try {
-      meta = JSON.parse(await readFile(join(dir, LIBRARY_META_FILENAME), 'utf8')) as RestoredMetaFile
+      const file = join(dir, LIBRARY_META_FILENAME)
+      if (lstatSync(file).isFile()) meta = JSON.parse(await readFile(file, 'utf8')) as RestoredMetaFile
     } catch { /* fallback to basic stat */ }
     const info = await stat(dir).catch(() => null)
     items.push({
@@ -196,12 +205,29 @@ export async function registerBackup(app: FastifyInstance, options: BackupOption
   const stagingRoot = join(managedRoot, STAGING_DIRNAME)
   const getSpace = options.getAvailableSpace ?? defaultDiskSpace
   const limits = { ...DEFAULT_ARCHIVE_LIMITS, ...options.limits }
+  const restartFrom = options.instanceId && options.bootId
+    ? { instanceId: options.instanceId, bootId: options.bootId }
+    : undefined
 
   let maintenance = false
   let activeBackupId: string | undefined
   let activePreflightCount = 0
   const jobs = new Map<string, BackupJobRecord>()
   const preflights = new Map<string, PreflightRecord>()
+
+  function restartAfterResponse(reply: { raw: NodeJS.EventEmitter }) {
+    const { host, port } = serverHostPort(app)
+    maintenance = true
+    // close occurs after finish on success and also covers a disconnected browser.
+    reply.raw.once('close', () => {
+      if (options.onScheduleRestart) {
+        options.onScheduleRestart({ defaultDir, customDir, host, port })
+        maintenance = false
+      } else if (restartFrom) {
+        scheduleRestart({ app, defaultDir, customDir, host, port, ...restartFrom })
+      }
+    })
+  }
 
   // Root maintenance guard: blocks all mutating API calls while allowing reads & read-only search.
   app.addHook('onRequest', async (request, reply) => {
@@ -246,7 +272,8 @@ export async function registerBackup(app: FastifyInstance, options: BackupOption
 
     plugin.get('/api/backups/overview', async (): Promise<BackupOverview> => {
       const { stats, activeTasks } = inspectLibrarySummary(db, dataDir)
-      const state = customDir ? null : readSwitchState(defaultDir)
+      const recordedState = customDir ? null : readSwitchState(defaultDir)
+      const state = recordedState && samePath(recordedState.activeDir, dataDir) ? recordedState : null
       const switchedFromOriginal = !customDir && !samePath(dataDir, defaultDir)
       const canSwitch = !customDir
       const canRollback = !customDir && (switchedFromOriginal || Boolean(state?.previousDir && !samePath(state.previousDir, dataDir)))
@@ -315,11 +342,17 @@ export async function registerBackup(app: FastifyInstance, options: BackupOption
 
       const run = async () => {
         const snapshotDir = join(workDir, 'snapshot')
+        let ownsWorkDir = false
         try {
+          ensureManagedChildDir(managedRoot, stagingRoot)
+          await mkdir(workDir)
+          ownsWorkDir = true
           await mkdir(snapshotDir, { recursive: true })
           record.status.phase = 'snapshot'
           const snapshot = await createCleanSnapshot(db, dataDir, snapshotDir, {
-            browserSettings: parsed.data?.browserSettings,
+            browserSettings: parsed.data?.includeBrowserSettings === false ? undefined
+              : parsed.data?.browserSettings ?? (parsed.data?.includeBrowserSettings ? readReadingPreferences(db) ?? undefined : undefined),
+            appVersion: options.appVersion,
             signal: controller.signal,
             onProgress(percent, detail) {
               if (record.status.state === 'running') {
@@ -364,7 +397,7 @@ export async function registerBackup(app: FastifyInstance, options: BackupOption
             manifest: written.manifest,
           }
         } catch (error) {
-          await rm(workDir, { recursive: true, force: true }).catch(() => undefined)
+          if (ownsWorkDir) await rm(workDir, { recursive: true, force: true }).catch(() => undefined)
           if (controller.signal.aborted) {
             record.status = {
               ...record.status,
@@ -455,14 +488,16 @@ export async function registerBackup(app: FastifyInstance, options: BackupOption
       request.raw.once('aborted', () => controller.abort())
       activePreflightCount++
 
+      let safeStaging = false
+      let ownsInspectDir = false
       try {
-        await mkdir(stagingRoot, { recursive: true })
+        ensureManagedChildDir(managedRoot, stagingRoot)
+        safeStaging = true
         const availableBefore = await getSpace(stagingRoot)
         if (availableBefore !== undefined && availableBefore < limits.diskHeadroomBytes) {
           throw new AgentProblem(507, '磁盘可用空间不足，无法接收并预检备份文件。')
         }
 
-        const hash = createHash('sha256')
         let uploadedBytes = 0
         await pipeline(
           request.body,
@@ -477,7 +512,6 @@ export async function registerBackup(app: FastifyInstance, options: BackupOption
               if (availableBefore !== undefined && uploadedBytes + limits.diskHeadroomBytes > availableBefore) {
                 throw new AgentProblem(507, '磁盘可用空间不足，无法保存上传的备份文件。')
               }
-              hash.update(buf)
               yield buf
             }
           },
@@ -487,6 +521,8 @@ export async function registerBackup(app: FastifyInstance, options: BackupOption
           throw new AgentProblem(422, '上传的备份文件为空。')
         }
 
+        await mkdir(inspectDir)
+        ownsInspectDir = true
         const extracted = await extractAndVerifyArchive(archivePath, {
           targetDir: inspectDir,
           signal: controller.signal,
@@ -532,11 +568,11 @@ export async function registerBackup(app: FastifyInstance, options: BackupOption
         })
         return result
       } catch (error) {
-        await rm(archivePath, { force: true }).catch(() => undefined)
+        if (safeStaging) await rm(archivePath, { force: true }).catch(() => undefined)
         throw error
       } finally {
         activePreflightCount--
-        await rm(inspectDir, { recursive: true, force: true }).catch(() => undefined)
+        if (ownsInspectDir) await rm(inspectDir, { recursive: true, force: true }).catch(() => undefined)
       }
     })
 
@@ -577,22 +613,27 @@ export async function registerBackup(app: FastifyInstance, options: BackupOption
       const libraryId = `lib-${formatTimestampForFile()}-${randomUUID().slice(0, 8)}`
       const targetRoot = restoredLibrariesRoot(managedRoot)
       const targetDir = join(targetRoot, libraryId)
+      const workDir = join(stagingRoot, `restore-${randomUUID()}`)
       if (existsSync(targetDir)) {
         throw new AgentProblem(409, '目标隔离目录已存在，请重试。')
       }
 
       maintenance = true
+      let ownsWorkDir = false
       try {
-        await mkdir(targetRoot, { recursive: true })
+        ensureManagedChildDir(managedRoot, targetRoot)
+        ensureManagedChildDir(managedRoot, stagingRoot)
+        await mkdir(workDir)
+        ownsWorkDir = true
         const extracted = await extractAndVerifyArchive(record.archivePath, {
-          targetDir,
+          targetDir: workDir,
           limits,
           getAvailableSpace: getSpace,
         })
         if (extracted.archiveSha256 !== parsed.data.archiveSha256) {
           throw new AgentProblem(409, '备份文件内容在恢复期间发生变化，已取消并清理。')
         }
-        const verified = await verifyAndPrepareRestoredDir(targetDir, { db, dataDir })
+        const verified = await verifyAndPrepareRestoredDir(workDir, { db, dataDir })
 
         const meta: RestoredMetaFile = {
           id: libraryId,
@@ -602,7 +643,19 @@ export async function registerBackup(app: FastifyInstance, options: BackupOption
           annotations: extracted.manifest.stats.annotations,
           hasBrowserSettings: Boolean(verified.browserSettings),
         }
-        writeAtomicJson(join(targetDir, LIBRARY_META_FILENAME), meta)
+        writeAtomicJson(join(workDir, LIBRARY_META_FILENAME), meta)
+        // Windows can briefly retain handles on freshly verified SQLite files.
+        // Keep the atomic rename and never replace a pre-existing library.
+        for (let attempt = 0; ; attempt++) {
+          try {
+            await rename(workDir, targetDir)
+            break
+          } catch (error) {
+            if (attempt >= 6 || process.platform !== 'win32' || existsSync(targetDir) ||
+              !['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+            await delay(50 * 2 ** attempt)
+          }
+        }
 
         // Clean up staged preflight upload now that isolated restored dir is committed
         preflights.delete(record.preflightId)
@@ -625,10 +678,8 @@ export async function registerBackup(app: FastifyInstance, options: BackupOption
           browserSettings: verified.browserSettings,
         }
         return response
-      } catch (error) {
-        await rm(targetDir, { recursive: true, force: true }).catch(() => undefined)
-        throw error
       } finally {
+        if (ownsWorkDir) await rm(workDir, { recursive: true, force: true }).catch(() => undefined)
         maintenance = false
       }
     })
@@ -649,8 +700,12 @@ export async function registerBackup(app: FastifyInstance, options: BackupOption
       }
 
       const targetDir = join(restoredLibrariesRoot(defaultDir), parsed.data.libraryId)
-      if (!existsSync(join(targetDir, 'studio.sqlite3'))) {
+      if (samePath(targetDir, dataDir) || !hasManagedDatabase(defaultDir, targetDir)) {
         throw new AgentProblem(404, '找不到目标恢复资料库或其数据库不完整。')
+      }
+      const shouldRestart = parsed.data.restart !== false
+      if (shouldRestart && !restartFrom && !options.onScheduleRestart) {
+        throw new AgentProblem(503, '无法确认当前启动身份，请重新打开知墨后再切换资料库。')
       }
 
       const restoredBrowserSettings = parsed.data.applyBrowserSettings === false
@@ -662,24 +717,15 @@ export async function registerBackup(app: FastifyInstance, options: BackupOption
         libraryId: parsed.data.libraryId,
         currentDir: dataDir,
         pendingBrowserSettings: restoredBrowserSettings,
-        previousBrowserSettings: parsed.data.currentBrowserSettings ?? null,
+        previousBrowserSettings: readReadingPreferences(db) ?? parsed.data.currentBrowserSettings ?? null,
       })
 
-      const shouldRestart = parsed.data.restart !== false
-      if (shouldRestart) {
-        const { host, port } = serverHostPort(app)
-        reply.raw.once('finish', () => {
-          if (options.onScheduleRestart) {
-            options.onScheduleRestart({ defaultDir, customDir, host, port })
-          } else {
-            scheduleRestart({ app, defaultDir, customDir, host, port })
-          }
-        })
-      }
+      if (shouldRestart) restartAfterResponse(reply)
 
-      const result: SwitchLibraryResult = {
+      const result: SwitchLibraryResult & { restartFrom?: typeof restartFrom } = {
         ok: true,
         restarting: shouldRestart,
+        restartFrom,
         activeLibraryId: parsed.data.libraryId,
         appliedBrowserSettings: restoredBrowserSettings,
         message: shouldRestart
@@ -705,6 +751,10 @@ export async function registerBackup(app: FastifyInstance, options: BackupOption
       }
 
       const currentState = readSwitchState(defaultDir)
+      const shouldRestart = parsed.data.restart !== false
+      if (shouldRestart && !restartFrom && !options.onScheduleRestart) {
+        throw new AgentProblem(503, '无法确认当前启动身份，请重新打开知墨后再回退资料库。')
+      }
       const switchedFromOriginal = !samePath(dataDir, defaultDir)
       if (!switchedFromOriginal && !currentState?.previousDir) {
         throw new AgentProblem(409, '当前已在原资料库中，无需回退。')
@@ -715,21 +765,12 @@ export async function registerBackup(app: FastifyInstance, options: BackupOption
         restorePreviousBrowserSettings: parsed.data.restorePreviousBrowserSettings ?? false,
       })
 
-      const shouldRestart = parsed.data.restart !== false
-      if (shouldRestart) {
-        const { host, port } = serverHostPort(app)
-        reply.raw.once('finish', () => {
-          if (options.onScheduleRestart) {
-            options.onScheduleRestart({ defaultDir, customDir, host, port })
-          } else {
-            scheduleRestart({ app, defaultDir, customDir, host, port })
-          }
-        })
-      }
+      if (shouldRestart) restartAfterResponse(reply)
 
-      const result: SwitchLibraryResult = {
+      const result: SwitchLibraryResult & { restartFrom?: typeof restartFrom } = {
         ok: true,
         restarting: shouldRestart,
+        restartFrom,
         activeLibraryId: nextState.activeLibraryId,
         rolledBack: true,
         appliedBrowserSettings: nextState.pendingBrowserSettings ?? null,
@@ -741,12 +782,12 @@ export async function registerBackup(app: FastifyInstance, options: BackupOption
     })
 
     plugin.post('/api/backups/browser-settings/ack', async () => {
-      if (!customDir) acknowledgePendingBrowserSettings(defaultDir)
+      if (!customDir) acknowledgePendingBrowserSettings(defaultDir, dataDir)
       return { ok: true }
     })
   })
 
   return {
-    isMaintenance: () => maintenance,
+    isMaintenance: () => maintenance || Boolean(activeBackupId) || activePreflightCount > 0,
   }
 }

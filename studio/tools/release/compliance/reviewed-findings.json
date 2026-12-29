@@ -1,0 +1,100 @@
+[
+  {
+    "rule": "authorization-header",
+    "path": "tests/p5-backup.test.ts",
+    "sha256": "4349f1c5182f4cba406b958be6607b2cd93a0a2f5dad4bca396a6368f6037b4f",
+    "lines": [339],
+    "reason": "Synthetic saved-response and authorization values used to verify backup sanitization."
+  },
+  {
+    "rule": "personal-path",
+    "path": "tests/p5-backup.test.ts",
+    "sha256": "4349f1c5182f4cba406b958be6607b2cd93a0a2f5dad4bca396a6368f6037b4f",
+    "lines": [714],
+    "reason": "Synthetic corrupt database path asserted to stay outside diagnostics."
+  },
+  {
+    "rule": "credential-prefix",
+    "path": "tests/p6-personal.test.ts",
+    "sha256": "89e79bc083e03016cb1bc0fb444f282a7a53774185f7b06ff25048f8dc2751fa",
+    "lines": [179],
+    "reason": "Synthetic fixed digits used to verify rejecting secret-like preferences."
+  },
+  {
+    "rule": "authorization-header",
+    "path": "tests/p6-personal.test.ts",
+    "sha256": "89e79bc083e03016cb1bc0fb444f282a7a53774185f7b06ff25048f8dc2751fa",
+    "lines": [419],
+    "reason": "Synthetic unsigned token header used to test rejection of Bearer content."
+  },
+  {
+    "rule": "personal-path",
+    "path": "node_modules/@tobilu/qmd/README.md",
+    "sha256": "4a23308a0cf56a8bd1269f41f77636f5afc120aa5bfed66d6229dd6451504ac3",
+    "lines": [887],
+    "reason": "Public QMD usage example with a synthetic home folder."
+  },
+  {
+    "rule": "personal-path",
+    "path": "node_modules/@tobilu/qmd/skills/qmd/SKILL.md",
+    "sha256": "32e5c92c9eb2001850e38f0669157aa34ab991134ce83e9867d8789bda0ddd32",
+    "lines": [137],
+    "reason": "Public QMD Skill example with a synthetic home folder."
+  },
+  {
+    "rule": "personal-path",
+    "path": "node_modules/escalade/readme.md",
+    "sha256": "de88fe806fe66a944d49b4e86518d5cfee43565654faf76daa67716726359696",
+    "lines": [82, 85, 88, 91, 96, 105, 106, 107, 108, 109],
+    "reason": "Maintainer paths in the public example of the npm esc module."
+  },
+  {
+    "rule": "personal-path",
+    "path": "node_modules/fast-glob/README.md",
+    "sha256": "79f0f5030295ab4e5d75e02b502741d9cd4f3ff0a66c0fb8b55f3258f007965c",
+    "lines": [457],
+    "reason": "Public upstream example of an absolute filename."
+  },
+  {
+    "rule": "personal-path",
+    "path": "node_modules/glob-parent/README.md",
+    "sha256": "3fdaad1cc34c596cd5c76892f613d3c09f89663d9f21bdc1ce045ddac57fe07c",
+    "lines": [19],
+    "reason": "Public upstream example of an absolute glob."
+  },
+  {
+    "rule": "personal-path",
+    "path": "node_modules/rc/README.md",
+    "sha256": "3088babbed9971cd5ac60321b0818863c49ea773be0b14389494b4e7e4248d8d",
+    "lines": [35, 155, 157, 171, 173, 188],
+    "reason": "Public rc documentation example paths."
+  },
+  {
+    "rule": "credential-url",
+    "path": "node_modules/simple-git/readme.md",
+    "sha256": "4215f9147d0f332a90225886c8c4f43cb12cdd046dfb9b2ed54a03de7e2b93fe",
+    "lines": [634],
+    "reason": "Public URL example uses literal username and password template placeholders."
+  },
+  {
+    "rule": "personal-path",
+    "path": "node_modules/typescript/lib/typescript.d.ts",
+    "sha256": "e134052a6b1ded61693b4037f615dc72f14e2881e79c1ddbff6c514c8a516b05",
+    "lines": [6003],
+    "reason": "Public TypeScript declaration comments use a synthetic configuration path."
+  },
+  {
+    "rule": "personal-path",
+    "path": "程序/node_modules/safer-buffer/Readme.md",
+    "sha256": "d4331b7c5af9c02161150daf9451ee6bc7a73ece3ec0312603fae09f46a817d8",
+    "lines": [52],
+    "reason": "Published safer-buffer README contains an example warning from the upstream repository."
+  },
+  {
+    "rule": "credential-url",
+    "path": "程序/node_modules/tldts/README.md",
+    "sha256": "c3fcb46b6732fd9364fb0f7373e7372cdf1ed8be782b9bb13a6efd7d6b7e5ba4",
+    "lines": [204, 221, 238, 257],
+    "reason": "Published tldts URL parser examples contain synthetic user and password fields."
+  }
+]

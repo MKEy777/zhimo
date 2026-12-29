@@ -2,7 +2,6 @@ import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import { copyFile, lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from 'node:sqlite'
-import { z } from 'zod'
 import {
   BACKUP_APP_VERSION,
   BACKUP_FORMAT_VERSION,
@@ -20,8 +19,10 @@ import { sampleBundle } from '../sample.js'
 import { ANNOTATION_TABLES } from '../annotations/schema.js'
 import { REWRITE_TABLES } from '../rewrites/schema.js'
 import { WORKBENCH_TABLES } from '../workbench/schema.js'
+import { browserSettingsSchema } from '../system/reading-preferences.js'
 import { isInsideDir } from './bootstrap.js'
-import type { ArchiveInputFile } from './archive.js'
+import { classifyAndValidateArchivePath, type ArchiveInputFile } from './archive.js'
+import { READING_PREFERENCES_MIGRATION } from './migrate.js'
 
 export const FORBIDDEN_TABLES = new Set([
   'agent_credential',
@@ -38,15 +39,6 @@ const SAFE_PATH_SEGMENT = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/
 const SENSITIVE_COLUMN_PATTERN = /(?:secret|password|credential|api_?key|ciphertext|auth_?header|access_?token|refresh_?token)/i
 const FORBIDDEN_JSON_KEY_PATTERN = /^(?:api_?key|authorization|auth_?header|headers|cookie|set-cookie|password|secret|credential|ciphertext|access_?token|refresh_?token|bearer|x-api-key|cwd|base_?url|endpoint)$/i
 const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi
-
-export const browserSettingsSchema = z.object({
-  version: z.literal(1),
-  readingPreferences: z.object({
-    size: z.number().int().min(15).max(28),
-    theme: z.enum(['paper', 'white', 'night']),
-  }).strict().optional(),
-  recentGroup: z.string().max(200).optional(),
-}).strict()
 
 interface CoreTableSpec {
   name: string
@@ -619,6 +611,7 @@ export async function createCleanSnapshot(
   stagingDir: string,
   options: {
     browserSettings?: BrowserSettingsSnapshot
+    appVersion?: string
     signal?: AbortSignal
     onProgress?: (percent: number, detail: string) => void
   } = {},
@@ -649,6 +642,8 @@ export async function createCleanSnapshot(
   let inReadTx = false
   try {
     snapshotDb.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=OFF;')
+    // The optional JSON entry carries settings. Keep only the DB schema in the archive.
+    READING_PREFERENCES_MIGRATION.apply(snapshotDb)
 
     // Pin a WAL point-in-time read snapshot across every whitelisted table.
     db.exec('BEGIN DEFERRED')
@@ -764,10 +759,8 @@ export async function createCleanSnapshot(
     for (let i = 0; i < manuscriptList.length; i++) {
       signal?.throwIfAborted()
       const { job, id } = manuscriptList[i]
-      if (!SAFE_PATH_SEGMENT.test(job) || !SAFE_PATH_SEGMENT.test(id) ||
-          job.toLowerCase() === 'index' || id.toLowerCase() === 'index') {
-        throw new AgentProblem(422, '原稿路径标识无效，已拒绝打包。')
-      }
+      const archivePath = `materials/${job}/${id}`
+      classifyAndValidateArchivePath(archivePath)
       const srcPath = resolve(materialsRoot, job, id)
       if (!isInsideDir(materialsRoot, srcPath)) {
         throw new AgentProblem(422, '原稿路径越界，已拒绝打包。')
@@ -775,7 +768,7 @@ export async function createCleanSnapshot(
       const info = await lstat(srcPath).catch(() => {
         throw new AgentProblem(409, '缺少部分书稿文件，无法生成完整备份，请先核对书组材料。')
       })
-      if (info.isSymbolicLink() || !info.isFile()) {
+      if (!info.isFile() || !(await lstat(materialsRoot)).isDirectory() || !(await lstat(dirname(srcPath))).isDirectory()) {
         throw new AgentProblem(422, '原稿文件包含符号链接或非常规文件，已拒绝打包。')
       }
       const dstPath = join(stage, 'materials', job, id)
@@ -783,7 +776,7 @@ export async function createCleanSnapshot(
       await copyFile(srcPath, dstPath)
       copiedManuscriptBytes += info.size
       files.push({
-        archivePath: `materials/${job}/${id}`,
+        archivePath,
         sourcePath: dstPath,
         compression: chooseManuscriptCompression(formatMap, job, id),
       })
@@ -816,7 +809,7 @@ export async function createCleanSnapshot(
       files,
       manifestBase: {
         formatVersion: BACKUP_FORMAT_VERSION,
-        appVersion: BACKUP_APP_VERSION,
+        appVersion: options.appVersion ?? BACKUP_APP_VERSION,
         createdAt: new Date().toISOString(),
         stats,
         hasLegacy,

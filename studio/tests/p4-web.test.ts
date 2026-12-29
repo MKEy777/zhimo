@@ -93,7 +93,7 @@ test('P4 窄屏深度委托、仅一次确认、进度与草稿核验', { timeou
   const temp = await mkdtemp(join(tmpdir(), 'zhimo-p4-web-'))
   const vite = await createServer({ root: studio, configFile: false, plugins: [react()], cacheDir: join(temp, 'vite'),
     optimizeDeps: { include: ['@assistant-ui/react', '@xyflow/react', '@dagrejs/dagre', 'streamdown/core', 'diff'] },
-    server: { host: '127.0.0.1', port: 0, hmr: false } })
+    server: { host: '127.0.0.1', port: 0, hmr: false, watch: null } })
   let browser
   try {
     await vite.listen()
@@ -132,6 +132,7 @@ test('P4 窄屏深度委托、仅一次确认、进度与草稿核验', { timeou
       const json = (data: unknown) => route.fulfill({ json: data })
       const sse = (frames: unknown[]) => route.fulfill({ contentType: 'text/event-stream', body: frames.map(frame => `data: ${JSON.stringify(frame)}\n\n`).join('') })
       if (path === '/api/health') return json({ app: 'zhimo-studio', commissions: true })
+      if (path === '/api/reading-preferences') return json(method === 'PUT' ? request.postDataJSON() : { version: 1 })
       if (path === '/api/model') return json(model)
       if (path === '/api/models') return json({ defaultId: model.id, profiles: [model] })
       if (path === '/api/ocr') return json({ mode: 'off' })

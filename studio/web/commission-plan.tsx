@@ -217,6 +217,10 @@ export function CommissionPlan({ commission, model, busy, failure, onAction, onC
       <button className="quiet" disabled={busy} onClick={() => { setDraft(undefined); setFeedback(''); setReviseVersion(undefined) }}>载入最新计划</button>
     </Trouble>}
     {failure && <Trouble>{failure}</Trouble>}
+    <p className="subtle commission-data-scope">{deep
+      ? '开始研究后，纳入正文范围的原著会分段发送给计划中的模型，用于通读、复读和核验。'
+      : '开始研究后，会向计划中的模型发送研究问题、检索得到的原著片段及写作所需的上下文。'}
+      {' '}确认一次即可在后台继续。</p>
     <div className="commission-actions commission-footer plan-actions">
       <button className="quiet" disabled={busy} onClick={onCancel}>取消委托</button>
       <button className="quiet" disabled={busy} onClick={() => void submit({ action: 'edit' })}>返回编辑材料</button>

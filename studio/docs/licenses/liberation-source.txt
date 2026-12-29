@@ -1,0 +1,12 @@
+PDF.js 随附的 Liberation Sans 字体
+
+PDF.js 6.5.438 的标准字体 README 和四个 TTF 的内部版本记录均指向 Liberation Sans 1.07.4。
+该版本适用 GNU GPL v2 和 Liberation 字体例外，全文见 liberation-sans-LICENSE_LIBERATION.txt。
+
+同一目录包含 liberation-fonts-1.07.4-1-src.tar.xz，来自 Cygwin 的公开源包镜像。
+解开后，内部 liberation-fonts-1.07.4.tar.gz 包含 FontForge 可编辑的 SFD 和构建文件。
+SHA-256 96938a0437a73e215898e0475a0c00ea9e251547f7e69cd76012163bb16c7375
+
+https://raw.githubusercontent.com/mozilla/pdf.js/v6.5.438/external/standard_fonts/README.md
+https://github.com/liberationfonts/liberation-1.7-fonts
+https://gcc.gnu.org/pub/cygwin-archive/20221123/noarch/release/liberation-fonts/liberation-fonts-1.07.4-1-src.tar.xz
