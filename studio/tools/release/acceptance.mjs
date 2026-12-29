@@ -80,7 +80,7 @@ export function fieldTemplate(buildId) {
   }
 }
 
-export async function recordChecks({ root, build, previous, env = process.env, live = false, recheck = false }) {
+export async function recordChecks({ root, build, previous, env = process.env, live = false, recheck = false, includeLive = false }) {
   const { release, buildId } = await verifyArtifacts(build.output)
   assert.equal(release.commit, build.commit)
   const base = join(root, '.runtime', 'p7', 'acceptance')
@@ -90,7 +90,8 @@ export async function recordChecks({ root, build, previous, env = process.env, l
   const report = join(directory, reportFile)
   const record = live ? await json(report) : { buildId, version: release.version, commit: release.commit, checks: {} }
   assert.equal(record.buildId, buildId)
-  const save = () => write(report, record)
+  let pending = Promise.resolve()
+  const save = () => pending = pending.then(() => write(report, record))
   console.log('Acceptance evidence', directory)
   if (!live) {
     await write(join(directory, 'field-template.json'), fieldTemplate(buildId))
@@ -132,8 +133,13 @@ export async function recordChecks({ root, build, previous, env = process.env, l
     console.log('Checking', name)
     let code
     try {
+      const childEnv = { ...envTest, ...extras }
+      if (paidChecks.includes(name)) {
+        delete childEnv.ZHIMO_WEB_LIBRARY
+        delete childEnv.ZHIMO_TEST_GGUF
+      }
       const child = spawn(process.execPath, args, {
-        cwd, windowsHide: true, env: { ...envTest, ...extras }, stdio: ['ignore', out.fd, out.fd],
+        cwd, windowsHide: true, env: childEnv, stdio: ['ignore', out.fd, out.fd],
       })
       const result = await once(child, 'close')
       code = result[0]
@@ -145,7 +151,7 @@ export async function recordChecks({ root, build, previous, env = process.env, l
     console.log(name, checks[name].status, checks[name].ms + ' ms')
     return code === 0
   }
-  if (live) {
+  async function paid() {
     if (release.worktree) throw Error('Paid verification requires a committed candidate')
     for (const name of ['tools/library/live-model.mjs', 'tools/library/p6-smoke.mjs', 'tools/release/onboarding.mjs'])
       assert.equal(await digest(join(root, name)), await digest(join(source, name)), 'Verification tool changed: ' + name)
@@ -155,7 +161,8 @@ export async function recordChecks({ root, build, previous, env = process.env, l
     if (await run('liveResearch', ['tools/release/onboarding.mjs', '--root', app, '--live'], root)) {
       await run('liveAgent', ['tools/library/p6-smoke.mjs', '--live'], root)
     }
-  } else {
+  }
+  async function offline() {
     await run('regression', ['--import', 'tsx', '--test', '--test-concurrency=2', '--test-reporter=spec', 'tests/*.test.ts'])
     await run('portable', ['tools/release/portable.mjs', '--root', app, '--qmd', extension])
     await run('onboarding', ['tools/release/onboarding.mjs', '--root', app])
@@ -168,7 +175,12 @@ export async function recordChecks({ root, build, previous, env = process.env, l
     for (const key of [...localChecks, ...paidChecks]) checks[key] ??= { status: 'pending' }
     await save()
   }
-  const failed = (live ? paidChecks : localChecks).filter(key => checks[key]?.status === 'failed')
+  // Independent disposable copies. Keep model calls sequential and opt-in.
+  if (live) await paid()
+  else if (includeLive) await Promise.all([offline(), paid()])
+  else await offline()
+  const selected = live ? paidChecks : includeLive ? [...localChecks, ...paidChecks] : localChecks
+  const failed = selected.filter(key => checks[key]?.status === 'failed')
   if (failed.length) throw Error('Failed acceptance checks: ' + failed.join(', ') + '. See ' + directory)
 }
 

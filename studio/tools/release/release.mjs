@@ -15,13 +15,15 @@ const p7 = join(root,'.runtime','p7')
 const version = JSON.parse(await readFile(join(root,'package.json'),'utf8')).version
 const { values, positionals } = parseArgs({
   options: {
-    worktree: { type: 'boolean' }, final: { type: 'boolean' }, verify: { type: 'boolean' },
+    worktree: { type: 'boolean' }, final: { type: 'boolean' }, verify: { type: 'boolean' }, live: { type: 'boolean' },
     previous: { type: 'string' }, candidate: { type: 'string' }, evidence: { type: 'string' },
   },
   allowPositionals: true,
 })
 const [option = 'all'] = positionals
 const worktree = values.worktree ?? false
+if (values.live && (worktree || option !== 'rc' || !values.verify || values.final))
+  throw Error('Use --live only with release:rc -- --verify on a committed candidate')
 if (positionals.length > 1 || !['portable','source','qmd','audit','licenses','all','rc'].includes(option)) throw Error('Unexpected release task')
 if (option === 'rc' && !/^\d+\.\d+\.\d+-rc\.[1-9]\d*$/.test(version)) throw Error('Set a release candidate version, such as 1.0.0-rc.2')
 if (process.platform !== 'win32' || process.arch !== 'x64' || process.versions.node.split('.')[0] !== '24')
@@ -96,4 +98,4 @@ await writeManifest(output, release)
 const build = { job, output, ...release }
 if (all) await writeFile(join(p7,worktree?'last-preview.json':'last-build.json'),JSON.stringify(build,null,2)+'\n')
 console.log('Verified',output)
-if (verify) await recordChecks({ root, build, previous: values.previous && resolve(values.previous), env })
+if (verify) await recordChecks({ root, build, previous: values.previous && resolve(values.previous), env, includeLive: values.live })

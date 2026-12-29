@@ -336,12 +336,12 @@ async function modelExercise() {
     ['新对话', '请解释“善假于物”，按我已保存的习惯回答。'],
     ['组合', '请查两本书的原著，做一张对比表并存为普通笔记。同时把选中的两段改得更好懂，保留原著引文，给出改写预览。', { range }],
   ]
-  let threadId
+  let threadId, previousTable, preferenceThread
   const records = []
   const failures = []
   for (const [name, question, options] of cases) {
     if (process.argv.includes('--combo') && name !== '组合') continue
-    if (name === '新对话') threadId = undefined
+    if (name === '新对话') { preferenceThread = threadId; threadId = undefined }
     const response = await call(group + '/agent', { question, threadId, requestId: randomUUID(), intent: 'ask', ...options })
     const events = (await response.text()).split('\n\n').filter(line => line.startsWith('data: ')).map(line => JSON.parse(line.slice(6)))
     const last = events.at(-1)
@@ -353,23 +353,50 @@ async function modelExercise() {
       artifacts: message?.artifacts?.map(a => a.content.kind), actions: message?.actions?.map(a => a.status),
       evidence: message?.evidence?.length, citations: message?.citations?.length, preview: message?.preview?.blocked ?? !!message?.preview,
       previews: events.filter(e => e.type === 'rewrite_preview').map(e => e.preview.blocked ?? 'ready'),
-      tokens: message?.usage, opening: message?.text.slice(0, 90) }
+      tokens: message?.usage }
     records.push(record)
     console.log(JSON.stringify(record))
     if (name === '查证') {
       const { citations } = await api(group)
-      const books = new Set([
-        ...(message?.citations ?? []).map(id => citations[id]?.sourceId),
-        ...(message?.evidence ?? []).map(item => item.target.sourceId),
-      ])
+      const books = new Set()
+      const targets = (message?.citations ?? []).map(id => {
+        const { sourceId, block, offset, quote } = citations[id]
+        return { sourceId, block, from: offset, to: offset + quote.length, text: quote }
+      })
+      for (const { target } of message?.evidence ?? []) if (target.kind === 'source') targets.push(target)
+      for (const target of targets) {
+        const doc = await local('sources/' + encodeURIComponent(target.sourceId) + '?at=' + target.block)
+        const block = doc.blocks[target.block - doc.start]
+        assert.ok(target.text && target.from >= 0 && target.to <= block.text.length &&
+          block.text.slice(target.from, target.to) === target.text, '原文定位错误')
+        books.add(target.sourceId)
+      }
       if (!books.has('learning-xunzi') || !books.has('learning-han')) failures.push('双书出处')
     }
     if (name === '富展示' && (!record.artifacts?.includes('table') ||
         !record.artifacts.some(kind => kind === 'graph' || kind === 'mermaid'))) failures.push('表格和流程图')
-    if (name === '沉淀' && (!message?.actions?.some(a => a.target?.kind === 'note') ||
-        !message.actions.some(a => a.target?.kind === 'concept'))) failures.push('笔记与词卡')
+    if (name === '富展示') previousTable = message?.artifacts?.find(a => a.content.kind === 'table')
+    if (name === '沉淀') {
+      const applied = message?.actions?.filter(a => a.status === 'applied') ?? []
+      const note = applied.find(a => a.target?.kind === 'note')
+      const card = applied.find(a => a.target?.kind === 'concept')
+      if (applied.length !== 2 || !previousTable || !note || !card ||
+          !(await local('annotations/' + note.target.id)).item.artifactIds?.includes(previousTable.id) ||
+          !(await api(group)).concepts.some(c => c.personal && c.id === card.target.conceptId && c.title === '请教'))
+        failures.push('笔记与词卡')
+    }
     if (name === '偏好' && !(await local('preferences')).some(p => p.scope === 'group' && p.enabled)) failures.push('书组偏好')
-    if (name === '新对话' && !/琴/.test(message?.text ?? '')) failures.push('跨会话偏好')
+    if (name === '新对话') {
+      const prefs = (await local('preferences')).filter(p => p.enabled && p.scope === 'group')
+      const db = new DatabaseSync(join(data, 'studio.sqlite3'), { readOnly: true })
+      try {
+        const state = threadHistoryReadOnly(db, threadId)
+        const sent = state.entries.filter(e => e.type === 'message' && e.message.role === 'user')
+          .flatMap(e => e.message.content).map(part => typeof part === 'string' ? part : part.text)
+        if (threadId === preferenceThread || !prefs.length || !prefs.every(p =>
+          sent.some(text => text?.includes(JSON.stringify(p.text))))) failures.push('跨会话偏好')
+      } finally { db.close() }
+    }
     if (name === '组合') {
       const table = message?.artifacts?.find(a => a.content.kind === 'table')
       const saved = message?.actions?.filter(a => a.target?.kind === 'note' && a.status === 'applied') ?? []
@@ -393,8 +420,12 @@ async function modelExercise() {
   }
   console.log('Saved', { notes: (await local('annotations')).total, preferences: (await local('preferences')).length,
     personal: (await api(group)).concepts.filter(c => c.personal).length })
-  assert.equal(records.filter(r => r.error).length, 0)
-  assert.deepEqual(failures, [])
+  return [...failures, ...records.filter(r => r.error).map(r => r.name)]
+}
+
+function threadHistoryReadOnly(db, threadId) {
+  const row = db.prepare('SELECT value FROM agent_pi_session WHERE group_id = ? AND thread_id = ?').get('learning', threadId)
+  return row?.value ? JSON.parse(row.value) : { entries: [] }
 }
 
 // Compare durable content only. Pending previews may expire during restart.
@@ -436,9 +467,11 @@ try {
     if (process.env.ZHIMO_WEB_LIBRARY) await cp(join(process.env.ZHIMO_WEB_LIBRARY, 'legacy.json'), join(data, 'legacy.json'))
   }
   await start()
-  if (live) await modelExercise()
+  let failures = []
+  if (live) failures = await modelExercise()
   else await offline()
   await reopenWithoutCredentials()
+  assert.deepEqual(failures, [])
 } finally {
   await browser?.close()
   await stop()

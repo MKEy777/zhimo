@@ -50,6 +50,33 @@ export function readingTools(bundle: ReadingBundle, directory?: string) {
     })
   }
 
+  // Offer related passages independently of any claims in the generated answer.
+  function crossBookSources(question: string) {
+    if (!/(查证|回查|核对|原句|出处|引文)/u.test(question) || /不要|不必|不用|无需|禁止/u.test(question)) return []
+    const titles = [...question.matchAll(/《([^》]+)》/gu)].map(match => match[1])
+    const books = titles.length ? group.books.filter(book => titles.includes(book.title))
+      : group.books.length === 2 && /两本|双书|两书|双边/u.test(question) ? group.books : []
+    if (books.length < 2 || books.length > 8 || new Set(books.map(book => book.title)).size !== books.length) return []
+    const topic = question.replace(/《[^》]+》|原著|原句|出处|查证|回查|引文/gu, ' ')
+    const terms = new Set([...topic.matchAll(/(?=([\p{L}\p{N}]{2}))/gu)].map(match => match[1]))
+    const score = (text: string) => [...terms].reduce((n, term) => n + Number(text.includes(term)), 0)
+    const weights = new Map<string, number>()
+    for (const concept of group.concepts) {
+      const weight = score([concept.title, ...concept.aliases, concept.definition].join(' '))
+      for (const id of concept.citations) weights.set(id, Math.max(weights.get(id) ?? 0, weight))
+    }
+    return books.flatMap(book => {
+      let best: Citation | undefined
+      let highest = 0
+      for (const cite of anchored.values()) {
+        if (cite.bookId !== book.id) continue
+        const relevance = 2 * score(cite.quote) + (weights.get(cite.id) ?? 0)
+        if (relevance > highest) { highest = relevance; best = cite }
+      }
+      return best ? [best] : []
+    })
+  }
+
   const concepts = defineTool({
     name: 'find_concept', label: '正在查找概念', parameters: querySchema,
     description: '在当前书组按术语、别名、概念 ID 或定义中的关键词查找概念及已核验出处。',
@@ -151,5 +178,5 @@ export function readingTools(bundle: ReadingBundle, directory?: string) {
   })
 
   const tools = group.format === 'report' ? [originals, search, paragraph] : [concepts, originals, search, paragraph]
-  return { tools, refs, offered }
+  return { tools, refs, offered, crossBookSources }
 }

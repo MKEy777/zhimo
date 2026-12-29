@@ -241,6 +241,15 @@ const COMBO_PATTERNS = [
   /(?:跨书|比较[^。！？\n]{0,12}(?:作者|两书|两部|各书|原著)|对比[^。！？\n]{0,12}(?:作者|原著|观点)|核验[^。！？\n]{0,10}原著|全书(?:检索|搜索|查证)|并(?:且)?(?:生成|画|做|整理|保存|记|改写|预览)|然后(?:再)?(?:生成|画|做|整理|保存|记|改写|预览)|顺便|同时(?:给出|生成|保存|记|改写))/u,
 ]
 
+// A complete imperative only. Questions, negations and extra instructions must
+// never trigger an automatic write based on a substring.
+export function previousTableSave(question: string, intents: TurnIntentAnalysis) {
+  const match = /^(?:请)?(?:帮我)?(?:把|将)(?:刚才|刚刚|上一轮|上次|上面)(?:的)?(?:对比表|对照表|表格)(?:保)?存(?:成|为)(?:一条)?(?:普通)?笔记(?:[，,]?(?:再|并|然后)?为[“「"]([^“”「」"\n]{1,60})[”」"](?:新建|创建|添加)(?:一张)?(?:补充|个人)?(?:概念卡|词卡))?[。！!]?$/u.exec(question)
+  if (!match || !intents.allowedChanges.has('create_note') ||
+      (match[1] && !intents.allowedChanges.has('save_concept'))) return
+  return { title: match[1]?.trim() }
+}
+
 export function analyzeTurnIntents(
   request: Pick<AgentRequest, 'question' | 'intent' | 'range' | 'passage' | 'noteIds' | 'artifactIds'>,
 ): TurnIntentAnalysis {

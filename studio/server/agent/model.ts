@@ -231,10 +231,10 @@ export function modelSettings(db: DatabaseSync) {
     return connection(config.endpoint, config.model, signal, config.key, ciphertext, id)
   }
   function active(signal: AbortSignal, chosen?: ModelSelection, override?: string) {
-    const { profile } = selection(chosen)
+    const { profile, value } = selection(chosen)
     const endpoint = endpointOf(profile.baseUrl)
     const keyId = profileKey(endpoint, profile.id)
-    return connection(endpoint, override || profile.model, signal, undefined, credential.get(keyId)?.ciphertext, keyId, profile)
+    return connection(endpoint, override || profile.model, signal, undefined, credential.get(keyId)?.ciphertext, keyId, profile, value.thinking)
   }
 
   return {
@@ -345,8 +345,22 @@ async function probe(model: ModelConnection, message: UserMessage, signal: Abort
   return text
 }
 
+// Runs before request accounting, so the recorded request matches the wire payload.
+export function providerPayload(thinking: ThinkingLevel, research = false): SimpleStreamOptions['onPayload'] {
+  return (payload, model) => {
+    if (model.id !== 'Qwen/Qwen3.5-35B-A3B' || new URL(model.baseUrl).origin !== 'https://api.siliconflow.cn' ||
+        !payload || typeof payload !== 'object') return payload
+    const tools = 'tools' in payload && Array.isArray(payload.tools) && payload.tools.length
+    return {
+      ...payload,
+      ...(thinking === 'off' ? { enable_thinking: false } : {}),
+      ...(research && !tools ? { response_format: { type: 'json_object' } } : {}),
+    }
+  }
+}
+
 async function connection(endpoint: URL, id: string, signal: AbortSignal, draftKey?: string, ciphertext?: unknown,
-  keyId = endpoint.href, profile?: ModelProfile) {
+  keyId = endpoint.href, profile?: ModelProfile, thinking: ThinkingLevel = profile?.defaultThinking ?? 'off') {
   const key = draftKey || (ciphertext instanceof Uint8Array ? await unprotectCredential(ciphertext, keyId, signal) : '')
   signal.throwIfAborted()
   if (!key && !loopback(endpoint)) throw new AgentProblem(409, '请先在模型设置中填写此接口的 API 密钥。')
@@ -365,6 +379,7 @@ async function connection(endpoint: URL, id: string, signal: AbortSignal, draftK
   }
   let status: number | undefined
   const options: SimpleStreamOptions = {
+    onPayload: providerPayload(thinking),
     apiKey: 'zhimo-transport', maxRetries: 0, cacheRetention: 'none',
     fetch: async (input, init) => {
       status = undefined

@@ -8,6 +8,9 @@ import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import Fastify from 'fastify'
 import { registerAgent } from '../server/agent/index.js'
+import { modelSettings, providerPayload } from '../server/agent/model.js'
+import { analyzeTurnIntents, previousTableSave } from '../server/reading-agent/selection.js'
+import { sampleBundle } from '../server/sample.js'
 import type { Workbench } from '../server/contract.js'
 import { validateMermaidSyntax } from '../server/reading-agent/artifacts.js'
 import { verifyCitationInBundle } from '../server/reading-agent/search.js'
@@ -173,6 +176,66 @@ function threadOf(events: AgentEvent[]) {
   assert(start.type === 'start')
   return start.threadId
 }
+
+test('直连仅对目标服务关闭默认思考，仅无工具研究请求使用 JSON 对象模式', async () => {
+  const db = new DatabaseSync(':memory:')
+  try {
+    const settings = modelSettings(db)
+    await settings.save({ baseUrl: 'http://127.0.0.1:8765/v1', model: 'Qwen/Qwen3.5-35B-A3B' })
+    const connection = await settings.active(new AbortController().signal)
+    const model = { ...connection.model, baseUrl: 'https://api.siliconflow.cn/v1' }
+    const research = providerPayload('off', true)!
+    assert.deepEqual(await connection.options.onPayload!({}, model), { enable_thinking: false })
+    assert.deepEqual(await research({}, model), { enable_thinking: false, response_format: { type: 'json_object' } })
+    assert.deepEqual(await research({ tools: [{}] }, model), { tools: [{}], enable_thinking: false })
+    assert.deepEqual(await providerPayload('high')!({ reasoning_effort: 'high' }, model), { reasoning_effort: 'high' })
+    assert.deepEqual(await research({}, connection.model), {})
+    assert.deepEqual(await research({}, { ...model, id: 'other' }), {})
+  } finally { db.close() }
+})
+
+test('双书查证即使只收到普通文本，也提供通过原文定位的相关段落，关闭查阅或错位时不附加', async t => {
+  const app = await setup(t, () => '普通文本')
+  const bundle = app.getBundle('alpha')!
+  const sample = sampleBundle()
+  Object.assign(bundle, sample, { group: { ...sample.group, id: 'alpha' } })
+  const question = '请回查《劝学》和《师说》原著，分别引用原句解释借助外物和从师解惑。'
+  const result = done(await app.ask({ question }))
+  assert.deepEqual(result.evidence?.map(e => e.target.kind === 'source' && e.target.sourceId), ['learning-xunzi', 'learning-han'])
+  for (const { target } of result.evidence!) {
+    assert(target.kind === 'source')
+    assert.equal(bundle.sources.find(s => s.id === target.sourceId)!.blocks[target.block].text.slice(target.from, target.to), target.text)
+    assert.ok(JSON.stringify(app.captured[0].messages).includes(target.text!))
+  }
+  assert.equal(done(await app.ask({ question, context: { ...context, lookup: false } })).evidence, undefined)
+  bundle.group.citations.ask.offset++
+  assert.equal(done(await app.ask({ question })).evidence?.length, 1)
+  assert.equal(done(await app.ask({ question: '请回查《劝学》和《师说》的航天原句。' })).evidence, undefined)
+})
+
+test('明确保存上一轮表格时笔记与词卡共享原表，重复回执不重复写，缺少历史或表格不明确时不写', async t => {
+  const table: Call = ['create_artifact', { title: '对照', kind: 'table', columns: ['标题', '正文'], rows: [['甲', '乙']] }]
+  const app = await setup(t, (_wire, n) => n === 1 ? [table] : n === 3 ? [table, table] : '已展示')
+  const make = () => app.ask({ question: '请创建对照表。' })
+  const first = await make()
+  const origin = done(first).artifacts![0].id
+  const question = '请把刚才的对比表存成普通笔记，再为“请教”新建一张补充概念卡。'
+  const request = { threadId: threadOf(first), requestId: randomUUID(), question }
+  const saved = done(await app.ask(request))
+  assert.equal(saved.actions?.length, 2)
+  assert.deepEqual([...app.changes.values()].map(({ change }) =>
+    [change.kind, 'artifactId' in change && change.artifactId]), [['create_note', origin], ['save_concept', origin]])
+  assert.deepEqual(done(await app.ask(request)).actions, saved.actions)
+  assert.equal(app.captured.length, 2)
+  const more = await make()
+  assert.equal(done(more).artifacts?.length, 2)
+  assert.deepEqual(done(await app.ask({ threadId: threadOf(more), question })).actions, [])
+  assert.deepEqual(done(await app.ask({ question })).actions, [])
+  assert.equal(app.changes.size, 2)
+  for (const text of ['不要' + question, question + '可以吗？', '如何把刚才的表格存成笔记']) {
+    assert.equal(previousTableSave(text, analyzeTurnIntents({ question: text, intent: 'ask' })), undefined)
+  }
+})
 
 test('一个图表用尽修正机会后，另一个类型仍可正常提交', async t => {
   const { ask } = await setup(t, (_wire, round) => {

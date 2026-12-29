@@ -5,6 +5,9 @@ import { SessionManager } from '@earendil-works/pi-coding-agent'
 import type { AgentEvent, Message } from '../../shared/types.js'
 import type { RegisterAgent } from '../contract.js'
 import { GroupMapCache } from '../reading-agent/map.js'
+import { withTransaction } from '../annotations/schema.js'
+import { formatArtifactForConcept } from '../workbench/artifacts.js'
+import { previousTableSave } from '../reading-agent/selection.js'
 import { createReadingSearchEngine } from '../reading-agent/search.js'
 import { analyzeTurnIntents, MAX_SELECTION_PARTS, selectionSnapshot, selectionUnchanged, validateReadingSelection } from '../reading-agent/selection.js'
 import { createPrivacyTracker, resolveTurnNotePermission } from '../reading-agent/privacy.js'
@@ -239,7 +242,8 @@ export const registerAgent: RegisterAgent = async (app, { db, getBundle, dataDir
       const preferenceContext = scopedPreferences?.key
       const legacyLimit = input.context && 'historyTurns' in input.context ? input.context.historyTurns : undefined
       const native = input.threadId ? threads.native(groupId, input.threadId) : undefined
-      const fullHistory = modelHistory(input.threadId ? threads.context(groupId, input.threadId) : { turns: [] }, preferenceContext)
+      const transcript = input.threadId ? threads.context(groupId, input.threadId) : { turns: [] }
+      const fullHistory = modelHistory(transcript, preferenceContext)
       const historicalClient = input.threadId && legacyLimit !== undefined && prefs.memory !== 'off'
       const history = historicalClient ? modelHistory(threads.context(groupId, input.threadId!, legacyLimit), preferenceContext)
         : prefs.memory === 'off' ? { turns: [] } : fullHistory
@@ -260,6 +264,39 @@ export const registerAgent: RegisterAgent = async (app, { db, getBundle, dataDir
       reply.raw.setHeader('Cache-Control', 'no-store, no-transform')
       reply.raw.writeHead(200)
       send({ type: 'start', threadId: thread.id })
+      const save = input.intent === 'ask' && !input.noteIds?.length && !input.artifactIds?.length &&
+        !input.range && !input.passage && previousTableSave(input.question, intents)
+      if (workbench && save) {
+        const previous = history.turns.at(-1)
+        const tables = previous?.assistant.artifacts?.filter(item => item.content.kind === 'table')
+        const table = prefs.lookup && previous && previous.id === transcript.turns.at(-1)?.id && tables?.length === 1 &&
+          threads.canAttachArtifact(groupId, tables[0].id, preferenceContext) && workbench.artifact(groupId, tables[0].id)
+        const replay = workbench.actions(groupId, requestId)
+        const current = thread
+        const saved = withTransaction(db, () => {
+          const actions = [...replay]
+          if (!actions.length && table && table.content.kind === 'table') {
+            actions.push(workbench.change(groupId, requestId + ':1', {
+              kind: 'create_note', body: '', artifactId: table.id,
+            }))
+            if (save.title) actions.push(workbench.change(groupId, requestId + ':2', {
+              kind: 'save_concept', title: save.title, definition: formatArtifactForConcept(currentBundle, table),
+              artifactId: table.id, citations: table.citations,
+            }))
+          }
+          const text = !actions.length ? '未找到上一轮唯一可用的表格。请打开目标表格，选择保存方式。'
+            : replay.length ? '这次请求已有记录，请查看操作回执。'
+            : actions.every(action => action.status === 'applied')
+              ? save.title ? '已将上一轮表格存为普通笔记，并用表格内容建立了补充概念卡。' : '已将上一轮表格存为普通笔记。'
+              : '请查看各项操作回执。'
+          const message: Message = { id: messageId, role: 'assistant', text, actions }
+          threads.finishReceiptOnly(groupId, current.id, current.turnId, message)
+          return message
+        })
+        for (const action of saved.actions ?? []) send({ type: 'action', action })
+        send({ type: 'done', message: saved })
+        return
+      }
       const outcome = await answer({
         bundle: currentBundle, request: input, readingSelection: selection, history, prefs, model, signal, send,
         native: (!fullHistory.isolated || native?.isolated) && native?.preferenceContext === preferenceContext ? native : undefined,

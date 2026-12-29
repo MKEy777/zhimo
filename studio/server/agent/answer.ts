@@ -93,7 +93,12 @@ export async function answer(input: {
     },
   }))
   const selectedCitations = readingSelection.parts.flatMap(({ block }) => block.citations)
-  const references = reading?.refs([...new Set(selectedCitations)]).map(reference => {
+  const related = work && !range && !p6?.intents.explicitRewrite ? reading?.crossBookSources(request.question) ?? [] : []
+  for (const cite of related) work?.addEvidence({ label: '相关原文 · ' + cite.label, target: {
+    kind: 'source', sourceId: cite.sourceId, block: cite.block,
+    from: cite.offset, to: cite.offset + cite.quote.length, text: cite.quote,
+  } })
+  const references = reading?.refs([...new Set([...selectedCitations, ...related.map(cite => cite.id)])]).map(reference => {
     const { bookId, sourceId, block, offset } = bundle.group.citations[reference.citationId]
     return { ...reference, bookId, sourceId, block, offset }
   }) ?? []
@@ -170,6 +175,9 @@ export async function answer(input: {
   }
   const finishTurn = session.agent.finishTurn
   let requestedPreview = false
+  let remindedCharts = false
+  const createCharts = p6?.intents.explicitCharts && tools.some(tool => tool.name === 'create_artifact') &&
+    /(?:创建|生成|制作|做|画|绘制)/u.test(request.question) && !/不要|不必|不用|无需|禁止|如何|怎么/u.test(request.question)
   let requestedCitationRepair = false
   const needsPreview = tools.some(tool => tool.name === 'propose_rewrite')
   const hasDeliverables = p6?.intents.isComplexCombo && (needsPreview || p6.intents.explicitCharts || p6.intents.explicitWrite)
@@ -189,6 +197,19 @@ export async function answer(input: {
     if (repair) {
       requestedCitationRepair = true
       steer('请按 citationIssues 自动修正一次并用 propose_rewrite 重新提交完整改写。保留逐字引文和对应编号，不重复已完成的保存。其余未交付项可同时调用。若仍无法核实，请说明仅供预览。')
+    }
+    if (createCharts && !remindedCharts && turn.message.stopReason === 'stop' &&
+        rounds < budget.rounds - 1 && toolCalls < budget.tools) {
+      const kinds = work?.artifacts.map(a => a.content.kind) ?? []
+      const missing = [
+        /对照表|对比表|表格/u.test(request.question) && !kinds.includes('table') && '表格',
+        /流程图/u.test(request.question) && !kinds.includes('graph') && !kinds.includes('mermaid') && '流程图',
+      ].filter(Boolean)
+      if (missing.length) {
+        remindedCharts = true
+        steer('工作台未收到' + missing.join('、') + '。请用 create_artifact 只提交缺少的对象，不重复保存。材料不足时说明缺口。')
+        return { action: 'continue' }
+      }
     }
     if (needsPreview && !requestedPreview && !work?.getPreview() && turn.message.stopReason === 'stop' &&
         rounds < budget.rounds - 1 && toolCalls < budget.tools) {
