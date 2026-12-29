@@ -75,8 +75,18 @@ async function exercise(mode, browser) {
     await creation.getByRole('button',{name:'配置主模型'}).click()
     const quick = dialog('配置主模型')
     result.model = await configure(quick)
+    const probe = page.waitForResponse(response =>
+      response.url() === origin + '/api/models/test' && response.request().method() === 'POST')
     await button('测试并保存').click()
-    await quick.waitFor({state:'hidden',timeout:90000})
+    const response = await probe
+    if (!response.ok()) {
+      // Only classify errors issued by Studio. Never log the request or credentials.
+      const { error } = await response.json().catch(() => ({}))
+      const reasons = ['限流', '额度不足', '拒绝访问', '未找到', '无法连接', '超时', '暂时不可用', '没有返回完整', '凭据']
+      const reason = reasons.find(label => typeof error === 'string' && error.includes(label))
+      throw Error(`模型测试 HTTP ${response.status()} ${reason ?? '连接测试失败'}`)
+    }
+    await quick.waitFor({state:'hidden',timeout:30000})
     step('configuredMs')
     await expect(creation.getByLabel(/想读懂什么/)).toHaveValue(question)
     const created = page.waitForResponse(r=>r.url()===origin+'/api/commissions' && r.request().method()==='POST')

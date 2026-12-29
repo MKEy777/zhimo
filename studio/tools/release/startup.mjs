@@ -3,7 +3,8 @@ import { readFile, writeFile, readdir } from 'node:fs/promises'
 import { join, relative, dirname } from 'node:path'
 
 // A shared ESM entry reduces small file reads during cold startup.
-// Native modules, SDKs and worker entries still resolve from the normal package tree.
+// Bundle the model SDKs that Pi loads eagerly. Native modules and worker entries
+// still resolve from the normal package tree.
 export async function startup(root) {
   const server = join(root,'build','server')
   const targets = ['fastify','@fastify/static','@earendil-works/pi-coding-agent','@earendil-works/pi-ai',
@@ -32,7 +33,10 @@ export async function startup(root) {
     stdin:{contents,resolveDir:root},absWorkingDir:root,outfile:entry,write:false,platform:'node',
     format:'esm',target:'node24',bundle:true,legalComments:'inline',minifyWhitespace:true,
     banner:{js:"import{createRequire as zmRequire}from'node:module';const require=zmRequire(import.meta.url);"},
-    external:['@napi-rs/*','@aws-sdk/*','@anthropic-ai/*','@google/*','jiti','openai','@mariozechner/clipboard','@silvia-odwyer/photon-node','quickjs-wasi','pino','thread-stream','@fastify/send','fast-json-stringify','ajv','ajv-formats'],
+    external:[
+      '@napi-rs/*', '@aws-sdk/*', 'jiti', '@mariozechner/clipboard', '@silvia-odwyer/photon-node',
+      'quickjs-wasi', 'pino', 'thread-stream', '@fastify/send', 'fast-json-stringify', 'ajv', 'ajv-formats',
+    ],
     plugins:[{name:'package-location',setup(plugin){
       plugin.onLoad({filter:/[\\/]@earendil-works[\\/].*\.js$/}, async ({path})=>{
         const js = await readFile(path,'utf8')
