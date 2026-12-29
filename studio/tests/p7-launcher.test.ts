@@ -490,8 +490,8 @@ test('恢复库健康检查核对资料库后缀，失败时回退待切库状�
     const owner = launch(portable.exe, '--no-browser')
     if (outcome === 'confirmed') {
       await instance(portable, owner)
-      assert.match(await readFile(join(portable.data, 'launcher.log'), 'utf8'), /recovery-ready/)
       await stop(portable, owner, t.signal)
+      assert.match(await readFile(join(portable.data, 'launcher.log'), 'utf8'), /recovery-ready/)
     } else {
       await exits(owner, 1, t.signal)
       await assert.rejects(access(portable.marker), { code: 'ENOENT' })
@@ -521,9 +521,9 @@ test('Windows 启动器在恢复库端口冲突后换端口，核对同一目标
   assert.equal(second.port, state.port)
   assert.equal(more.length, 0)
   await assert.rejects(access(join(portable.program, 'rollbacks.jsonl')), { code: 'ENOENT' })
+  await stop(portable, owner, t.signal)
   const log = await readFile(join(portable.data, 'launcher.log'), 'utf8')
   assert.match(log, /startup-failed-port[\s\S]*recovery-ready/)
-  await stop(portable, owner, t.signal)
 })
 
 async function withStartupWrapper(portable: Fixture) {
