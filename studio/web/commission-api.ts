@@ -1,13 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Commission, CommissionAction } from '../shared/commission'
+import type { ResearchActivity, ResearchCoverage, ResearchMode, ResearchTask, ResearchTaskSummary } from '../shared/research'
 import { api, change, request } from './api'
 
 const path = '/api/commissions'
 export const commissionApi = (id: string) => `${path}/${encodeURIComponent(id)}`
 
-export function createCommission(question: string, title: string) {
-  return change<Commission>(path, 'POST', { title: title.trim() || undefined, question: question.trim() || undefined })
+export function createCommission(question: string, title: string, mode: ResearchMode, fromGroupId?: string) {
+  return change<Commission>(path, 'POST', { title: title.trim() || undefined, question: question.trim() || undefined, mode, fromGroupId })
 }
+
+export async function researchTasks(id: string, limit: number, signal?: AbortSignal): Promise<ResearchTaskSummary> {
+  const result = await api<ResearchTaskSummary | ResearchTask[]>(`${commissionApi(id)}/tasks?view=summary&limit=${limit}`, { signal })
+  if (!Array.isArray(result)) return result
+  // The web assets can be updated while an earlier server finishes a long commission.
+  const counts: ResearchTaskSummary['counts'] = {}
+  for (const { status } of result) counts[status] = (counts[status] ?? 0) + 1
+  const active = result.filter(row => ['running', 'paused', 'failed'].includes(row.status)).slice(0, 5)
+  const parents = Object.fromEntries(result.map(task => [task.id, task.label]))
+  return { total: result.length, counts, active, parents, history: limit ? result.slice(-limit).reverse() : [] }
+}
+export const researchCoverage = (id: string, signal?: AbortSignal) => api<ResearchCoverage>(`${commissionApi(id)}/coverage`, { signal })
+export const researchActivity = (id: string, limit: number, signal?: AbortSignal) =>
+  api<ResearchActivity[]>(`${commissionApi(id)}/activity?limit=${limit}`, { signal })
 
 export function sendCommissionAction(commission: Commission, action: CommissionAction) {
   return change<Commission | { ok: true }>(`${commissionApi(commission.id)}/actions`, 'POST',

@@ -34,7 +34,7 @@ const bundle = z.object({
 })
 
 function requireInvariant(valid: unknown, explanation: string): asserts valid {
-  if (!valid) throw new Error('legacy.json：' + explanation)
+  if (!valid) throw new Error('书组数据：' + explanation)
 }
 
 function index<T extends { id: string }>(items: T[], name: string) {
@@ -47,7 +47,7 @@ export function validateReferences({ group, sources }: ReadingBundle) {
   const books = index(group.books, '书目')
   const originals = index(sources, '原著')
   const terms = index(group.concepts, '词义')
-  index(group.chapters, '篇章')
+  const chapters = index(group.chapters, '篇章')
   for (const source of sources) {
     requireInvariant(books.has(source.bookId), '原著缺少书目 ' + source.id)
   }
@@ -56,23 +56,48 @@ export function validateReferences({ group, sources }: ReadingBundle) {
     const source = originals.get(item.sourceId)
     const text = source?.blocks[item.block]?.text
     requireInvariant(key === item.id && source?.bookId === item.bookId &&
+      Number.isSafeInteger(item.block) && item.block >= 0 &&
+      Number.isSafeInteger(item.offset) && item.offset >= 0 && item.quote.trim() &&
       text?.startsWith(item.quote, item.offset), '引文无法定位 ' + key)
   }
   for (const term of terms.values()) {
     requireInvariant(books.has(term.bookId), '词义缺少书目 ' + term.id)
     for (const link of term.links) {
-      requireInvariant(link.to !== term.id && terms.has(link.to), '词义关系无法定位 ' + term.id)
+      const target = terms.get(link.to)
+      requireInvariant(link.to !== term.id && target, '词义关系无法定位 ' + term.id)
+      // Older libraries have plain edges. New reader edges must let the
+      // reader inspect each side, even when the two authors share a term.
+      if (link.citations !== undefined || group.format === 'reader') {
+        const refs = (link.citations ?? []).map(id => citations.get(id)?.bookId)
+        requireInvariant(refs.includes(term.bookId) && refs.includes(target.bookId) &&
+          refs.every(id => id === term.bookId || id === target.bookId), '词义关系的两侧出处无法定位 ' + term.id)
+      }
     }
     for (const key of term.citations) {
       requireInvariant(citations.get(key)?.bookId === term.bookId, '词义引文无法定位 ' + term.id)
     }
   }
   for (const chapter of group.chapters) {
-    index(chapter.blocks, '段落')
+    const blocks = index(chapter.blocks, '段落')
+    const topics = group.topics?.filter(topic => chapter.id === topic.chapterId)
+    if (topics?.length) {
+      const sections = new Map<string, string>()
+      let heading = ''
+      for (const block of chapter.blocks) {
+        if (block.kind === 'h3') heading = block.id
+        else if ((block.kind === 'p' || block.kind === 'list') && block.citations.length) sections.set(block.id, heading)
+      }
+      for (const topic of topics) {
+        requireInvariant(blocks.get(topic.headingId)?.kind === 'h3' &&
+          new Set(topic.argumentIds).size === topic.argumentIds.length &&
+          topic.argumentIds.every(id => sections.get(id) === topic.headingId), '研究要点无法定位到正文 ' + topic.headingId)
+      }
+    }
     for (const block of chapter.blocks) {
       let end = 0
       for (const term of block.terms) {
-        requireInvariant(term.from >= end && term.to > term.from && term.to <= block.text.length &&
+        requireInvariant(Number.isSafeInteger(term.from) && Number.isSafeInteger(term.to) && term.ids.length &&
+          term.from >= end && term.to > term.from && term.to <= block.text.length &&
           term.ids.every(key => {
             const candidate = terms.get(key)
             return candidate && [candidate.title, ...candidate.aliases].some(name =>
@@ -85,6 +110,7 @@ export function validateReferences({ group, sources }: ReadingBundle) {
       }
     }
   }
+  requireInvariant(group.topics?.every(topic => chapters.has(topic.chapterId)) ?? true, '研究要点缺少对应篇章')
 }
 
 export async function loadLegacy(dataDir: string): Promise<ReadingBundle[]> {

@@ -406,7 +406,7 @@ async function connection(endpoint: URL, id: string, signal: AbortSignal, draftK
     if (status) return new AgentProblem(502, '模型没有返回完整的流式 Chat Completions 答复，请检查模型与接口。')
     return new AgentProblem(502, '无法连接模型服务，请检查接口地址和服务状态。')
   }
-  return { model, options, failure, key }
+  return { model, options, failure, key, httpStatus: () => status }
 }
 
 export { streamSimple }

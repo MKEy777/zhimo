@@ -84,9 +84,12 @@ function Shelf({ groups, loading, error, retry, settings, onAgent, local, commis
           <div className="book-info">
             <div className="book-meta"><span>{group.sample ? '公版试读' : group.format === 'report' ? '研究报告' : '综合读本'}</span><span>{group.books.length} 部原著 <i /> {chapterCount(group)}</span></div>
             <h2>{group.title}</h2>
+            {group.incomplete && <span className="shelf-gap">有缺口 · 草稿可读</span>}
             <div className="book-progress"><div><span>{started ? lastChapter?.title || '已开始阅读' : '未开始'}</span><strong>{progress}%</strong></div>
               <progress max={100} value={progress} aria-label={`${group.title}阅读进度`} /></div>
             <a className="book-read" href={readerHref(group.id)}>{started ? '继续阅读' : group.sample ? '开始试读' : '开始阅读'}<ArrowUpRight size={17} /></a>
+            {commission && <button className="quiet shelf-reresearch" aria-label={`用《${group.title}》的原著新建委托`}
+              onClick={() => commission.start({ fromGroupId: group.id, fromGroupTitle: group.title })}>沿用原著新建委托</button>}
           </div>
         </article>
       })}</div>
@@ -202,7 +205,7 @@ function App() {
           onCommission={commission?.start} onTasks={commission?.tasks} />
       </Suspense>}
     {published.length > 0 && <aside className="commission-notice" aria-label="成书通知"><div role="status">
-      {published.map(item => <div key={item.id}><Check size={17} /><span>《{item.outline?.title || item.title}》{item.format === 'report' ? '已生成' : '已成书'}</span>
+      {published.map(item => <div key={item.id}><Check size={17} /><span>《{item.outline?.title || item.title}》{item.incomplete ? '草稿可读 · 有缺口' : item.format === 'report' ? '已生成' : '已成书'}</span>
         <a className="quiet" href={readerHref(item.id)} onClick={() => setPublished(current => current.filter(task => task.id !== item.id))}>{item.format === 'report' ? '打开报告' : '打开读本'}<ArrowUpRight size={15} /></a></div>)}
     </div><button className="icon-btn" aria-label="关闭成书通知" onClick={() => setPublished([])}><X size={18} /></button></aside>}
     {commissionScreen && <CommissionDialog initial={commissionScreen} library={commissioned} settings={settings} onClose={() => setCommissionScreen(undefined)} />}

@@ -18,6 +18,31 @@ test('sample citations and concept labels reference exact source text', () => {
   }
 })
 
+test('编审改动属于已发布版本，只有读者采纳的改写才提供撤销', async t => {
+  const db = new DatabaseSync(':memory:')
+  const app = Fastify()
+  t.after(async () => { await app.close(); db.close() })
+  const bundle = sampleBundle()
+  bundle.group.format = 'reader'
+  const [opening, , quoted] = bundle.group.chapters[0].blocks
+  opening.edited = true
+  quoted.revised = true
+  const url = '/api/groups/learning'
+  registerReader(app, db, [bundle])
+  const installed = (await app.inject(url)).json().chapters[0].blocks
+  for (const row of [installed[0], installed[2]]) {
+    assert.equal(row.revised, true)
+    assert.equal(row.edited, undefined)
+  }
+  const where = { chapterId: 'borrow', blockId: opening.id }
+  const replacement = '我想先查清楚在哪里弹错了。'
+  const changed = await app.inject({ method: 'POST', url: url + '/replace',
+    payload: { ...where, original: opening.text, replacement } })
+  assert.equal(changed.json().edited, true)
+  const undo = await app.inject({ method: 'POST', url: url + '/undo', payload: { ...where, original: replacement } })
+  assert.deepEqual(undo.json(), installed[0])
+})
+
 test('applying a single revision survives reloading and undo restores the source', async t => {
   const db = new DatabaseSync(':memory:')
   t.after(() => db.close())

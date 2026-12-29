@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import type { CompositionContext, Outline } from '../shared/commission.js'
 import { checkDraft, compose, extract, propose, publish, redact, repair, reportDraft, researchBatch, review } from '../server/composition/index.js'
 import type { Evidence, SectionDraft } from '../server/composition/index.js'
+import { reviewAlternatives } from '../server/composition/verify.js'
 
 const books = [
   { id: '1059ba54-5658-4c4d-846e-1122bdbd08f4', title: '坡上的水', author: '甲' },
@@ -90,6 +91,49 @@ test('拟纲保留真实书号，兼容内嵌双引号、围栏以及简短和�
   await assert.rejects(() => propose(truncated.ctx), /拟纲结果无效/)
   const duplicate = mock(() => ({ ...outline, books: [{ bookId: 'b1', role: '一' }, outline.books[0]] }))
   await assert.rejects(() => propose(duplicate.ctx), /唯一分工/)
+})
+
+test('模型在冒号前重复同一字段名时可就地读取，不能猜补缺失的值或改动正文', async () => {
+  const passage = '这段话同时讨论 "text","text" 和条件。'
+  const raw = JSON.stringify({ paragraphs: [{ kind: 'analysis', text: passage, refs: ['b1-e1'] }] })
+  const fixture = mock(() => raw.replace('"text":', '"text" , "text":'))
+  const draft = await compose(fixture.ctx, outline, evidence, 0, [])
+  assert.equal(draft.paragraphs[0].text, passage)
+  assert.equal(fixture.calls.complete, 1)
+  const missing = mock(() => raw.replace('"text":', '"text","other":'))
+  await assert.rejects(() => compose(missing.ctx, outline, evidence, 0, []), /写作回复/)
+})
+
+test('拟纲区分原稿和抽样，负责人可从授权原稿中补查线索，短稿只展示一遍', async () => {
+  const { ctx } = mock()
+  ctx.sources = structuredClone(sources)
+  ctx.sources[0].blocks = [{ text: '🌧'.repeat(1800) + '测量的时机由渗水速度决定。' }]
+  ctx.complete = async (_system, prompt, _id, tools) => {
+    const input = JSON.parse(prompt)
+    assert.equal(input.books[0].sampled, true)
+    assert.equal(input.books[0].totalCharacters, ctx.sources[0].blocks[0].text.length)
+    assert.equal(input.books[1].sampled, false)
+    assert.equal(input.books[1].samples.length, 2)
+    assert.deepEqual(tools?.map(tool => tool.name), ['preview_book'])
+    const read = (bookId: string) => tools![0].execute('preview', { bookId, query: '渗水速度' },
+      undefined, undefined, undefined as never)
+    const result = JSON.stringify((await read('b1')).content)
+    assert.match(result, /时机由渗水速度决定/)
+    assert.doesNotMatch(result, /[\ud800-\udfff]/u)
+    for (const other of ['b2', 'b99', books[0].id]) assert.doesNotMatch(JSON.stringify(await read(other)), /渗水速度/)
+    return JSON.stringify(outline)
+  }
+  assert.equal((await propose(ctx)).books.length, 2)
+})
+
+test('单条引文接受单数 ref 和字符串 refs，冲突编号不猜测，不让模型重抄原文', async () => {
+  for (const fields of [{ ref: 'b1-e1' }, { refs: 'b1-e1' }, { refs: ['b1-e1'] }]) {
+    const fixture = mock(() => ({ paragraphs: [{ kind: 'quote', text: '', ...fields }] }))
+    const draft = await compose(fixture.ctx, outline, evidence, 0, [])
+    assert.deepEqual(draft.paragraphs[0], { kind: 'quote', text: quoteA, refs: ['b1-e1'], id: 'p1' })
+  }
+  const conflict = mock(() => ({ paragraphs: [{ kind: 'quote', ref: 'b2-e1', refs: ['b1-e1'] }] }))
+  await assert.rejects(() => compose(conflict.ctx, outline, evidence, 0, []), /写作回复/)
 })
 
 test('提取过滤伪造、重复、错误偏移及未展示的证据，保留真正的 UTF-16 页内位置', async () => {
@@ -224,6 +268,105 @@ test('修订只按段落提交，直接核对新正文与原著，假引文、�
   const small = mock()
   small.ctx.maxInputChars = 100
   await assert.rejects(() => repair(small.ctx, outline, evidence, 0, outResult, gaps), /待修补.*预算/)
+})
+
+test('存疑转述须另行审校，只能沿用本节同书出处，拒绝跨书、假编号或重复决定', async () => {
+  const ctx = mock(() => chapter(2)).ctx
+  const materials = structuredClone(evidence)
+  const anchor = { ...materials[0].citations[0], id: 'b1-e2', quote: '先画水线' }
+  materials[0].citations.push(anchor, { ...anchor, id: 'b1-e3' })
+  const draft = await compose(ctx, outline, materials, 2, [])
+  draft.paragraphs[1].refs = [anchor.id]
+  draft.paragraphs[1].text = anchor.quote
+  const gaps = ['[p3:support] 解释什么时候开始比较。']
+  const edit = '甲提出“先标好高度”，等渗水停止后再比较。'
+  ctx.complete = mock(() => ({ patches: [{ id: 'p3', paragraph: { kind: 'source', text: edit, refs: ['b1-e1'] } }] })).ctx.complete
+  const proposed = await repair(ctx, outline, materials, 2, draft, gaps)
+  assert.deepEqual(proposed.paragraphs, draft.paragraphs)
+  assert.deepEqual(proposed.pending, gaps)
+  const decision = async (approved: unknown[]) => {
+    ctx.complete = mock(input => {
+      assert.deepEqual(input.proposals.map((p: {phrases: string[]}) => p.phrases), [['先标好高度']])
+      assert(!input.passages.some((p: {ref: string}) => p.ref === 'b1-e3'))
+      return { approved }
+    }).ctx.complete
+    return reviewAlternatives(ctx, outline, materials, JSON.parse(JSON.stringify(proposed)))
+  }
+  const valid = { id: 'p3', refs: ['b1-e1', 'b1-e2'], text: '审校不能嵌入新正文' }
+  for (const bad of [[], [valid, valid], ['p3'], [{ ...valid, id: 'p1' }], ...['b2-e1', 'b1-e3', 'missing'].map(ref =>
+    [{ ...valid, refs: ['b1-e1', ref] }]), [{ ...valid, refs: ['b1-e2'] }]]) {
+    const refused = await decision(bad)
+    assert.deepEqual(refused.pending, gaps)
+    assert.deepEqual(refused.paragraphs, draft.paragraphs)
+  }
+  const reviewed = await decision([valid])
+  assert.equal(reviewed.paragraphs[2].text, '甲提出先标好高度，等渗水停止后再比较。')
+  assert.deepEqual(reviewed.paragraphs[2].refs, valid.refs)
+  assert.deepEqual(checkDraft(ctx, outline, materials, 2, reviewed), [])
+})
+
+test('编辑引用同段紧邻的原句时补足精确跳转，重复、远处或其他书的字句不能猜位置', async () => {
+  const ctx = mock(input => chapter(input.section)).ctx
+  ctx.sources = structuredClone(sources)
+  const text = '测量前先擦干容器。'
+  const block = ctx.sources[0].blocks[1]
+  block.text += text
+  const drafts = await Promise.all([0, 1, 2].map(index => compose(ctx, outline, evidence, index, [])))
+  const gaps = ['[p3:support] 解释测量前的准备。']
+  const editor = mock(() => ({ patches: [{ id: 'p3', paragraph: {
+    kind: 'source', text: '甲写到“测量前先擦干容器”，还要求等渗水停止后再比较。', refs: ['b1-e1'],
+  } }] }))
+  ctx.complete = editor.ctx.complete
+  const revised = () => repair(ctx, outline, evidence, 0, drafts[0], gaps)
+  const updated = await revised()
+  assert.deepEqual(checkDraft(ctx, outline, evidence, 0, updated), [])
+  const { group } = publish(ctx, outline, evidence, [updated, ...drafts.slice(1)])
+  const added = group.citations[group.chapters[0].blocks[2].citations[1]]
+  assert.equal(added.quote, text.slice(0, -1))
+  assert.equal(added.offset, block.text.indexOf(text))
+  assert.equal(added.sourceId, sources[0].id)
+  assert.ok(group.chapters.at(-1)!.blocks.some(p => p.citations.includes(added.id)))
+  const original = sources[0].blocks[1].text
+  ctx.sources[1].blocks[1].text += text
+  for (const extra of [text + text, '远'.repeat(200) + text, '']) {
+    block.text = original + extra
+    assert.deepEqual((await revised()).pending, gaps)
+  }
+})
+
+test('简体抄录只能回填本条出处附近唯一对应的繁体原句，保留原标点、原文和 UTF-16 落点', async () => {
+  const ctx = mock(input => chapter(input.section)).ctx
+  ctx.sources = structuredClone(sources)
+  const block = ctx.sources[0].blocks[1]
+  const initial = block.text
+  const printed = '時觀而弗語，存其心也'
+  const transcribed = '时观而弗语，存其心也'
+  block.text += '𠮷' + printed + '。'
+  const drafts = await Promise.all([0, 1, 2].map(index => compose(ctx, outline, evidence, index, [])))
+  const gaps = ['[p3:support] 对照原著后改写。']
+  const revised = (phrase: string) => {
+    ctx.complete = mock(() => ({ patches: [{ id: 'p3', paragraph: {
+      kind: 'analysis', text: '原书提到“' + phrase + '”，还须考虑上下文。', refs: ['b1-e1'],
+    } }] })).ctx.complete
+    return repair(ctx, outline, evidence, 0, drafts[0], gaps)
+  }
+  const updated = await revised(transcribed)
+  assert.deepEqual(checkDraft(ctx, outline, evidence, 0, updated), [])
+  const { group } = publish(ctx, outline, evidence, [updated, ...drafts.slice(1)])
+  const paragraph = group.chapters[0].blocks[2]
+  assert.ok(paragraph.text.includes('“' + printed + '”'))
+  const citation = group.citations[paragraph.citations[1]]
+  assert.equal(citation.quote, printed)
+  assert.equal(citation.offset, initial.length + 2)
+  assert.equal(block.text, initial + '𠮷' + printed + '。')
+  for (const changed of ['时观而弗问，存其心也', '时观而弗语。存其心也', '时观']) {
+    assert.deepEqual((await revised(changed)).pending, gaps)
+  }
+  ctx.sources[1].blocks[1].text += printed
+  for (const extra of [printed + printed, '远'.repeat(200) + printed, '']) {
+    block.text = initial + extra
+    assert.deepEqual((await revised(transcribed)).pending, gaps)
+  }
 })
 
 test('无法核验时明示缺口，撤下存疑断言和引用，保留可读正文', async () => {

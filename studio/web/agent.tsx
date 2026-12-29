@@ -11,7 +11,7 @@ import { answerStyles, SettingsButton } from './settings'
 import { Markdown } from './markdown'
 import { thinkingLabels } from './model-profiles'
 import { ModelPicker } from './model-picker'
-import { ACCEPT_BOOKS, allowBookDrop, filesFromDrop, type CommissionSeed } from './commission-files'
+import { ACCEPT_BOOKS, allowBookDrop, filesFromDrop, preferredResearchMode, requestsBookResearch, type CommissionSeed } from './commission-files'
 
 const Compare = lazy(() => import('./compare'))
 const Transcript = lazy(() => import('./transcript'))
@@ -25,7 +25,7 @@ const fromMessages = (messages: Message[]): Turn[] => {
   })
 }
 
-export function useAgent(groupId: string, prefs?: AgentPreferences, catalog?: ModelCatalog) {
+export function useAgent(groupId: string, prefs?: AgentPreferences, catalog?: ModelCatalog, researchEnabled = false) {
   const [draft, setDraft] = useState('')
   const [attachments, setAttachments] = useState<File[]>([])
   const [passage, setPassage] = useState<Passage>()
@@ -103,7 +103,10 @@ export function useAgent(groupId: string, prefs?: AgentPreferences, catalog?: Mo
     const controller = new AbortController()
     const signal = lifecycle.current?.signal
     pending.current = controller
-    const input: AgentRequest = { question: question || '请把选中的文字改写得更清楚。', intent, chapterId: passage?.chapterId || chapterId, passage, threadId, context, selection }
+    const input: AgentRequest = {
+      question: question || '请把选中的文字改写得更清楚。', intent, chapterId: passage?.chapterId || chapterId,
+      passage, threadId, context, selection, ...(researchEnabled && intent === 'ask' && !passage && context.lookup ? { research: true } : {}),
+    }
     const user: Message = { id: crypto.randomUUID(), role: 'user', text: input.question, passage }
     const answer = crypto.randomUUID()
     let started = false
@@ -287,13 +290,30 @@ export function AgentPanel({ kind, group, model, modelError, state, chapterId, o
   const [picked, pick] = useState<string>()
   const latest = state.turns.findLast(turn => turn.message.role === 'assistant' && !turn.pending && (turn.message.replacement || turn.message.citations?.length))
   const view = state.turns.find(turn => turn.message.id === picked) || latest
+  const researchRequest = Boolean(onCommission && state.intent === 'ask' && !state.passage && requestsBookResearch(state.draft))
+  const opensCommission = Boolean(onCommission && (attachments.length || researchRequest))
+  function openCommission(reuse: boolean) {
+    const draft = state.draft
+    const files = reuse ? undefined : attachments
+    onCommission?.({
+      question: draft.trim(), files, selection: state.selection, mode: preferredResearchMode(draft),
+      ...(reuse ? { fromGroupId: group.id, fromGroupTitle: group.title } : {}),
+      onCreated: () => {
+        if (files?.length) setAttachments(current => current.filter(file => !files.includes(file)))
+        state.setDraft(current => current === draft ? '' : current)
+      },
+    })
+  }
+  function proposeResearch(proposal: NonNullable<Message['research']>) {
+    onCommission?.({
+      ...proposal, selection: state.selection, fromGroupId: group.id, fromGroupTitle: group.title,
+    })
+  }
   function submit(event: FormEvent) {
     event.preventDefault()
     if (locked) return
-    if (onCommission && attachments.length) {
-      onCommission({ question: state.draft.trim(), files: attachments, selection: state.selection })
-      setAttachments([])
-      state.setDraft('')
+    if (opensCommission) {
+      openCommission(!attachments.length)
       return
     }
     if (ready) void state.send(chapterId)
@@ -325,7 +345,9 @@ export function AgentPanel({ kind, group, model, modelError, state, chapterId, o
             <p>{ready ? '可以直接问，也可以先从正文划选一段。' : '读本、概念与引文现在就能打开。使用问答或改写时，再配置你的主模型。'}</p>
             {!ready && <button className="outline" onClick={onSettings}><Settings2 size={16} />配置主模型</button>}
           </div>}>
-          {turn => <article className={`turn ${turn.message.role}`} key={turn.message.id}>
+          {turn => {
+            const proposal = turn.message.role === 'assistant' ? turn.message.research : undefined
+            return <article className={`turn ${turn.message.role}`} key={turn.message.id}>
             <div className="turn-label">{turn.message.role === 'user' ? '你' : '知墨 Agent'}</div>
             {turn.message.role === 'user' && turn.message.passage && <button className="message-passage" onClick={() => { if (turn.message.passage) onRead(turn.message.passage) }}><BookOpen size={14} /><span>{turn.message.passage.text}</span></button>}
             {turn.steps?.length ? <details className="agent-steps" open={turn.pending || undefined}><summary>查阅步骤 <ChevronDown size={14} /></summary><ul>{turn.steps.map((step, index) => <li key={index}>{step}</li>)}</ul></details> : null}
@@ -333,10 +355,17 @@ export function AgentPanel({ kind, group, model, modelError, state, chapterId, o
             {turn.pending && <p className="subtle waiting" role="status">{turn.message.text ? '正在回复…' : '正在查阅读本…'}</p>}
             {turn.stopped && <p className="subtle" role="status">已停止回复</p>}
             {Boolean(turn.message.citations?.length) && <div className="answer-refs"><CitationLinks ids={turn.message.citations || []} group={group} onSource={onSource} /></div>}
+            {onCommission && proposal?.question.trim() && (proposal.mode === 'deep' || proposal.mode === 'light') &&
+              <div className="agent-proposal">
+                <p>{proposal.question}</p>
+                <button className="outline" disabled={locked} onClick={() => proposeResearch(proposal)}>
+                  <BookOpen size={15} />用这组原著拟定{proposal.mode === 'deep' ? '重度' : '轻量'}研究计划
+                </button>
+              </div>}
             {!workspace && renderCompare(turn)}
             {workspace && Boolean(turn.message.replacement || turn.message.citations?.length) && <button className="quiet" onClick={() => { pick(turn.message.id); document.getElementById('agent-material')?.focus({ preventScroll: false }) }}>查看此回复的读本材料</button>}
             {turn.message.usage !== undefined && <small className="usage">{turn.message.usage.toLocaleString('zh-CN')} tokens</small>}
-          </article>}
+          </article>}}
           </Transcript>
         </Suspense>
         <form className="composer" onSubmit={submit} onDragOver={onCommission ? allowBookDrop : undefined} onDrop={onCommission ? event => {
@@ -348,10 +377,11 @@ export function AgentPanel({ kind, group, model, modelError, state, chapterId, o
             setAttachments(current => [...current, ...files])
             event.currentTarget.value = ''
           }} />}
-          {attachments.length > 0 && <div className="agent-attachments"><p className="subtle">附件将另开委托。当前读本、选区和会话保留在这里。</p>
+          {attachments.length > 0 && <div className="agent-attachments"><p className="subtle">这些原著将用于新委托。发送后可选择研究方式。</p>
             <ul>{attachments.map((file, index) => <li key={index}><span>{file.name}</span><button type="button" className="icon-btn small"
               aria-label={`移除附件 ${file.name}`} onClick={() => setAttachments(current => current.filter((_, at) => at !== index))}><X size={14} /></button></li>)}</ul>
           </div>}
+          {researchRequest && !attachments.length && <p className="subtle agent-attachments" role="status">发送后将打开新委托，沿用当前书组的原著。</p>}
           {state.passage && <div className="draft-passage"><BookOpen size={15} /><button type="button" className="quiet" onClick={() => { if (state.passage) onRead(state.passage) }} title={state.passage.text}>{state.passage.text}</button>
             <button type="button" className="icon-btn small" aria-label="移除选区" onClick={() => state.attach()}><X size={16} /></button></div>}
           {state.passage && <div className="segmented intent" aria-label="选段操作"><button type="button" aria-pressed={state.intent === 'ask'} onClick={() => state.setIntent('ask')}>问这段</button><button type="button" aria-pressed={state.intent === 'rewrite'} onClick={() => state.setIntent('rewrite')}>改写选段</button></div>}
@@ -376,9 +406,11 @@ export function AgentPanel({ kind, group, model, modelError, state, chapterId, o
                 style={{ '--context-percent': `${fraction}%` } as React.CSSProperties} aria-hidden="true" /> : '本次上下文'}
             </button>}
             {state.sending ? <button className="send-btn stop-btn" type="button" aria-label="停止回复" onClick={state.cancel}><CircleStop size={19} /></button>
-              : <button className="send-btn" type="submit" aria-label={attachments.length ? '另开委托' : '发送消息'}
-                disabled={locked || (!attachments.length && (!ready || !state.prefs || (!state.draft.trim() && state.intent !== 'rewrite')))}><ArrowUp size={20} /></button>}
+              : <button className="send-btn" type="submit" aria-label={opensCommission ? '另开委托' : '发送消息'}
+                disabled={locked || (!opensCommission && (!ready || !state.prefs || (!state.draft.trim() && state.intent !== 'rewrite')))}><ArrowUp size={20} /></button>}
           </div>
+          {onCommission && !attachments.length && <button type="button" className="quiet agent-research" disabled={locked}
+            onClick={() => openCommission(true)}><BookOpen size={15} />研究本书组</button>}
         </form>
         {pickerOpen && <ModelPicker catalog={state.catalog} selection={state.selection} title="会话模型" applyLabel="应用到当前会话"
           note="继续发送消息时，默认会把此会话的上下文交给所选服务。"

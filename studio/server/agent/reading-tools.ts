@@ -1,6 +1,9 @@
 import { obj, str } from '@earendil-works/pi-schema'
+import { join } from 'node:path'
 import { defineTool, type AgentToolResult } from '@earendil-works/pi-coding-agent'
 import type { Citation, ReadingBundle } from '../../shared/types.js'
+import { EvidenceIndex } from '../commission/search.js'
+import { digest } from '../commission/store.js'
 
 const querySchema = obj({ query: str({ minLength: 1, maxLength: 160 }) })
 const addressSchema = obj({
@@ -16,11 +19,21 @@ const snippet = (text: string, index = 0, size = 650) => {
   return (start > 0 ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '')
 }
 
-export function readingTools(bundle: ReadingBundle) {
+export function readingTools(bundle: ReadingBundle, directory?: string) {
   const { group } = bundle
   const sources = new Map(bundle.sources.map(source => [source.id, source]))
   const anchored = new Map<string, Citation>()
   const offered = new Set<string>()
+  const searchRoot = directory && (/^[a-f0-9-]{36}$/i.test(group.id)
+    ? join(directory, 'materials', group.id, 'index')
+    : join(directory, 'library-index', digest(group.id).slice(0, 24)))
+  async function retrieve<T>(layer: 'concepts' | 'reader' | 'source', query: string, rows: T[],
+    describe: (row: T) => string, signal?: AbortSignal) {
+    if (!searchRoot || !rows.length) return []
+    const index = new EvidenceIndex(searchRoot, { id: group.id, blocks: rows.map(row => ({ text: describe(row) })) }, layer)
+    const hits = await index.search(query, 6, signal ?? new AbortController().signal)
+    return hits.map(index => rows[index])
+  }
   for (const citation of Object.values(group.citations)) {
     const source = sources.get(citation.sourceId)
     const block = source?.blocks[citation.block]
@@ -50,6 +63,11 @@ export function readingTools(bundle: ReadingBundle) {
           Number(concept.definition.toLowerCase().includes(term))
         return score ? [{ score, concept }] : []
       }).sort((a, b) => b.score - a.score)
+      if (!matches.length) {
+        const related = await retrieve('concepts', term, group.concepts,
+          concept => [concept.title, ...concept.aliases, concept.definition, concept.example, concept.distinction].filter(Boolean).join(' '), signal)
+        for (const concept of related) matches.push({ score: 0, concept })
+      }
       return result(matches.slice(0, 4).map(({ concept }) => ({
         id: concept.id, title: concept.title, bookId: concept.bookId,
         definition: snippet(concept.definition), example: concept.example && snippet(concept.example),
@@ -66,9 +84,16 @@ export function readingTools(bundle: ReadingBundle) {
       const term = query.trim()
       if (!term) return result([])
       const lower = term.toLowerCase()
-      const matches = anchored.has(term) ? [term] : [...anchored.values()]
+      let matches = anchored.has(term) ? [term] : [...anchored.values()]
         .filter(citation => citation.quote.toLowerCase().includes(lower) || citation.label.toLowerCase().includes(lower))
         .slice(0, 4).map(citation => citation.id)
+      if (!matches.length) {
+        const related = await retrieve('source', term, [...anchored.values()], cite => {
+          const block = sources.get(cite.sourceId)!.blocks[cite.block]
+          return cite.label + ' ' + snippet(block.text, cite.offset, 420)
+        }, signal)
+        matches = related.map(cite => cite.id).slice(0, 4)
+      }
       return result(refs(matches).map(reference => {
         const citation = anchored.get(reference.citationId)!
         const source = sources.get(citation.sourceId)!
@@ -99,7 +124,13 @@ export function readingTools(bundle: ReadingBundle) {
           if (hits.length === 6) return result(hits)
         }
       }
-      return result(hits)
+      if (hits.length) return result(hits)
+      const paragraphs = group.chapters.flatMap(chapter => chapter.blocks.map(block => ({ chapter, block })))
+      const related = await retrieve('reader', term, paragraphs, row => row.chapter.title + ' ' + row.block.text, signal)
+      return result(related.map(({ chapter, block }) => ({
+        chapterId: chapter.id, chapterTitle: chapter.title, blockId: block.id,
+        text: snippet(block.text), references: refs(block.citations),
+      })))
     },
   })
 

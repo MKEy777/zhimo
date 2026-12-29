@@ -1,5 +1,6 @@
 import type { Book, ModelSelection, ReadingBundle, SourceDocument } from './types.js'
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
+import type { ResearchMode, SkillInfo } from './research.js'
 
 export function manuscriptLimitMiB(format: string) {
   return format === 'pdf' ? 512 : format === 'epub' ? 256 : 32
@@ -44,17 +45,31 @@ export function selectedOcrPages(book: Material) {
   }
   return pages
 }
+export interface BookAssignment {
+  /** The primary file supplies the logical book ID. Other files keep their own source IDs. */
+  bookId: string
+  role: string
+  title?: string
+  author?: string
+  sourceIds?: string[]
+  auxiliaryIds?: string[]
+  scope?: 'full' | 'excerpt' | 'unknown'
+}
 export interface Outline {
   title: string
   question: string
-  books: { bookId: string; role: string }[]
-  sections: { title: string; question: string }[]
+  books: BookAssignment[]
+  sections: { title: string; question: string; bookIds?: string[] }[]
 }
 export type CommissionStage = 'inspect' | 'ocr' | 'outline' | 'evidence' | 'write' | 'link' | 'verify' | 'publish'
 export type CommissionStatus = 'draft' | 'preparing' | 'needs_material' | 'needs_confirmation' | 'running' | 'paused' | 'needs_review' | 'published' | 'cancelled'
 export interface Commission {
   id: string
-  format?: 'report'
+  mode?: ResearchMode
+  format?: 'report' | 'reader'
+  skill?: SkillInfo
+  incomplete?: boolean
+  gaps?: string[]
   title: string
   revision: number
   status: CommissionStatus
@@ -82,8 +97,9 @@ export type CommissionAction =
   | { action: 'rename'; title: string }
   | { action: 'remove' | 'retryBook'; bookId: string }
   | { action: 'decide'; bookId: string; issueId: string; decision: 'ocr' | 'skip' | 'keep' }
-  | { action: 'outline'; question: string; selection?: ModelSelection }
+  | { action: 'outline'; question: string; selection?: ModelSelection; mode?: ResearchMode }
   | { action: 'revise'; feedback: string; question?: string }
+  | { action: 'updatePlan'; outlineVersion: string; outline: Outline }
   | { action: 'confirm'; outlineVersion: string }
   | { action: 'pause' | 'resume' | 'cancel' | 'accept' | 'retry' | 'edit' | 'discard' }
 export type MaterialPreview = { start: number; total: number; blocks: SourceBlock[] }

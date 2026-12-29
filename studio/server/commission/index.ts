@@ -9,10 +9,13 @@ import { modelSettings } from '../agent/model.js'
 import { renderPage } from '../ingest/index.js'
 import { loadLegacy } from '../library/index.js'
 import { sampleBundle } from '../sample.js'
+import { getCoverage, initRuntime, listActivity, listTasks, taskSummary } from '../runtime/index.js'
+import { initSkills, loadResearchSkill } from '../skills.js'
 import type { registerReader } from '../reader.js'
 import { actionInput, changeJob, createInput, title } from './actions.js'
 import { bookPath, materialOf, upload } from './materials.js'
 import { Runner } from './runner.js'
+import { reuseOriginals } from './reuse.js'
 import { view, type Store } from './store.js'
 
 interface CommissionOptions {
@@ -24,6 +27,7 @@ type Scope = { id: string }
 type BookScope = Scope & { bookId: string }
 const base = '/api/commissions'
 const item = base + '/:id'
+const historyQuery = z.object({ view: z.literal('summary').optional(), limit: z.coerce.number().int().nonnegative().optional() })
 
 function materialsPath(directory: string, id: string) {
   const root = resolve(directory, 'materials')
@@ -42,6 +46,8 @@ function input<T>(schema: z.ZodType<T>, body: unknown) {
 
 export async function registerCommissions(app: FastifyInstance, { store, directory, reader }: CommissionOptions) {
   const { db } = store
+  initRuntime(store)
+  initSkills(db)
   const settings = modelSettings(db)
   const listeners = new Map<ServerResponse, string>()
   const summaries = () => store.list().map(view)
@@ -69,6 +75,7 @@ export async function registerCommissions(app: FastifyInstance, { store, directo
     const status = error instanceof Error && 'statusCode' in error ? Number(error.statusCode) : 500
     return reply.code(status >= 400 && status < 500 ? status : 500).send({ error: '处理委托时出现问题，请检查文件或重试。' })
   })
+  app.get('/api/skills', async () => [loadResearchSkill('light').info, loadResearchSkill('deep').info])
   app.get(base, async () => summaries())
   app.get(base + '/events', async (_request, reply) => {
     reply.hijack()
@@ -85,9 +92,21 @@ export async function registerCommissions(app: FastifyInstance, { store, directo
     reply.raw.on('close', () => listeners.delete(reply.raw))
   })
   app.get<{ Params: Scope }>(item, async request => view(store.get(request.params.id)))
+  app.get<{ Params: Scope }>(item + '/tasks', async request => {
+    const job = store.get(request.params.id)
+    const query = input(historyQuery, request.query)
+    return query.view === 'summary' ? taskSummary(store, job, query.limit ?? 0) : listTasks(store, job)
+  })
+  app.get<{ Params: Scope }>(item + '/activity', async request =>
+    listActivity(store, store.get(request.params.id), input(historyQuery, request.query).limit))
+  app.get<{ Params: Scope }>(item + '/coverage', async request => getCoverage(store, store.get(request.params.id)))
   app.post(base, async request => {
-    const { title, question } = input(createInput, request.body)
-    const job = store.create(title || '新读本', question || '')
+    const { title, question = '', mode = 'light', fromGroupId } = input(createInput, request.body)
+    const original = fromGroupId && reader(fromGroupId)
+    if (fromGroupId && !original) throw new AgentProblem(404, '原书组已不在书架上。')
+    const job = original
+      ? await reuseOriginals(store, directory, original, title || original.group.title, question, mode)
+      : store.create(title || '新读本', question, mode)
     notify()
     return view(job)
   })
@@ -147,7 +166,7 @@ export async function registerCommissions(app: FastifyInstance, { store, directo
     const data = input(z.object({ title }), request.body)
     const rename = () => db.prepare('INSERT INTO shelf_setting(id,title) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title')
       .run(bundle.group.id, data.title)
-    if (bundle.group.light && db.prepare('SELECT 1 FROM publication WHERE job=?').get(bundle.group.id)) {
+    if (db.prepare('SELECT 1 FROM publication WHERE job=?').get(bundle.group.id)) {
       const job = store.get(bundle.group.id)
       job.title = data.title
       store.save(job, rename)

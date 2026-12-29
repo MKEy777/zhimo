@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { defineTool, type ToolDefinition } from '@earendil-works/pi-coding-agent'
+import { obj, oneOf, str } from '@earendil-works/pi-schema'
 import type { AssistantMessage } from '@earendil-works/pi-ai'
 import type { AgentEvent, AgentPreferences, AgentRequest, Chapter, Message, ModelSelection, Paragraph, ReadingBundle } from '../../shared/types.js'
 import type { Conversation } from './history.js'
@@ -67,8 +69,24 @@ export async function answer(input: {
 }): Promise<{ message: Message; native: NativeState }> {
   const { bundle, request, chapter, block, prefs, model, signal, send } = input
   const rewrite = request.intent === 'rewrite'
-  const reading = prefs.lookup ? readingTools(bundle) : undefined
-  const tools = reading?.tools ?? []
+  const reading = prefs.lookup ? readingTools(bundle, input.directory) : undefined
+  const tools: ToolDefinition[] = reading?.tools ?? []
+  const canPropose = reading && request.research && !rewrite && !request.passage
+  let proposal: Message['research']
+  if (canPropose) tools.push(defineTool({
+    name: 'propose_research', label: '正在整理研究主题',
+    description: '用户明确希望用本组原著另写研究报告或系统读本时给出可编辑的委托提案。普通精读问答直接回答。light 产出简明报告，deep 全文通读后生成系统读本。',
+    parameters: obj({ mode: oneOf(['light', 'deep']), question: str({ minLength: 1, maxLength: 3000 }) }),
+    async execute(_id, { mode, question }, signal) {
+      signal?.throwIfAborted()
+      const topic = hideCredential(question.trim(), model.key)
+      if (topic && !proposal) proposal = { mode, question: topic }
+      return {
+        content: [{ type: 'text', text: proposal ? '已准备提案。用户可从本消息打开新委托，查看并确认计划后开始。' : '请提供研究主题。' }],
+        details: undefined,
+      }
+    },
+  }))
   const references = reading?.refs(block?.citations ?? []) ?? []
   const systemPrompt = [
     '你是知墨的精读助手。使用中文作答，区分原话、转述和你的理解。材料不足时直说。',
@@ -77,6 +95,7 @@ export async function answer(input: {
       : { concise: '先给结论，简明解释。', example: '先举一个通俗的生活例子，再解释概念。', steps: '按步骤拆解推理，逐步解释前提和结论。' }[prefs.style],
     reading ? '只用当前书组提供的材料和阅读工具，需要核实时先查阅。'
       : '只依据本次提供的问题、选区和对话作答。无法查阅书组，不得声称核验过原著。',
+    canPropose && '用户明确要求另做一部读本、蒸馏原著或新写研究报告时，调用一次 propose_research，保留用户的问题。只生成提案，研究尚未启动。',
     reading && !rewrite && '引用已核验的材料时，在相应句后写 [[cite:ID]]，ID 必须来自提供的 references 或工具返回的 citationId。不要猜测出处。',
     reading && `当前书组 ${JSON.stringify({ title: bundle.group.title, books: bundle.group.books.slice(0, 20),
       chapters: bundle.group.chapters.slice(0, 30).map(({ id, title }) => ({ id, title })) })}`,
@@ -162,6 +181,7 @@ export async function answer(input: {
   const message: Message = {
     id: randomUUID(), role: 'assistant', text,
     ...(rewrite ? { replacement: text } : {}),
+    ...(proposal ? { research: proposal } : {}),
     ...(citations.size ? { citations: [...citations] } : {}),
     ...(usage ? { usage } : {}),
   }

@@ -11,14 +11,16 @@ const maxConcurrentResearchers = 2
 export async function researchBatch(
   ctx: CompositionContext, outline: Outline, completed: Evidence[],
   onEvidence: (evidence: Evidence) => void,
+  delegate?: (bookId: string) => Promise<Evidence>,
 ) {
   const done = new Set(completed.map(item => item.bookId))
   const assignments = ctx.books.filter(book => !done.has(book.id)).slice(0, maxConcurrentResearchers)
   const results = await Promise.allSettled(assignments.map(async book => {
+    if (delegate) return onEvidence(await delegate(book.id))
     const researcher: CompositionContext = {
       ...ctx,
       sources: ctx.sources.filter(source => source.bookId === book.id),
-      complete: (system, prompt) => ctx.complete(system, prompt, book.id),
+      complete: (system, prompt, _bookId, tools) => ctx.complete(system, prompt, book.id, tools),
     }
     const evidence = await extract(researcher, outline, book.id)
     if (!evidence.citations.length) {

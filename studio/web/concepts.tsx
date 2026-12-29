@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, BookOpen, ChevronRight, List, Network, Search, X } from 'lucide-react'
 import type { Citation, Concept, ReaderGroup } from '../shared/types'
 import { api, groupApi, messageOf } from './api'
+import { localConcepts, relationships, topicConcepts } from './graph-scope'
 import type { SourcePage } from '../shared/types'
 import { SourceImage } from './source-image'
 import { Dialog, Trouble } from './ui'
@@ -128,15 +129,43 @@ export function ConceptIndex({ group, initial, onClose, onSource, onJump, places
   const [selected, setSelected] = useState(initial || firstLinked)
   const [center, setCenter] = useState(initial || firstLinked)
   const [depth, setDepth] = useState(1)
+  const defaultLocal = group.format === 'reader' ? Boolean(initial) : group.concepts.length > 12
+  const [scope, setScope] = useState<'global' | 'topic' | 'local'>(defaultLocal ? 'local' : 'global')
+  const [topic, setTopic] = useState('')
+  const [edgeId, setEdgeId] = useState('')
   const [query, setQuery] = useState('')
   const books = useMemo(() => new Map(group.books.map(book => [book.id, book])), [group.books])
+  const links = useMemo(() => relationships(group.concepts), [group.concepts])
+  const concepts = useMemo(() => new Map(group.concepts.map(concept => [concept.id, concept])), [group.concepts])
+  const topics = useMemo(() => group.chapters.map(chapter => ({ id: chapter.id, title: chapter.title, concepts: topicConcepts(chapter) }))
+    .filter(chapter => [...chapter.concepts].some(id => concepts.has(id))), [group.chapters, concepts])
+  const selectedTopic = topics.find(item => item.id === topic) || topics[0]
+  const graph = useMemo(() => {
+    const included = scope === 'local' ? localConcepts(center, depth, links) : scope === 'topic' ? selectedTopic?.concepts : undefined
+    return {
+      concepts: included ? group.concepts.filter(concept => included.has(concept.id)) : group.concepts,
+      links: included ? links.filter(link => included.has(link.source) && included.has(link.target)) : links,
+    }
+  }, [group.concepts, scope, center, depth, links, selectedTopic])
+  const edge = graph.links.find(link => link.id === edgeId)
   const needle = query.trim().toLocaleLowerCase()
   const visible = group.concepts.filter(concept => [concept.title, ...concept.aliases, books.get(concept.bookId)?.title, books.get(concept.bookId)?.author]
     .some(value => value?.toLocaleLowerCase().includes(needle)))
-  const concept = group.concepts.find(entry => entry.id === selected)
+  const concept = concepts.get(selected)
   const place = concept && places.get(concept.id)
-  const open = (id: string) => { setSelected(id); setCenter(id); setDepth(1) }
-  const setView = (view: 'list' | 'graph') => { if (view === 'graph') setCenter(selected); setTab(view) }
+  const select = (id: string) => { setSelected(id); setEdgeId('') }
+  const open = (id: string) => { select(id); setCenter(id); setDepth(1) }
+  const setView = (view: 'list' | 'graph') => { if (view === 'graph') setCenter(selected); setEdgeId(''); setTab(view) }
+  const changeScope = (next: typeof scope) => {
+    setScope(next); setEdgeId('')
+    if (next === 'local') setCenter(selected)
+    if (next === 'topic' && selectedTopic && !selectedTopic.concepts.has(selected)) {
+      setSelected([...selectedTopic.concepts].find(id => concepts.has(id)) || '')
+    }
+  }
+  function edgeTitle(link: typeof links[number]) {
+    return `${concepts.get(link.source)?.title} ${link.directed ? '→' : '—'} ${concepts.get(link.target)?.title} · ${link.label}`
+  }
   return <Dialog title="概念索引" className="concept-dialog" onClose={onClose}>
     {group.concepts.length === 0 ? <p className="dialog-empty">这部读本暂无概念卡。</p> : <>
       <div className="index-toolbar">
@@ -144,7 +173,22 @@ export function ConceptIndex({ group, initial, onClose, onSource, onJump, places
           <button className="quiet" aria-pressed={tab === 'list'} onClick={() => setView('list')}><List size={16} />概念列表</button>
           <button className="quiet" aria-pressed={tab === 'graph'} onClick={() => setView('graph')}><Network size={16} />关系图</button>
         </div>
-        {tab === 'graph' && group.concepts.length > 12 && <button className="quiet scope-btn" onClick={() => { setCenter(selected); setDepth(depth === 1 ? 2 : 1) }}>{depth === 1 ? '展开两层关系' : '收起外围关系'}</button>}
+        {tab === 'graph' && <div className="graph-scope">
+          <label>图谱范围<select value={scope} onChange={event => changeScope(event.target.value as typeof scope)}>
+            <option value="global">全局</option><option value="topic" disabled={!topics.length}>按主题</option><option value="local">局部</option>
+          </select></label>
+          {scope === 'topic' && selectedTopic && <label>主题<select value={selectedTopic.id} onChange={event => {
+            const next = topics.find(item => item.id === event.target.value)
+            setTopic(event.target.value); setEdgeId('')
+            if (next && !next.concepts.has(selected)) setSelected([...next.concepts].find(id => concepts.has(id)) || '')
+          }}>{topics.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>}
+          {scope === 'local' && <>
+            <button className="quiet scope-btn" onClick={() => { setCenter(selected); setDepth(depth === 1 ? 2 : 1); setEdgeId('') }}>
+              {depth === 1 ? '展开两层关系' : '收起外围关系'}
+            </button>
+            {selected !== center && <button className="quiet scope-btn" onClick={() => { setCenter(selected); setEdgeId('') }}>以所选概念为中心</button>}
+          </>}
+        </div>}
       </div>
       <div className="index-body">
         {tab === 'list' ? <div className="index-list">
@@ -154,10 +198,24 @@ export function ConceptIndex({ group, initial, onClose, onSource, onJump, places
               <span>{item.title}</span><small>{books.get(item.bookId)?.title}</small><ChevronRight size={15} />
             </button>)}
           </div>
-        </div> : <Suspense fallback={<p role="status">正在打开关系图…</p>}><ConceptGraph concepts={group.concepts} selected={selected} center={center} depth={depth} onSelect={setSelected} /></Suspense>}
-        {concept && <section className="index-detail" aria-label="所选概念"><h3>{concept.title}</h3>
-          <ConceptText concept={concept} group={group} onSource={onSource} onLocate={place ? () => onJump(place) : undefined} onOpen={open} />
-        </section>}
+        </div> : <Suspense fallback={<p role="status">正在打开关系图…</p>}>
+          <ConceptGraph concepts={graph.concepts} links={graph.links} selected={selected} onSelect={select} onEdge={setEdgeId} />
+        </Suspense>}
+        <section className="index-detail" aria-label={edge ? '关系依据' : '所选概念'}>
+          {tab === 'graph' && graph.links.length > 0 && <label className="graph-relationship-picker">关系依据<select aria-label="关系依据" value={edge?.id ?? ''} onChange={event => setEdgeId(event.target.value)}>
+            <option value="">选择一条关系</option>
+            {graph.links.map(link => <option key={link.id} value={link.id}>{edgeTitle(link)}</option>)}
+          </select></label>}
+          {edge ? <div className="concept-text">
+            <h3>{edgeTitle(edge)}</h3>
+            {edge.explanation && <p>{edge.explanation}</p>}
+            {edge.citations.some(id => group.citations[id])
+              ? <div className="concept-refs"><h4>关系出处</h4><CitationLinks ids={edge.citations} group={group} onSource={onSource} /></div>
+              : <p className="subtle">这条关系暂无可定位的原文出处。</p>}
+          </div> : concept && <><h3>{concept.title}</h3>
+            <ConceptText concept={concept} group={group} onSource={onSource} onLocate={place ? () => onJump(place) : undefined} onOpen={open} />
+          </>}
+        </section>
       </div>
     </>}
   </Dialog>
@@ -232,6 +290,6 @@ export function SourceView({ group, citation, fromLookup, onClose }: { group: Re
       </div>
     </div>
     <footer className="source-footer"><button className="quiet" onClick={onClose}><ArrowLeft size={16} />返回{fromLookup ? '查阅' : '读本'}</button>{page && <small>原文第 {citation.block + 1} 段 / {page.total} 段</small>}</footer>
-    {image !== undefined && <SourceImage id={group.id} bookId={citation.bookId} page={image} onClose={() => setImage(undefined)} />}
+    {image !== undefined && <SourceImage id={group.id} bookId={group.format === 'reader' ? citation.sourceId : citation.bookId} page={image} onClose={() => setImage(undefined)} />}
   </Dialog>
 }

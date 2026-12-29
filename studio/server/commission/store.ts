@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { Commission, Manuscript, Material, SourceBlock } from '../../shared/commission.js'
 import type { ReadingBundle } from '../../shared/types.js'
+import type { ResearchMode } from '../../shared/research.js'
 import type { Evidence, SectionDraft } from '../composition/index.js'
 import { readGap } from '../composition/index.js'
 import { AgentProblem } from '../agent/problem.js'
@@ -106,10 +107,11 @@ export class Store {
     }
   }
 
-  create(title: string, question: string) {
+  create(title: string, question: string, mode: ResearchMode = 'light', id: string = randomUUID(), materials: Material[] = []) {
     const job: Job = {
-      id: randomUUID(), format: 'report', title, revision: 0, status: 'draft', stage: 'inspect', materials: [], question,
-      detail: '添加书稿后将在本机检查。', usage: 0, completed: 0, total: 0, work: initialWork(),
+      id, mode, format: mode === 'deep' ? 'reader' : 'report', title, revision: 0, status: 'draft', stage: 'inspect', materials, question,
+      detail: materials.length ? '已复制原稿，可以拟定研究计划。' : '添加书稿后将在本机检查。',
+      usage: 0, completed: materials.length, total: materials.length, work: initialWork(),
     }
     this.db.prepare('INSERT INTO commission VALUES (?, ?, ?)').run(job.id, job.revision, JSON.stringify(job))
     return job
@@ -200,11 +202,16 @@ export class Store {
     const version = edition.parse({
       taskId: job.work.taskId, groupId: job.id, sourceFingerprint: job.work.sourceFingerprint,
       versionId: randomUUID(), outlineVersion: job.outlineVersion, contentFingerprint: digest(bundle),
+      skillVersion: job.skill?.version, modelFingerprint: job.work.profile,
     })
     job.status = 'published'
-    job.detail = job.work.sections.some(section => section.withheld?.length)
-      ? '研究报告已生成。已撤下无法核实的内容，并在相关章节标明。'
-      : '研究报告已生成，可以查看正文和出处。'
+    const product = job.mode === 'deep' ? '系统读本' : '研究报告'
+    job.incomplete = bundle.group.incomplete
+    job.gaps = bundle.group.gaps
+    job.detail = job.incomplete ? product + '草稿已生成，未覆盖的材料和撤下的内容已标明。'
+      : job.work.sections.some(section => section.withheld?.length)
+        ? product + '已生成。已撤下无法核实的内容，并在相关章节标明。'
+        : product + '已生成，可以查看正文和出处。'
     job.completed = job.total
     job.title = bundle.group.title
     this.record(job, { stage: 'publish', outlineVersion: version.outlineVersion, versionId: version.versionId }, version, () => {

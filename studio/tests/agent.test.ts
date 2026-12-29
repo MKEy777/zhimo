@@ -158,6 +158,34 @@ test('configuration and empty selections are validated without a model call', as
   assert.equal(request.mock.callCount(), 0)
 })
 
+test('Agent 可提议研究本组原著，普通选区和关闭查阅时不提供委托工具', async t => {
+  const proposed = { mode: 'deep', question: '两部书各自怎样解释学习？' }
+  const mock = await provider(t, ({ body }, res, count) => {
+    const canPropose = Boolean(body.tools?.some(tool => tool.function.name === 'propose_research'))
+    assert.equal(canPropose, count <= 2)
+    if (count === 1) {
+      chunk(res, { role: 'assistant', tool_calls: [{
+        index: 0, id: 'proposal', type: 'function', function: { name: 'propose_research', arguments: JSON.stringify(proposed) },
+      }] })
+      finish(res, 'tool_calls')
+      return
+    }
+    if (count === 2) assert.match(wireText(body.messages.at(-1)), /提案/)
+    chunk(res, { role: 'assistant', content: count === 2 ? '可以先看研究计划。' : '回答用户的问题。' })
+    finish(res)
+  })
+  const app = await studio(t)
+  await app.put(mock.baseUrl)
+  const result = await app.inject({ intent: 'ask', research: true, question: '用当前书组做一部系统读本。' })
+  assert.deepEqual(terminal(events(result.body)).research, proposed)
+  assert.deepEqual((await app.history())[0].messages.at(-1)?.research, proposed)
+  assert.equal(terminal(events((await app.inject({ ...ask, research: true })).body)).research, undefined)
+  const limited = { lookup: false, includePreferences: true, includeHistory: false }
+  const restricted = await app.inject({ intent: 'ask', research: true, question, context: limited })
+  assert.equal(terminal(events(restricted.body)).research, undefined)
+  assert.deepEqual(await app.history('beta'), [])
+})
+
 test('real Pi SSE executes scoped tools and citation anchors, then reopens isolated SQLite threads', async t => {
   const observed = new AbortController()
   const calls = [

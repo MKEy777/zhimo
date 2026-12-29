@@ -1,13 +1,19 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { selectedOcrPages, type CompositionContext, type Material } from '../../shared/commission.js'
+import { coverageGaps } from '../../shared/research.js'
 import type { registerReader } from '../reader.js'
 import { AgentProblem } from '../agent/problem.js'
 import { validateReferences } from '../library/index.js'
 import { ocrBlocks, renderPage } from '../ingest/index.js'
 import * as writer from '../composition/index.js'
+import { produceReport } from '../composition/report.js'
+import { createResearchRun, hasPending } from '../runtime/index.js'
+import { skillInstructions } from '../skills.js'
+import { bookQuestions, proposeDeep, readBooks } from '../research/index.js'
 import { bookPath, inspect, updateInspection } from './materials.js'
 import { generate, ocrIdentity, profileOf, transcribe, type Settings } from './model.js'
+import { estimateMinutes, refineProposal, validatePlan } from './plan.js'
 import { conflict, includeBook, type Job, type Store } from './store.js'
 import { EvidenceIndex } from './search.js'
 
@@ -16,6 +22,17 @@ export function pendingPages(job: Job) {
     const pages = selectedOcrPages(book)
     for (const done of book.recognized) pages.delete(done)
     return Array.from(pages, page => ({ book, page }))
+  })
+}
+
+/** A blank page or an exact second copy does not remove any source text. */
+export function omittedMaterials(store: Store, job: Job) {
+  const included = new Set(job.materials.filter(includeBook).map(book => store.hash(job.id, book.id)))
+  return job.materials.flatMap(book => {
+    if (!includeBook(book)) return included.has(store.hash(job.id, book.id)) ? [] : ['已跳过《' + book.title + '》。']
+    const pages = new Set(book.issues.flatMap(issue =>
+      issue.page && issue.decision === 'skip' && issue.kind !== 'blank' ? [issue.page] : []))
+    return pages.size ? [`《${book.title}》跳过第 ${[...pages].sort((a, b) => a - b).join('、')} 页。`] : []
   })
 }
 
@@ -93,11 +110,20 @@ export function isActive(job: Job) {
   return job.status === 'running' || job.status === 'preparing'
 }
 
+// A long reader must not block local file inspection or a second commission's plan.
+function queueFor(job: Job) {
+  if (job.stage === 'inspect') return 'inspection'
+  if (job.stage === 'outline' && job.skill) return 'planning'
+  return 'production'
+}
+
+type Queue = ReturnType<typeof queueFor>
+type ActiveStep = { queue: Queue; shared: boolean; controller: AbortController; done: Promise<void> }
+
 // UI actions and workers use the same optimistic revision. A stale result can
 // never commit over a cancellation, a replaced input or a later decision.
 export class Runner {
-  private active?: { id: string; controller: AbortController }
-  private draining?: Promise<void>
+  private active = new Map<string, ActiveStep>()
   private closing = false
 
   constructor(private store: Store, private settings: Settings, private directory: string,
@@ -123,7 +149,7 @@ export class Runner {
       this.store.save(job)
     }
     for (const job of this.store.list().filter(isActive)) {
-      if (job.work.pending || Object.keys(job.work.researchPending ?? {}).length) {
+      if (job.work.pending || Object.keys(job.work.researchPending ?? {}).length || hasPending(this.store, job)) {
         halt(job, '上次请求已发出，但结果尚未确认。请决定是否重试。')
         this.store.save(job)
       }
@@ -132,61 +158,64 @@ export class Runner {
   }
 
   wake() {
-    if (this.closing || this.draining) return
-    this.draining = this.drain().finally(() => {
-      this.draining = undefined
-      if (!this.closing && this.store.list().some(isActive)) this.wake()
-    })
+    if (this.closing) return
+    for (const job of this.store.list().reverse()) {
+      if (!isActive(job) || this.active.has(job.id)) continue
+      const queue = queueFor(job)
+      // Two approved commissions can share the runtime's two network slots.
+      // Keep legacy steps and OCR on the original single-production queue.
+      const shared = queue === 'production' && job.status === 'running' && Boolean(job.skill)
+      const busy = [...this.active.values()].filter(item => item.queue === queue)
+      if (busy.length && (!shared || busy.length >= 2 || busy.some(item => !item.shared))) continue
+      const controller = new AbortController()
+      const done = Promise.resolve().then(() => this.advance(job, controller.signal)).finally(() => {
+        this.active.delete(job.id)
+        this.notify()
+        this.wake()
+      })
+      this.active.set(job.id, { controller, done, queue, shared })
+    }
   }
 
   interrupt(id: string) {
-    if (this.active?.id === id) this.active.controller.abort()
+    this.active.get(id)?.controller.abort()
   }
 
   async stop() {
     this.closing = true
-    this.active?.controller.abort()
-    await this.draining
+    const active = [...this.active.values()]
+    for (const item of active) item.controller.abort()
+    await Promise.all(active.map(item => item.done))
   }
 
-  private async drain() {
-    while (!this.closing) {
-      const pending = this.store.list().filter(isActive).reverse()
-      const job = pending.find(item => item.stage === 'inspect') ?? pending[0]
-      if (!job) return
-      const controller = new AbortController()
-      this.active = { id: job.id, controller }
-      try {
-        await this.step(job, controller.signal)
-      } catch (error) {
-        if (controller.signal.aborted) continue
-        const latest = this.store.list().find(other => other.id === job.id)
-        if (!latest || !isActive(latest)) continue
-        if (job.stage === 'inspect') {
-          const current = job.materials.find(book => book.status === 'inspecting')
-          const target = latest.materials.find(book => book.id === current?.id && book.status === 'inspecting')
-          if (!target) continue
-          target.status = 'error'
-          target.issues = [{ id: randomUUID(), kind: 'invalid', message: problemText(error) }]
-          updateInspection(latest)
-        } else {
-          if (latest.revision !== job.revision) continue
-          latest.usage = job.usage
-          if (error instanceof writer.InvalidReply && !latest.work.retrying &&
-              ['outline', 'evidence', 'write'].includes(latest.stage)) {
-            // Only a completed but unusable reply can be repeated automatically.
-            // Successful researchers already have durable per-book checkpoints.
-            delete latest.work.pending
-            delete latest.work.researchPending
-            latest.work.retrying = true
-            latest.detail = '正在重新整理本步结果…'
-          } else halt(latest, problemText(error))
-        }
-        this.store.save(latest)
-      } finally {
-        this.active = undefined
-        this.notify()
+  private async advance(job: Job, signal: AbortSignal) {
+    try {
+      signal.throwIfAborted()
+      await this.step(job, signal)
+    } catch (error) {
+      if (signal.aborted) return
+      const latest = this.store.list().find(other => other.id === job.id)
+      if (!latest || !isActive(latest)) return
+      if (job.stage === 'inspect') {
+        const current = job.materials.find(book => book.status === 'inspecting')
+        const target = latest.materials.find(book => book.id === current?.id && book.status === 'inspecting')
+        if (!target) return
+        target.status = 'error'
+        target.issues = [{ id: randomUUID(), kind: 'invalid', message: problemText(error) }]
+        updateInspection(latest)
+      } else {
+        if (latest.revision !== job.revision) return
+        latest.usage = job.usage
+        if (!job.skill && error instanceof writer.InvalidReply && !latest.work.retrying &&
+            ['outline', 'evidence', 'write'].includes(latest.stage)) {
+          delete latest.work.pending
+          delete latest.work.researchPending
+          latest.work.retrying = true
+          latest.detail = '正在重新整理本步结果…'
+        } else halt(latest, hasPending(this.store, latest)
+          ? '已发出的请求结果尚未确认，继续时将重试该步。' : problemText(error))
       }
+      this.store.save(latest)
     }
   }
 
@@ -243,6 +272,7 @@ export class Runner {
         return index.search(query, limit, signal)
       },
       complete: async (system, prompt, researchBookId, tools) => {
+        if (job.skill) conflict('请从当前研究任务调用模型。')
         const active = await this.settings.active(signal, value)
         if (profileOf(this.settings, value).hash !== hash) conflict('模型配置已变更。')
         if (researchBookId) {
@@ -269,6 +299,66 @@ export class Runner {
     }
   }
 
+  private async research(job: Job, signal: AbortSignal) {
+    const { work, skill } = job
+    if (!skill || skill.mode !== job.mode) conflict('研究方法与当前委托不一致。')
+    const ctx = this.context(job, signal)
+    const run = createResearchRun({
+      ctx, job, signal, store: this.store, directory: this.directory, settings: this.settings,
+      notify: this.notify, instructions: skillInstructions(this.store.db, job.id, skill),
+    })
+    if (job.status === 'preparing') {
+      const opening = skill.mode === 'deep' && !job.outline ? await bookQuestions(run) : []
+      const draft = await run.unit({
+        id: 'plan-' + (job.outlineVersion ?? 'first'), stage: 'outline', role: 'supervisor',
+        label: work.feedback ? '根据意见调整研究计划' : '拟定研究计划',
+        input: [job.question, job.outline, work.feedback, opening],
+      }, async context => {
+        const proposed = skill.mode === 'deep'
+          ? await proposeDeep(context, job.outline, work.feedback, opening)
+          : await writer.propose(context, job.outline, work.feedback)
+        try { validatePlan(job, proposed) }
+        catch (error) {
+          if (error instanceof AgentProblem) throw new writer.InvalidReply(error.message)
+          throw error
+        }
+        return proposed
+      })
+      const outline = job.outline || work.feedback ? draft : await refineProposal(run, draft)
+      validatePlan(job, outline)
+      signal.throwIfAborted()
+      job.outline = outline
+      job.outlineVersion = randomUUID()
+      job.status = 'needs_confirmation'
+      job.detail = '请确认研究主题和要点。开始后可关闭窗口，研究会在后台继续。'
+      job.estimatedMinutes = estimateMinutes(job, outline)
+      delete work.feedback
+      this.store.record(job, { stage: 'outline', outlineVersion: job.outlineVersion }, outline)
+      return
+    }
+    const { outline } = job
+    if (!outline || !job.outlineVersion || job.status !== 'running') conflict('研究计划尚未确认。')
+    const { bundle, coverage } = skill.mode === 'deep'
+      ? await import('../editor/index.js').then(async editor => editor.compileReader(run, outline, await readBooks(run, outline)))
+      : await produceReport(run, outline)
+    signal.throwIfAborted()
+    if (bundle.group.id !== job.id || this.reader(job.id)) conflict('读本编号冲突。')
+    if (!bundle.group.chapters.some(chapter => chapter.id !== 'sources' && chapter.blocks.some(block => block.citations.length))) {
+      conflict('正文缺少可核实的出处，请检查材料和模型设置。')
+    }
+    const skipped = omittedMaterials(this.store, job)
+    coverage.gaps = [...new Set([...coverageGaps(coverage).all, ...skipped])]
+    coverage.incomplete ||= Boolean(coverage.gaps.length)
+    bundle.group.incomplete = coverage.incomplete
+    bundle.group.gaps = coverage.gaps
+    bundle.group.format = job.format
+    validateReferences(bundle)
+    run.coverage(coverage)
+    job.stage = 'publish'
+    this.store.publish(job, bundle)
+    this.reader.install(bundle)
+  }
+
   private async step(job: Job, interrupted: AbortSignal) {
     const { work } = job
     const signal = AbortSignal.any([interrupted, AbortSignal.timeout(180_000)])
@@ -287,6 +377,9 @@ export class Runner {
       this.store.save(job)
       return
     }
+    // Each Pi call has its own timeout. A full-book run may last several hours.
+    if (job.skill) return this.research(job, interrupted)
+    // Existing checkpoints from before skill snapshots keep their original execution protocol.
     const ctx = this.context(job, signal)
     if (job.stage === 'outline') {
       const outline = await writer.propose(ctx, job.outline, work.feedback)

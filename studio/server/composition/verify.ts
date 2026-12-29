@@ -2,8 +2,9 @@ import { z } from 'zod'
 import { defineTool } from '@earendil-works/pi-coding-agent'
 import { arr, obj, oneOf, opt, str, type Static } from '@earendil-works/pi-schema'
 import type { CompositionContext, Outline } from '../../shared/commission.js'
-import { bookKey, budget, citationIndex, complete, evidenceRow, fit, InvalidReply, modelBooks, paragraph, provenance, requiredBooks, value } from './schema.js'
+import { bookKey, budget, citationIndex, complete, evidenceRow, fit, InvalidReply, modelBooks, modelOutline, paragraph, provenance, resolveQuotation, sectionBooks, value } from './schema.js'
 import type { DraftParagraph, Evidence, SectionDraft } from './schema.js'
+import { inlineCitation, printedQuotation, quotedText } from './inline.js'
 
 const notice = '此处待核实'
 
@@ -22,15 +23,31 @@ export function readGap(message: string) {
 }
 
 const distinct = <T>(items: T[]) => [...new Set(items)]
-const quotedText = () => /“([^”]+)”|「([^」]+)」|『([^』]+)』|"([^"]+)"/gu
 type Citations = ReturnType<typeof citationIndex>
 type Row = Exclude<DraftParagraph, { kind: 'notice' }>
 
-function validRefs(ids: string[], indexed: Citations) {
-  return ids.length > 0 && ids.every(id => indexed.has(id))
+/** Only an anchored span can be typeset as a literal quotation. Let the reviewer
+ * judge whether a remaining paraphrase is faithful, including attribution and scope. */
+export function prepareReview(ctx: CompositionContext, evidence: Evidence[], draft: SectionDraft): SectionDraft {
+  const indexed = citationIndex(ctx, evidence)
+  const paraphrases: NonNullable<SectionDraft['paraphrases']> = []
+  const paragraphs = draft.paragraphs.map(row => {
+    if (row.kind === 'quote' || row.kind === 'notice') return row
+    const phrases: string[] = []
+    const text = row.text.replace(quotedText(), (whole, a, b, c, d, offset: number) => {
+      const phrase: string = a ?? b ?? c ?? d
+      const printed = printedQuotation(ctx, indexed, row.refs, phrase)
+      if (printed) return '“' + printed + '”'
+      phrases.push(phrase)
+      return (offset && /[”」』"]/.test(row.text[offset - 1]) ? '、' : '') + phrase
+    })
+    if (phrases.length) paraphrases.push({ id: row.id, phrases: distinct(phrases) })
+    return { ...row, text }
+  })
+  return { ...draft, paragraphs, paraphrases: paraphrases.length ? paraphrases : undefined }
 }
 
-function paragraphProblems(row: Row, indexed: Citations) {
+function paragraphProblems(ctx: CompositionContext, row: Row, indexed: Citations) {
   const problems: string[] = []
   const sourceIds = provenance(row.refs, indexed)
   if (row.refs.some(id => !indexed.has(id)) ||
@@ -48,7 +65,7 @@ function paragraphProblems(row: Row, indexed: Citations) {
   }
   for (const quoted of row.text.matchAll(quotedText())) {
     const literal = quoted.slice(1).find(Boolean)!
-    if (!row.refs.some(id => indexed.get(id)?.quote.includes(literal))) {
+    if (!inlineCitation(ctx, indexed, row.refs, literal)) {
       problems.push(gap(row.id, 'quote', '括引内容无法逐字定位，请核对引文或改写为转述。', literal))
     }
   }
@@ -67,12 +84,7 @@ export function checkDraft(ctx: CompositionContext, outline: Outline, evidence: 
     problems.push(gap('s', 'identity', '段落编号重复。'))
   }
   if (!paragraphs.some(row => row.kind === 'analysis')) structural.push(gap('s', 'reasoning', '补出从原文依据到本节结论的推理和限定。'))
-  for (const row of paragraphs) problems.push(...paragraphProblems(row, indexed))
-  for (const id of requiredBooks(outline, section)) {
-    const title = ctx.books.find(book => book.id === id)?.title ?? id
-    const cited = paragraphs.some(row => validRefs(row.refs, indexed) && provenance(row.refs, indexed).includes(id))
-    if (!cited) structural.push(gap(bookKey(ctx, id), 'coverage', `为《${title}》补足有出处的原著依据，或明确标出证据缺口。`))
-  }
+  for (const row of paragraphs) problems.push(...paragraphProblems(ctx, row, indexed))
   const accepted = draft.withheld?.length && draft.paragraphs.some(row => row.kind === 'notice' && row.text === notice)
   return distinct([...problems, ...(accepted ? [] : structural)])
 }
@@ -118,7 +130,7 @@ function editorialTools(ctx: CompositionContext, rows: Row[], indexed: Citations
         const current = rows.find(row => row.id === input.id)
         if (!current) return reply({ error: '本节没有这个段落。' })
         const candidate = { ...current, ...input }
-        const issues = paragraphProblems(candidate, indexed).map(readGap)
+        const issues = paragraphProblems(ctx, candidate, indexed).map(readGap)
         return reply({ id: candidate.id, issues, passages: sources(candidate.refs) })
       },
     }),
@@ -137,16 +149,23 @@ function editorialTools(ctx: CompositionContext, rows: Row[], indexed: Citations
   ]
 }
 
-export async function review(ctx: CompositionContext, outline: Outline, evidence: Evidence[], section: number, draft: SectionDraft): Promise<string[]> {
-  const local = checkDraft(ctx, outline, evidence, section, draft)
+export async function review(ctx: CompositionContext, outline: Outline, evidence: Evidence[], section: number, draft: SectionDraft,
+  revision?: { targets: string[]; previous: string[] }): Promise<string[]> {
+  const local = revision ? [] : checkDraft(ctx, outline, evidence, section, draft)
   if (draft.section !== section || !outline.sections[section]) return local
   const indexed = citationIndex(ctx, evidence)
-  const rows = reviewEntries(draft)
+  const rows = reviewEntries(draft).filter(row => !revision || revision.targets.includes(row.id))
+  if (revision && !rows.length) return []
   const used = distinct(rows.flatMap(row => row.refs)).flatMap(id => {
     const cite = indexed.get(id)
     return cite ? [cite] : []
   })
-  const input = { question: outline.question, subject: outline.sections[section], books: modelBooks(ctx), rows }
+  const input = {
+    question: outline.question, subject: modelOutline(ctx, outline).sections[section], books: modelBooks(ctx), rows,
+    paraphrases: revision ? undefined : draft.paraphrases,
+    previous: revision?.previous.map(readGap).filter(issue => revision.targets.includes(issue.target))
+      .map(({ target, reason }) => ({ target, reason: reason.slice(0, 150) })),
+  }
   const size = budget(ctx) - JSON.stringify(input).length - 1400
   const full = fit(used.map(cite => evidenceRow(ctx, cite, 120)), size)
   const passages = full.length === used.length ? full : fit(used.map(cite => evidenceRow(ctx, cite, 0)), size)
@@ -155,9 +174,10 @@ export async function review(ctx: CompositionContext, outline: Outline, evidence
     '审查研究报告本节的论证和出处。返回 {issues:[{target,code,reason}]}，逐项报告问题，无问题时 issues 为空。',
     toolHint,
     'target 必须是 rows 内的 id。code 为 support（证据不足或范围扩大）、attribution（观点或原话归属错误）、quality（推理跳步、例子误导、局限或分歧不清）。',
-    '核查引文所在上下文是否支持观点，而非只看原句出现过。核对每条 ref 的书籍归属，区分作者原意与编者分析。analysis 段允许有依据的推断，只在推断冒充作者观点或缺少依据时报错。',
-    '对照 quote、prefix、suffix 逐一检查否定词、必要条件和因果方向。尤其留意分析段自行补出的前提是否与原文冲突，能否从原文直接推出。',
-    '只报告会误导读者的实质问题，不追究措辞偏好。逐项指出如何修正，无需抄录原段落。',
+    '逐句拆开核查事实、人物判断、因果和建议。先找一个与原文相容但能推翻本段断言的情形。原文批评某种取舍，不能据此认定它反对其中一项。分清谁应当行动、在什么条件下做什么，严防把一方的建议强加给另一方。',
+    '依据 quote、prefix、suffix 核对论证。若转为实际建议，检查是否明确标为本文的推论、是否与前提相容。逐项指出如何修正，无需抄录原段落。',
+    revision ? '这是编辑处理后的待核段。请独立检验原疑点是否解决，并检查新增的说法。即使引文完全准确也要判断解释是否反转、夸大或误读。仅评估 rows。' : '',
+    'paraphrases 列出初稿加过引号但缺乏逐字依据的表达，已按普通叙述排版。判断它们是否只是术语、强调或合理概括。若冒充原话、歪曲原意或归属有误，必须标出对应段落。',
   ].join('\n'), { ...input, passages }, verdict, editorialTools(ctx, rows, indexed))
   // Let the scheduler retry an unreadable verdict without rewriting the draft.
   if (!result) throw new InvalidReply('无法读取模型的核验结果。初稿已保留，未发起修补。')
@@ -167,6 +187,20 @@ export async function review(ctx: CompositionContext, outline: Outline, evidence
     return gap(issue.target, issue.code, issue.reason)
   })
   return distinct([...local, ...semantic])
+}
+
+/** The editor can rewrite a sentence, supply missing reasoning, or contest
+ * the first review. None of those decisions constitute a second opinion. */
+export function revisionTargets(before: SectionDraft, after: SectionDraft, issues: string[], unresolved: string[]) {
+  const previous = new Map(reviewEntries(before).map(row => [row.id, row]))
+  const contested = new Set(issues.map(message => readGap(message).target))
+  const pending = new Set(unresolved.map(message => readGap(message).target))
+  return reviewEntries(after).flatMap(row => {
+    if (pending.has(row.id)) return []
+    const prior = previous.get(row.id)
+    return contested.has(row.id) || !prior || prior.text !== row.text || prior.kind !== row.kind ||
+      JSON.stringify(prior.refs) !== JSON.stringify(row.refs) ? [row.id] : []
+  })
 }
 
 const patch = z.union([
@@ -212,12 +246,12 @@ export async function repair(ctx: CompositionContext, outline: Outline, evidence
   const nearby = draft.paragraphs.flatMap((row, index) => touched.includes(row as Row)
     ? [draft.paragraphs[index - 1], draft.paragraphs[index + 1]] : []).filter(Boolean)
   const input = {
-    section, question: outline.question, subject: outline.sections[section], books: modelBooks(ctx),
+    section, question: outline.question, subject: modelOutline(ctx, outline).sections[section], books: modelBooks(ctx),
     issues: targets.map((target, n) => ({ ...target, previousFailure: draft.repairNotes?.[items[n]] })), touched,
     neighbors: distinct(nearby).filter(row => !touched.includes(row as Row)).map(row => ({ id: row.id, text: row.text.slice(0, 150) })),
   }
   const used = distinct(touched.flatMap(row => row.refs))
-  const required = new Set(requiredBooks(outline, section))
+  const required = new Set(sectionBooks(outline, section))
   const available = [...indexed.values()].sort((a, b) =>
     Number(used.includes(b.id)) - Number(used.includes(a.id)) ||
     Number(required.has(b.bookId)) - Number(required.has(a.bookId)))
@@ -230,13 +264,15 @@ export async function repair(ctx: CompositionContext, outline: Outline, evidence
     toolHint,
     '需要改写时，paragraph 为完整改后段落 {kind,text,refs}，kind 为 quote/source/analysis/example。仅在缺少分析或书目依据时可用 new-p1 等编号补段。',
     '原稿有充分依据且意见有误时可返回 {id,action:"keep"}。缺乏可靠依据且无法修正时返回 {id,action:"omit"} 撤下该段。不得猜测。',
-    '引语逐字来自对应的 quote，转述和强调不用引号。refs 只填 passages 或工具返回的证据编号。区分作者原意和编者推断，写明适用前提。无需另写说明或摘录。',
+    '引用原句时，paragraph 填 {"kind":"quote","refs":["原句编号"]}，系统插入原句。refs 是 passages 或工具返回的证据编号数组。无需另写说明或摘录。',
   ].join('\n'), { ...input, passages }, patchList, editorialTools(ctx, touched, indexed, offered))
   if (!result) throw new InvalidReply('无法读取本次修补结果。原稿已保留，这次请求已计入次数。')
   const next: SectionDraft = { ...unchanged, paragraphs: [...draft.paragraphs] }
+  delete next.alternatives
   const edited = new Set<string>()
   const omit = new Set<string>()
   const failures = new Map<string, string>()
+  const alternatives = new Map<string, NonNullable<SectionDraft['alternatives']>[number]>()
   let additions = 0
   const assignedId = () => {
     let number = next.paragraphs.length + 1
@@ -258,12 +294,32 @@ export async function repair(ctx: CompositionContext, outline: Outline, evidence
     }
     if (!previous && (!/^new-p\d+$/.test(change.id) || additions >= 3)) continue
     if (change.paragraph.kind === 'scene') continue
-    const row: Row = { ...change.paragraph, id: previous?.id ?? assignedId() }
+    const row: Row = resolveQuotation({ ...change.paragraph, id: previous?.id ?? assignedId() }, indexed)
+    // An editor may put emphasis marks back around a previously reviewed
+    // paraphrase. Keep it as prose unless the original supports the marks.
+    if (previous && row.kind !== 'quote') {
+      row.text = row.text.replace(quotedText(), (whole, a, b, c, d) => {
+        const phrase: string = a ?? b ?? c ?? d
+        const printed = printedQuotation(ctx, indexed, row.refs, phrase)
+        if (printed) return '“' + printed + '”'
+        return previous.text.includes(phrase) ? phrase : whole
+      })
+    }
     if (!targets.some(target => compatible(target, row, previous, ctx, indexed))) continue
     const invalid = (previous?.refs.length && !row.refs.length) || row.refs.some(id => !offered.has(id))
+    const problems = invalid ? [] : paragraphProblems(ctx, row, indexed).map(readGap)
     const problem = invalid ? '改稿缺少有效出处。请从给出的原文中选择对应的证据编号。'
-      : paragraphProblems(row, indexed).map(item => readGap(item).reason)[0]
+      : problems[0]?.reason
     if (problem) {
+      // The editor may have fixed the reasoning but added emphasis around
+      // a paraphrase. Never silently accept it as either a quote or prose.
+      if (!invalid && previous && row.kind !== 'quote' && row.refs.length && problems.every(p => p.code === 'quote')) {
+        const prepared = prepareReview(ctx, evidence, { section, paragraphs: [row] })
+        const prose = prepared.paragraphs[0]
+        if (prose.kind !== 'notice' && prepared.paraphrases?.length && !paragraphProblems(ctx, prose, indexed).length) {
+          alternatives.set(row.id, { row: prose, phrases: prepared.paraphrases[0].phrases })
+        }
+      }
       failures.set(change.id, problem)
       continue
     }
@@ -277,12 +333,56 @@ export async function repair(ctx: CompositionContext, outline: Outline, evidence
   const unresolved = pending.filter(message => !edited.has(readGap(message).target))
   const clean = omit.size ? redact({ ...next, pending: [] }, items.filter(message => omit.has(readGap(message).target))).draft : next
   clean.pending = unresolved
+  const candidates = [...alternatives.values()].filter(({ row }) => !edited.has(row.id))
+  if (candidates.length) clean.alternatives = candidates
   delete clean.repairNotes
   for (const message of unresolved) {
     clean.repairNotes ??= {}
     clean.repairNotes[message] = failures.get(readGap(message).target) ?? '请按段落编号改写、保留或撤下。'
   }
   return clean
+}
+
+const decisions = z.object({
+  approved: z.array(z.object({ id: value, refs: z.array(value).min(1) }).nullable().catch(null)),
+})
+
+/** A read-only verdict, with no text or rewrite operation in the response.
+ * A citation may be restored only from this section, for a book already
+ * referenced by that paragraph. A missing or ambiguous verdict declines it. */
+export async function reviewAlternatives(ctx: CompositionContext, outline: Outline, evidence: Evidence[], draft: SectionDraft) {
+  const { alternatives, ...original } = draft
+  if (!alternatives?.length) return original
+  const indexed = citationIndex(ctx, evidence)
+  const ids = distinct([...alternatives.map(a => a.row), ...reviewEntries(draft)].flatMap(row => row.refs))
+  const candidates = alternatives.map(({ row, phrases }) => ({ ...row, phrases,
+    issues: draft.pending?.map(readGap).filter(issue => issue.target === row.id).map(issue => issue.reason) }))
+  const input = { question: outline.question, subject: modelOutline(ctx, outline).sections[draft.section], books: modelBooks(ctx), proposals: candidates }
+  const passages = fit(ids.flatMap(ref => {
+    const citation = indexed.get(ref)
+    return citation ? [evidenceRow(ctx, citation, 90)] : []
+  }), budget(ctx) - JSON.stringify(input).length - 900)
+  const offered = new Set(passages.map(p => p.ref))
+  if (!candidates.some(row => row.refs.every(id => offered.has(id)))) return original
+  const verdict = await complete(ctx, [
+    '你只核验候选段的意思，不能改写。phrases 中的文字按转述排印。逐段对照原著、语境和原审校疑点。',
+    '只批准有充分依据、没有冒充原话、已消除原疑点的段落。若张冠李戴、擅加动机、改变原意、依据不足或有疑问，留在批准名单之外。',
+    '只返回 {approved:[{id,refs}]}，无通过项时 approved 为空。refs 列出实际支持这一段的全部原文编号，保留该段已有编号，可补本节同一部书的编号。',
+  ].join('\n'), { ...input, passages }, decisions)
+  const approved = verdict?.approved.flatMap(item => item ?? []) ?? []
+  const accepted = new Map<string, Row>()
+  for (const { row } of alternatives) {
+    const matches = approved.filter(item => item.id === row.id)
+    if (matches.length !== 1) continue
+    const refs = distinct(matches[0].refs)
+    const books = provenance(row.refs, indexed)
+    if (!row.refs.every(id => refs.includes(id)) || refs.some(id => !offered.has(id) || !books.includes(indexed.get(id)!.bookId))) continue
+    const confirmed = { ...row, refs }
+    if (!paragraphProblems(ctx, confirmed, indexed).length) accepted.set(row.id, confirmed)
+  }
+  if (!accepted.size) return original
+  return { ...original, paragraphs: original.paragraphs.map(row => accepted.get(row.id) ?? row),
+    pending: original.pending?.filter(message => !accepted.has(readGap(message).target)) }
 }
 
 export function redact(draft: SectionDraft, gaps: string[]): { draft: SectionDraft; paragraphs: string[] } {

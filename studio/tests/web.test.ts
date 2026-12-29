@@ -18,7 +18,7 @@ import type { AgentEvent, AgentRequest, Message, ModelConfig, ModelCatalog, Mode
   ModelSelection, Passage, ReadingBundle, ReadingPosition, Thread } from '../shared/types.js'
 
 const studio = fileURLToPath(new URL('../', import.meta.url))
-const evidence = resolve(studio, '.runtime/web')
+const evidence = process.env.ZHIMO_WEB_EVIDENCE || resolve(studio, '.runtime/web')
 const unconfigured: ModelInfo = { baseUrl: '', model: '', hasKey: false }
 let browser: Browser
 let legacy: ReadingBundle[] = []

@@ -1,3 +1,5 @@
+import type { ResearchMode } from './research.js'
+
 /** IDs are opaque within one group. Text positions use UTF-16, as in DOM Range. */
 export interface Book {
   id: string
@@ -22,7 +24,7 @@ export interface Concept {
   example?: string
   distinction?: string
   citations: string[]
-  links: { to: string; type: string }[]
+  links: { to: string; type: string; citations?: string[]; explanation?: string; directed?: boolean }[]
 }
 export interface Paragraph {
   id: string
@@ -32,6 +34,9 @@ export interface Paragraph {
   /** Ordered, non-overlapping spans measured on text. Multiple IDs invite disambiguation. */
   terms: { from: number; to: number; ids: string[] }[]
   citations: string[]
+  /** An editorial change already incorporated into this published edition. */
+  revised?: boolean
+  /** Only a reader's saved replacement with a corresponding undo record. */
   edited?: boolean
   annotated?: boolean
 }
@@ -49,7 +54,9 @@ export interface ReadingPosition {
 export interface GroupSummary {
   id: string
   light?: boolean
-  format?: 'report'
+  format?: 'report' | 'reader'
+  incomplete?: boolean
+  gaps?: string[]
   title: string
   description: string
   sample: boolean
@@ -59,6 +66,7 @@ export interface GroupSummary {
 }
 export interface ReaderGroup extends Omit<GroupSummary, 'chapters'> {
   chapters: Chapter[]
+  topics?: import('./research.js').TopicLocation[]
   concepts: Concept[]
   citations: Record<string, Citation>
 }
@@ -142,6 +150,7 @@ export interface TurnContext {
 export interface AgentRequest {
   question: string
   intent: 'ask' | 'rewrite'
+  research?: boolean
   context?: TurnContext
   selection?: ModelSelection
   chapterId?: string
@@ -155,6 +164,7 @@ export interface Message {
   passage?: Passage
   citations?: string[]
   replacement?: string
+  research?: { mode: ResearchMode; question: string }
   usage?: number
 }
 export interface Thread {

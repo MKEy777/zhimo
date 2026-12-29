@@ -11,6 +11,7 @@ import { ReadingControls, SettingsButton, SettingsDialog } from './settings'
 import type { Preferences, SettingsProps } from './settings'
 import { chapterCount, chapterLabel } from './volume'
 import type { CommissionSeed } from './commission-files'
+import { ResearchGaps, ResearchTopics } from './research-progress'
 
 const localProgress = new Map<string, ReadingPosition>()
 const progressWrites = new Map<string, Promise<unknown>>()
@@ -161,7 +162,7 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
   ReaderProps & { group: ReaderGroup & { light?: boolean }; setGroup: React.Dispatch<React.SetStateAction<(ReaderGroup & { light?: boolean }) | undefined>> }) {
   const { main, prefs, onPrefs } = settings
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const agent = useAgent(id, settings.agent.value, settings.models.value)
+  const agent = useAgent(id, settings.agent.value, settings.models.value, Boolean(onCommission))
   const [side, setSide] = useState(initialAgent || work)
   const [sideOpenOnMobile, setSideOpenOnMobile] = useState(initialAgent)
   const [toc, setToc] = useState(true)
@@ -387,8 +388,12 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
   const undo = useCallback((chapterId: string, block: Paragraph) => { void edit('undo', chapterId, block).catch(failure => setError(messageOf(failure))) }, [edit])
 
   const volume = { ...group, light: group.light ?? light }
+  const chapterNumber = (index: number) => {
+    const label = chapterLabel(volume, index)
+    return label === group.chapters[index].title ? null : <span>{label}</span>
+  }
   const tocList = <nav className="chapter-nav" aria-label="正文目录">{group.chapters.map((item, index) => <button key={item.id} aria-current={active === item.id ? 'location' : undefined} onClick={() => chapter(item)}>
-    <span>{chapterLabel(volume, index)}</span>{item.title}</button>)}</nav>
+    {chapterNumber(index)}{item.title}</button>)}</nav>
   const changePrefs = (next: Preferences) => { keepLayout(); onPrefs(next) }
   function openSettings() {
     if (frame.current) refreshPosition.current()
@@ -424,10 +429,23 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
             <div className="reading-title"><div className="eyebrow"><BookOpen size={15} />{group.sample ? '试读卷' : group.format === 'report' ? '研究报告' : '综合读本'}</div><h1>{group.title}</h1><p>{group.description}</p>
               <div className="reading-meta">{group.sample ? group.books.map(item => `${item.author}《${item.title}》`).join(' × ') : `据 ${group.books.length} 部原著编排`}<span /><span>{chapterCount(volume)}</span></div>
             </div>
-            {group.chapters.map((part, index) => <section className="reading-chapter" key={part.id}>
-              <h2 data-chapter-heading={part.id} tabIndex={-1}><span>{chapterLabel(volume, index)}</span>{part.title}</h2>
-              {part.blocks.map(block => <ParagraphView key={block.id} block={block} chapterId={part.id} located={focusMark?.chapterId === part.id && focusMark.blockId === block.id} citations={citations} onConcept={openPeek} onSource={openSource} onUndo={undo} />)}
-            </section>)}
+            <ResearchTopics topics={group.topics} jump={jump} />
+            {group.incomplete && <ResearchGaps gaps={group.gaps} />}
+            {group.chapters.map((part, index) => {
+              const first = part.blocks[0]
+              // Keep the original reading position addressable when the
+              // opening subheading simply repeats the chapter title.
+              const same = first?.kind === 'h3' && first.text === part.title && !first.markdown &&
+                !first.terms.length && !first.citations.length
+              return <section className="reading-chapter" key={part.id}>
+                <h2 data-chapter-heading={part.id} tabIndex={-1} data-reading-block={same ? first.id : undefined}
+                  data-chapter={same ? part.id : undefined} data-kind={same ? first.kind : undefined}>
+                  {chapterNumber(index)}{same ? <b data-reading-text>{part.title}</b> : part.title}
+                </h2>
+                {part.blocks.map((block, position) => same && position === 0 ? null :
+                  <ParagraphView key={block.id} block={block} chapterId={part.id} located={focusMark?.chapterId === part.id && focusMark.blockId === block.id} citations={citations} onConcept={openPeek} onSource={openSource} onUndo={undo} />)}
+              </section>
+            })}
             <footer className="reading-end"><span>卷末</span><a className="quiet" href="#" onClick={flush}>返回书架<ArrowUpRight size={15} /></a></footer>
           </article>
         </main>

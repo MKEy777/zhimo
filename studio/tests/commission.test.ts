@@ -7,15 +7,19 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import Fastify from 'fastify'
+import Fastify, { type FastifyInstance } from 'fastify'
 import { PDFDocument, createCanvas, type SKRSContext2D } from '@napi-rs/canvas'
 import { registerAgent } from '../server/agent/index.js'
 import { registerCommissions } from '../server/commission/index.js'
 import { Store } from '../server/commission/store.js'
+import { reuseOriginals } from '../server/commission/reuse.js'
 import { registerReader } from '../server/reader.js'
 import { loadLegacy } from '../server/library/index.js'
 import { sampleBundle } from '../server/sample.js'
 import { selectedOcrPages, type Commission, type CommissionAction } from '../shared/commission.js'
+import type { ResearchCoverage, ResearchTask, ResearchTaskSummary } from '../shared/research.js'
+import type { ReaderGroup } from '../shared/types.js'
+import { deepReply } from './support/p4-wire.js'
 
 const sentence = '师者，所以传道受业解惑也。'
 const root = '/api/commissions'
@@ -80,17 +84,22 @@ async function fixture(t: TestContext, respond: (input: Input, wire: Wire) => ob
   })
   assert.equal((await app.inject({ method: 'PUT', url: '/api/model', payload: { baseUrl, model: 'local' } })).statusCode, 200)
   const create = async () => (await app.inject({ method: 'POST', url: root, payload: {} })).json<Commission>()
-  const job = await create()
+  const another = async () => commissionClient(() => app, await create())
+  return { ...await another(), calls, create, another, folder, app: () => app,
+    async restart() { await app.close(); app = await start() } }
+}
+
+function commissionClient(app: () => FastifyInstance, job: Commission) {
   const url = root + '/' + job.id
-  const get = async () => (await app.inject(url)).json<Commission>()
+  const get = async () => (await app().inject(url)).json<Commission>()
   async function action(command: CommissionAction, revision?: number, operationId = randomUUID(), expected = 200) {
-    const response = await app.inject({ method: 'POST', url: url + '/actions',
+    const response = await app().inject({ method: 'POST', url: url + '/actions',
       payload: { ...command, revision: revision ?? (await get()).revision, operationId } })
     assert.equal(response.statusCode, expected, response.body)
     return response.json<Commission>()
   }
   const upload = async (name: string, payload: Buffer) => {
-    const response = await app.inject({ method: 'POST', url: url + '/books', payload, headers: {
+    const response = await app().inject({ method: 'POST', url: url + '/books', payload, headers: {
       'content-type': 'application/octet-stream', 'x-file-name': encodeURIComponent(name),
     } })
     assert.equal(response.statusCode, 200, response.body)
@@ -104,8 +113,7 @@ async function fixture(t: TestContext, respond: (input: Input, wire: Wire) => ob
     }
     assert.fail(JSON.stringify(await get()))
   }
-  return { job, url, calls, action, wait, get, upload, create, folder, app: () => app,
-    async restart() { await app.close(); app = await start() } }
+  return { job, url, action, wait, get, upload }
 }
 
 function outline(input: Input) {
@@ -115,6 +123,61 @@ function outline(input: Input) {
     sections: ['找出困惑', '请教他人', '独立实践'].map(title => ({ title, question: '如何' + title + '？' })),
   }
 }
+
+test('拟纲后可把预设答案改为问题，保留用户原题和书目，直接编辑不触发再次复核', async t => {
+  const question = '遇到难题什么时候去请教？'
+  const api = await fixture(t, (input, wire) => {
+    if (input.operation === 'review_plan') {
+      assert.equal(input.question, question)
+      assert.ok(!wire.tools?.length)
+      assert.ok(!JSON.stringify(input).includes('不发给复核员'))
+      return { question: '另一个主题', title: '何时请教',
+        books: [{ number: 1, role: '核对作者批评的做法。', bookId: 'foreign' }],
+        sections: [{ number: 1, title: '两种困惑', question: '韩愈写了哪些请教的情形？', bookIds: ['foreign'] },
+          { number: 8, title: '不存在的一节', question: '不会被添加。' }] }
+    }
+    const proposal = outline(input)
+    proposal.sections[0].question = '为什么“句读之不知”可以不问？'
+    return proposal
+  })
+  await api.upload('师说.txt', Buffer.from(sentence + '不发给复核员'))
+  await api.wait('draft')
+  await api.action({ action: 'outline', question })
+  const initial = await api.wait('needs_confirmation')
+  assert.equal(api.calls.length, 2)
+  const plan = initial.outline!
+  assert.equal(plan.title, '何时请教')
+  assert.equal(plan.question, question)
+  assert.equal(plan.books[0].bookId, initial.materials[0].id)
+  assert.equal(plan.books[0].role, '核对作者批评的做法。')
+  assert.equal(plan.sections.length, 3)
+  assert.equal(plan.sections[0].question, '韩愈写了哪些请教的情形？')
+  assert.ok(!plan.sections[0].bookIds?.includes('foreign'))
+  plan.sections[0].question = '怎么理解“句读之不知”？'
+  const changed = await api.action({ action: 'updatePlan', outlineVersion: initial.outlineVersion!, outline: plan })
+  await api.restart()
+  const resumed = await api.wait('needs_confirmation')
+  assert.equal(resumed.outlineVersion, changed.outlineVersion)
+  assert.equal(resumed.outline!.sections[0].question, plan.sections[0].question)
+  assert.equal(api.calls.length, 2)
+})
+
+test('计划精简回复缺字段不会阻塞已有提案或消耗正文修订次数', async t => {
+  const api = await fixture(t, input => {
+    if (input.operation === 'review_plan') return { sections: [{ number: 1, title: '只有标题' }] }
+    const proposal = outline(input)
+    proposal.sections[0].question = '有人说「不必从师」，这是谁的态度？'
+    return proposal
+  })
+  await api.upload('师说.txt', Buffer.from(sentence))
+  await api.wait('draft')
+  await api.action({ action: 'outline', question: '请教的作用是什么？' })
+  const plan = await api.wait('needs_confirmation')
+  assert.equal(plan.outline!.sections[0].title, '找出困惑')
+  assert.equal(api.calls.length, 2)
+  const tasks = (await api.app().inject(api.url + '/tasks')).json<ResearchTask[]>()
+  assert.deepEqual(tasks.map(t => t.role), ['supervisor', 'supervisor'])
+})
 
 test('hidden imported libraries and removable samples remain recoverable without remote calls', async t => {
   const api = await fixture(t, answer)
@@ -157,6 +220,252 @@ function answer(input: Input) {
   }
 }
 
+test('研究方法按版本固定，书架复用只复制原著，重度计划可直接编辑并拒绝过期确认和遗漏', async t => {
+  const requests: Wire[] = []
+  const api = await fixture(t, (input, wire) => {
+    requests.push(wire)
+    const files = input.files as { id: string; title: string }[]
+    return {
+      title: '学习的路径', question: '怎样学会？',
+      books: files.map(file => ({
+        bookId: file.id, title: file.title, author: '', role: '查明适用范围', sourceIds: [file.id], auxiliaryIds: [], scope: 'excerpt',
+      })),
+      sections: [{ title: '向谁请教', question: '怎样辨认可以请教的人？', bookIds: files.map(file => file.id) }],
+    }
+  })
+  const list = (await api.app().inject('/api/skills')).json<{ name: string; version: string }[]>()
+  assert.deepEqual(list.map(item => item.name), ['light-research', 'deep-distillation'])
+  assert.ok(list.every(item => /^[a-f0-9]{64}$/.test(item.version)))
+  const job = (await api.app().inject({ method: 'POST', url: root, payload: { mode: 'deep', fromGroupId: 'learning' } })).json<Commission>()
+  assert.equal(job.materials.length, 2)
+  assert.equal(job.status, 'draft')
+  const path = root + '/' + job.id
+  const act = async (state: Commission, command: CommissionAction, expected = 200) => {
+    const response = await api.app().inject({ method: 'POST', url: path + '/actions',
+      payload: { ...command, revision: state.revision, operationId: randomUUID() } })
+    assert.equal(response.statusCode, expected, response.body)
+    return response.json<Commission>()
+  }
+  const sample = sampleBundle()
+  assert.equal(requests.length, 0)
+  for (const [i, book] of job.materials.entries()) {
+    const preview = (await api.app().inject(path + '/books/' + book.id + '/preview')).json()
+    assert.deepEqual(preview.blocks, sample.sources[i].blocks)
+    assert.notEqual(book.id, sample.sources[i].id)
+  }
+  const start = await act(job, { action: 'outline', question: '谁可以教我？' })
+  assert.equal(start.skill?.version, list[1].version)
+  let plan = start
+  for (let n = 0; n < 150 && plan.status === 'preparing'; n++) {
+    await delay(25)
+    plan = (await api.app().inject(path)).json()
+  }
+  assert.equal(plan.status, 'needs_confirmation')
+  assert.equal(plan.outline?.question, '谁可以教我？')
+  assert.match(JSON.stringify(requests[0].messages), /deep-distillation/)
+  assert.doesNotMatch(JSON.stringify(requests[0].messages), /light-research|练琴/)
+  const outline = structuredClone(plan.outline!)
+  const version = plan.outlineVersion!
+  await act(plan, { action: 'updatePlan', outlineVersion: version, outline: { ...outline, books: outline.books.slice(1) } }, 422)
+  const files = outline.books.map(book => book.bookId)
+  for (const bookIds of [[files[0]], [files[0], ...files]]) {
+    await act(plan, { action: 'updatePlan', outlineVersion: version,
+      outline: { ...outline, sections: [{ ...outline.sections[0], bookIds }] } }, 422)
+  }
+  outline.books = [{ ...outline.books[0], sourceIds: files, title: '多卷书' }]
+  outline.sections[0].bookIds = [files[0]]
+  const revised = await act(plan, { action: 'updatePlan', outlineVersion: version, outline })
+  assert.notEqual(revised.outlineVersion, version)
+  assert.deepEqual(revised.outline, outline)
+  await api.restart()
+  const persisted = (await api.app().inject(path)).json<Commission>()
+  assert.equal(persisted.status, 'needs_confirmation')
+  assert.deepEqual(persisted.skill, start.skill)
+  await act(persisted, { action: 'confirm', outlineVersion: version }, 409)
+  assert.equal(requests.length, 1)
+  assert.equal((await api.app().inject(api.url + '/tasks')).json().length, 0)
+  assert.equal((await api.app().inject(path + '/tasks')).json()[0].role, 'supervisor')
+  assert.equal((await api.app().inject({ method: 'POST', url: root, payload: { fromGroupId: 'missing' } })).statusCode, 404)
+})
+
+test('重度委托通过真实 Pi 会话调用本机模型，编排中断后复用逐书成果并核对双侧出处', async t => {
+  let disconnect = true
+  const api = await fixture(t, input => {
+    if (input.operation === 'layout' && disconnect) {
+      disconnect = false
+      return 0
+    }
+    return deepReply(input)
+  })
+  await api.upload('提问.txt', Buffer.from('提问之前要先说清楚自己在哪里遇到了困难。'))
+  await api.upload('练习.txt', Buffer.from('练习能检验学生在请教之后是否理解了解答。'))
+  await api.wait('draft')
+  await api.action({ action: 'outline', mode: 'deep', question: '何时需要请教？' })
+  const plan = await api.wait('needs_confirmation')
+  assert.equal(api.calls.length, 1)
+  await api.action({ action: 'confirm', outlineVersion: plan.outlineVersion! })
+  assert.match((await api.wait('paused')).error!, /尚未确认/)
+  const tasks = async () => (await api.app().inject(api.url + '/tasks')).json<ResearchTask[]>()
+  const summary = async (limit = 0) => (await api.app().inject(api.url + '/tasks?view=summary&limit=' + limit)).json<ResearchTaskSummary>()
+  const interrupted = await tasks()
+  assert.ok(interrupted.length > 5)
+  const paused = await summary()
+  assert.equal(paused.total, interrupted.length)
+  assert.deepEqual(paused.history, [])
+  const counts: Record<string, number> = {}
+  for (const { status } of interrupted) counts[status] = (counts[status] ?? 0) + 1
+  assert.deepEqual(paused.counts, counts)
+  assert.ok(paused.active.every(task => task.status === 'paused' || task.status === 'failed'))
+  assert.equal((await api.app().inject(api.url + '/tasks?view=summary&limit=-1')).statusCode, 422)
+  const events = (await api.app().inject(api.url + '/activity')).json()
+  assert.deepEqual((await api.app().inject(api.url + '/activity?limit=3')).json(), events.slice(0, 3))
+  assert.equal((await tasks()).filter(task => task.id.startsWith('read-pack-') && task.status === 'completed').length, 2)
+  assert.equal(api.calls.filter(input => input.passages && !input.operation).length, 4)
+  await api.restart()
+  assert.equal((await api.get()).status, 'paused')
+  await api.action({ action: 'resume' })
+  const result = await api.wait('published')
+  assert.equal(result.incomplete, false, JSON.stringify(result.gaps))
+  assert.equal(result.outlineVersion, plan.outlineVersion)
+  assert.equal(api.calls.filter(input => input.files).length, 1)
+  assert.equal(api.calls.filter(input => input.passages && !input.operation).length, 4)
+  assert.equal(api.calls.filter(input => input.operation === 'layout').length, 2)
+  const coverage = (await api.app().inject(api.url + '/coverage')).json<ResearchCoverage>()
+  assert.equal(coverage.books.length, 2)
+  for (const book of coverage.books) {
+    assert.equal(book.read, book.total)
+    assert.ok(book.reread > 0 && book.claims === 1 && book.covered === 1 && book.concepts === 1)
+  }
+  const read = async () => (await api.app().inject('/api/groups/' + plan.id)).json<ReaderGroup>()
+  const group = await read()
+  assert.equal(group.format, 'reader')
+  assert.equal(group.chapters.length, 4)
+  assert.equal(group.concepts.length, 2)
+  const edges = group.concepts.flatMap(term => term.links)
+  assert.ok(edges.length)
+  for (const edge of edges) {
+    assert.equal(new Set(edge.citations!.map(id => group.citations[id].bookId)).size, 2)
+  }
+  assert.ok((await tasks()).every(task => task.status === 'completed'))
+  const done = await summary(5)
+  assert.equal(done.counts.completed, done.total)
+  assert.deepEqual(done.active, [])
+  assert.deepEqual(done.history.map(task => task.id), (await tasks()).slice(-5).reverse().map(task => task.id))
+  assert.ok(done.history.every(task => !task.dependsOn))
+  await api.restart()
+  assert.deepEqual(await read(), group)
+})
+
+test('复用合订的主稿和辅稿时逐份保留署名，无名辅稿不套用主书作者', async t => {
+  const api = await fixture(t, answer)
+  for (const title of ['正篇', '注疏', '附录']) {
+    await api.upload(title + '.txt', Buffer.from(title + '的材料分别成稿。'))
+    await api.wait('draft')
+  }
+  const db = new DatabaseSync(join(api.folder, 'studio.sqlite3'))
+  try {
+    const store = new Store(db)
+    const job = store.get(api.job.id)
+    const [main, notes, appendix] = job.materials
+    main.author = '甲'
+    notes.author = '乙'
+    appendix.author = ''
+    job.outline = { title: '合订', question: '谁作何说？', sections: [], books: [
+      { bookId: main.id, title: '正篇', author: '甲', role: '主读', sourceIds: [main.id], auxiliaryIds: [notes.id, appendix.id] },
+    ] }
+    const group = { ...sampleBundle().group, id: job.id, books: [{ id: main.id, title: '合订', author: '甲' }] }
+    const sources = job.materials.map(item => ({ ...store.source(job, item), bookId: main.id }))
+    store.save(job, () => db.prepare('INSERT INTO publication VALUES (?,?,?)').run(job.id, '{}', JSON.stringify({ group, sources })))
+    const copy = await reuseOriginals(store, api.folder, { group, sources }, '重读', '', 'deep')
+    assert.deepEqual(copy.materials.map(book => book.author), ['甲', '乙', ''])
+    assert.equal(api.calls.length, 0)
+  } finally { db.close() }
+})
+
+test('旧版已拟纲的委托重启后可沿旧检查点成书，不重新拟纲或补调新 Skill', async t => {
+  const api = await fixture(t, answer)
+  await api.upload('师说.txt', Buffer.from(sentence + '\n\n人非生而知之者，孰能无惑？'))
+  await api.wait('draft')
+  await api.action({ action: 'outline', question: '怎样学会提问？' })
+  const plan = await api.wait('needs_confirmation')
+  const db = new DatabaseSync(join(api.folder, 'studio.sqlite3'))
+  try {
+    const store = new Store(db)
+    const old = store.get(plan.id)
+    delete old.mode
+    delete old.skill
+    store.save(old, () => {
+      for (const table of ['commission_skill', 'research_unit', 'research_activity']) {
+        db.prepare('DELETE FROM ' + table + ' WHERE job=?').run(plan.id)
+      }
+    })
+  } finally { db.close() }
+  await api.restart()
+  const restored = await api.get()
+  assert.equal(restored.skill, undefined)
+  assert.equal(restored.outlineVersion, plan.outlineVersion)
+  await api.action({ action: 'confirm', outlineVersion: restored.outlineVersion! })
+  const published = await api.wait('published')
+  assert.equal(published.status, 'published')
+  assert.equal(api.calls.filter(input => input.books && !input.subject && !input.rows && !input.candidates).length, 1)
+  assert.deepEqual((await api.app().inject(api.url + '/tasks')).json(), [])
+  assert.equal((await api.app().inject('/api/groups/' + plan.id)).json().chapters.length, 4)
+})
+
+test('快照损坏时阻止后续模型调用，返回材料重新拟纲后可恢复', async t => {
+  const api = await fixture(t, answer)
+  await api.upload('师说.txt', Buffer.from(sentence))
+  await api.wait('draft')
+  await api.action({ action: 'outline', question: '怎样学会提问？' })
+  const plan = await api.wait('needs_confirmation')
+  const db = new DatabaseSync(join(api.folder, 'studio.sqlite3'))
+  try {
+    db.prepare("UPDATE commission_skill SET snapshot=json_set(snapshot,'$.body','altered') WHERE job=?").run(plan.id)
+  } finally { db.close() }
+  await api.action({ action: 'confirm', outlineVersion: plan.outlineVersion! })
+  assert.match((await api.wait('paused')).error!, /研究方法快照/)
+  assert.equal(api.calls.length, 1)
+  await api.action({ action: 'edit' })
+  await api.action({ action: 'outline', question: '怎样学会提问？' })
+  const next = await api.wait('needs_confirmation')
+  assert.notEqual(next.outlineVersion, plan.outlineVersion)
+  await api.action({ action: 'confirm', outlineVersion: next.outlineVersion! })
+  await api.wait('published')
+})
+
+test('强调及类比用语交给审校判断，原话从唯一出处回填，局部撤下越界推断', async t => {
+  let reviewCalls = 0
+  const api = await fixture(t, input => {
+    if (input.requiredBooks) return { paragraphs: [
+      { kind: 'quote', refs: ['b1-e1'] },
+      { kind: 'analysis', text: '把“请教”理解成请老师解释疑惑，是这里可以尝试的一种读法。', refs: ['b1-e1'] },
+      { kind: 'source', text: '作者把“独学必败”列为课堂规则。', refs: ['b1-e1'] },
+    ] }
+    if (input.rows) {
+      reviewCalls++
+      assert.deepEqual(input.paraphrases, [{ id: 'p2', phrases: ['请教'] }, { id: 'p3', phrases: ['独学必败'] }])
+      return { issues: [{ target: 'p3', code: 'attribution', reason: '作者未提出这条规则。' }] }
+    }
+    if (input.issues) return { patches: [{ id: 'p3', action: 'omit' }] }
+    return answer(input)
+  })
+  await api.upload('师说.txt', Buffer.from(sentence))
+  await api.wait('draft')
+  await api.action({ action: 'outline', question: '', mode: 'light' })
+  const plan = await api.wait('needs_confirmation')
+  assert.equal(plan.skill?.name, 'light-research')
+  await api.action({ action: 'confirm', outlineVersion: plan.outlineVersion! })
+  const done = await api.wait('published')
+  assert.equal(reviewCalls, 3)
+  assert.equal(done.incomplete, true)
+  const group = (await api.app().inject('/api/groups/' + done.id)).json()
+  assert.ok(group.chapters[0].blocks[0].text.includes(sentence))
+  assert.match(group.chapters[0].blocks[1].text, /把请教理解成/)
+  assert.match(group.chapters[0].blocks[2].text, /此处待核实/)
+  assert.doesNotMatch(JSON.stringify(group), /独学必败/)
+  assert.equal(api.calls.filter(input => input.issues).length, 3)
+})
+
 test('一次确认后由 Pi 自选工具并读回原文，按段保留、改写、撤下，自动发布', async t => {
   const requests: Wire[] = []
   const updated = '韩愈说老师能“解惑”，但没有说学生只靠请教就能学会。'
@@ -188,7 +497,9 @@ test('一次确认后由 Pi 自选工具并读回原文，按段保留、改写�
   assert.equal(plan.outline?.sections.length, 3)
   await api.action({ action: 'confirm', outlineVersion: plan.outlineVersion! })
   const done = await api.wait('published')
-  assert.equal(requests.length, 10)
+  assert.equal(requests.length, 11)
+  assert.deepEqual((api.calls[6].rows as { id: string }[]).map(row => row.id), ['p3', 'p5'])
+  assert.ok(api.calls[6].previous)
   assert.equal(done.usage, 25 * requests.length)
   assert.equal(requests[1].tools?.length ?? 0, 0)
   for (const i of [3, 4]) assert.deepEqual(requests[i].tools?.map(tool => tool.function.name), ['check_paragraph', 'find_source'])
@@ -203,6 +514,44 @@ test('一次确认后由 Pi 自选工具并读回原文，按段保留、改写�
   assert.deepEqual(body[2].citations, ['b1-e1'])
   assert.equal(body[3].text, '此处待核实')
   assert.match(body[4].text, /请教能帮人/)
+})
+
+test('有效引文不能替反义改稿背书，复核只审问题段，耗尽两次自动撤段并保留其他段', async t => {
+  const incorrect = '韩愈明确反对教师为学生解惑。'
+  let repairs = 0
+  let checks = 0
+  let first = true
+  const api = await fixture(t, input => {
+    if (input.rows && (first || input.previous)) {
+      if (!first) {
+        checks++
+        const rows = input.rows as { id: string; text: string }[]
+        assert.deepEqual(rows.map(row => row.id), ['p3'])
+        assert.equal(rows[0].text, incorrect)
+      }
+      first = false
+      return { issues: [{ target: 'p3', code: 'support', reason: '论断与师者解惑的原意相反。' }] }
+    }
+    if (input.issues) {
+      repairs++
+      return { patches: [{ id: 'p3', paragraph: { kind: 'source', text: incorrect, refs: ['b1-e1'] } }] }
+    }
+    return answer(input)
+  })
+  await api.upload('师说.txt', Buffer.from(sentence))
+  await api.wait('draft')
+  await api.action({ action: 'outline', question: '如何请教？' })
+  const plan = await api.wait('needs_confirmation')
+  await api.action({ action: 'confirm', outlineVersion: plan.outlineVersion! })
+  const done = await api.wait('published')
+  assert.equal(done.incomplete, true)
+  assert.equal(repairs, 2)
+  assert.equal(checks, 2)
+  const group = (await api.app().inject('/api/groups/' + api.job.id)).json<ReaderGroup>()
+  assert.ok(!JSON.stringify(group).includes(incorrect))
+  assert.equal(group.chapters[0].blocks[2].text, '此处待核实（待查原著：《师说》 · 第 1 行）')
+  assert.deepEqual(group.chapters[0].blocks[2].citations, [])
+  assert.match(group.chapters[0].blocks[4].text, /请教能帮人/)
 })
 
 test('duplicate decisions, revision races, interrupted service and publication with a single repair budget per section', async t => {
@@ -238,14 +587,14 @@ test('duplicate decisions, revision races, interrupted service and publication w
   const op = randomUUID()
   await api.action(confirm, revised.revision, op)
   await api.action(confirm, revised.revision, op)
-  await api.wait('paused')
-  assert.equal(repairs, 1)
-  await api.restart()
-  await api.action({ action: 'resume' })
   const finished = await api.wait('published')
   assert.equal(finished.review, undefined)
   assert.match(finished.detail, /撤下/)
+  assert.ok(!finished.gaps?.some(gap => gap.includes('副本')), '相同文件的重复副本不会产生遗漏')
   assert.equal(repairs, 2)
+  const history = (await api.app().inject(api.url + '/activity')).json<{ kind: string }[]>()
+  assert.equal(history.filter(event => event.kind === 'repair').length, 2)
+  assert.ok(history.some(event => event.kind === 'retry'))
   assert.equal(api.calls.filter(input => input.candidates).length, 1)
   await api.restart()
   const groupPath = '/api/groups/' + api.job.id
@@ -307,17 +656,54 @@ test('OCR is explicit, page-scoped and reused after restart or a revised commiss
   assert.equal(preview.blocks[0].ocr, true)
 })
 
-test('429, disconnected streams and incomplete outputs pause until an explicit retry', async t => {
+test('跳过实质页会标明缺口，复用后仍默认跳过该页且可以恢复，空白页不算缺口', async t => {
+  const api = await fixture(t, answer)
+  await api.upload('夹页.txt', Buffer.from(sentence + '\n\n第二页包含重要的说明。'))
+  const draft = await api.wait('draft')
+  const db = new DatabaseSync(join(api.folder, 'studio.sqlite3'))
+  try {
+    const store = new Store(db)
+    const job = store.get(draft.id)
+    const book = job.materials[0]
+    book.pages = 3
+    book.issues = [
+      { id: 'page-2', kind: 'quality', page: 2, decision: 'skip', message: '文字质量较差' },
+      { id: 'page-3', kind: 'blank', page: 3, decision: 'skip', message: '空白' },
+    ]
+    store.save(job, () => db.prepare('UPDATE manuscript SET blocks=? WHERE job=? AND id=?')
+      .run(JSON.stringify([{ text: sentence, page: 1 }, { text: '第二页包含重要的说明。', page: 2 }]), job.id, book.id))
+  } finally { db.close() }
+  await api.action({ action: 'outline', question: '怎样请教' })
+  const plan = await api.wait('needs_confirmation')
+  await api.action({ action: 'confirm', outlineVersion: plan.outlineVersion! })
+  const result = await api.wait('published')
+  assert.equal(result.incomplete, true)
+  assert.deepEqual(result.gaps, ['《夹页》跳过第 2 页。'])
+  assert.doesNotMatch(JSON.stringify(api.calls), /第二页包含重要/)
+  const copy = (await api.app().inject({ method: 'POST', url: root, payload: { fromGroupId: result.id } })).json<Commission>()
+  const id = copy.materials[0].id
+  const preview = async () => (await api.app().inject(root + '/' + copy.id + '/books/' + id + '/preview')).json().blocks
+  assert.equal((await preview()).length, 1)
+  const decide = await api.app().inject({ method: 'POST', url: root + '/' + copy.id + '/actions', payload: {
+    action: 'decide', bookId: id, issueId: 'page-2', decision: 'keep', revision: copy.revision, operationId: randomUUID(),
+  } })
+  assert.equal(decide.statusCode, 200, decide.body)
+  assert.equal((await preview())[1].text, '第二页包含重要的说明。')
+})
+
+test('自动恢复限流和已确认截断的回复，连接中断造成的未知结果须暂停', async t => {
   const failures = [429, 0, 'truncated']
   const api = await fixture(t, input => failures.shift() ?? answer(input))
   await api.upload('师说.md', Buffer.from(sentence))
   await api.wait('draft')
   await api.action({ action: 'outline', question: '' })
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    await api.wait('paused')
-    assert.equal(api.calls.length, attempt)
-    await api.action({ action: 'resume' })
-  }
+  const paused = await api.wait('paused')
+  assert.equal(api.calls.length, 2)
+  assert.match(paused.error!, /尚未确认/)
+  await api.restart()
+  assert.equal((await api.get()).status, 'paused')
+  assert.equal(api.calls.length, 2)
+  await api.action({ action: 'resume' })
   await api.wait('needs_confirmation')
   assert.equal(api.calls.length, 4)
 })
@@ -326,6 +712,36 @@ async function waitForCalls(calls: Input[], count: number) {
   for (let i = 0; i < 300 && calls.length < count; i++) await delay(30)
   assert.equal(calls.length, count)
 }
+
+test('一项委托的取证尚未返回时，另一项能独立检查、拟纲、确认并完成成书', async t => {
+  let held = false
+  const api = await fixture(t, input => {
+    if (input.candidates && !held) {
+      held = true
+      return 'pending'
+    }
+    return answer(input)
+  })
+  async function start(client: ReturnType<typeof commissionClient>) {
+    await client.upload('师说.txt', Buffer.from(sentence))
+    await client.wait('draft')
+    await client.action({ action: 'outline', question: '如何请教？' })
+    const plan = await client.wait('needs_confirmation')
+    await client.action({ action: 'confirm', outlineVersion: plan.outlineVersion! })
+  }
+  await start(api)
+  await waitForCalls(api.calls, 2)
+  assert.ok(held)
+  const second = await api.another()
+  await start(second)
+  const published = await second.wait('published')
+  assert.equal((await api.get()).status, 'running')
+  assert.equal(published.usage, 8 * 25)
+  await api.action({ action: 'cancel' })
+  await api.restart()
+  await api.wait('cancelled')
+  await second.wait('published')
+})
 
 test('restart with unresolved requests never resends automatically and pausing or cancelling prevents late writes', async t => {
   const api = await fixture(t, () => 'pending')
@@ -351,6 +767,30 @@ test('restart with unresolved requests never resends automatically and pausing o
   await api.wait('draft')
   await api.action({ action: 'discard' })
   assert.equal((await api.app().inject(api.url)).statusCode, 404)
+})
+
+test('暂停保留临时回复，取消或返回材料仅清理本次委托的回复', async t => {
+  const api = await fixture(t, () => 'pending')
+  const other = await api.another()
+  const db = new DatabaseSync(join(api.folder, 'studio.sqlite3'))
+  try {
+    const receipts = (id: string) => db.prepare('SELECT count(*) AS n FROM research_reply WHERE job=?').get(id)?.n
+    for (const [index, client] of [api, other].entries()) {
+      await client.upload('师说.md', Buffer.from(sentence))
+      await client.wait('draft')
+      await client.action({ action: 'outline', question: '' })
+      await waitForCalls(api.calls, index + 1)
+      db.prepare(`INSERT INTO research_reply SELECT id, json_extract(state,'$.work.taskId'), 'step', 1, 1, 0, 'test', ?
+        FROM commission WHERE id=?`).run(Buffer.from('临时原句'), client.job.id)
+      await client.action({ action: 'pause' })
+      assert.equal(receipts(client.job.id), 1)
+    }
+    await api.action({ action: 'cancel' })
+    assert.equal(receipts(api.job.id), 0)
+    assert.equal(receipts(other.job.id), 1)
+    await other.action({ action: 'edit' })
+    assert.equal(receipts(other.job.id), 0)
+  } finally { db.close() }
 })
 
 test('并行取证中重启，只重试未完成的原著，合成时保留两书出处', async t => {
@@ -390,7 +830,7 @@ test('并行取证中重启，只重试未完成的原著，合成时保留两�
   assert.equal(group.citations['b2-e1'].quote, quotes.b2)
 })
 
-test('unverified evidence pauses at that book without repeating the outline or saving an empty evidence set', async t => {
+test('无法定位的证据由该书研究员自动重查，复用已确认的计划', async t => {
   let extracts = 0
   const api = await fixture(t, input => {
     if (input.candidates && ++extracts === 1) return { passages: [{ candidate: 0, quote: '书稿中不存在的句子' }] }
@@ -401,12 +841,10 @@ test('unverified evidence pauses at that book without repeating the outline or s
   await api.action({ action: 'outline', question: '' })
   const outline = await api.wait('needs_confirmation')
   await api.action({ action: 'confirm', outlineVersion: outline.outlineVersion! })
-  const paused = await api.wait('paused')
-  assert.equal(paused.stage, 'evidence')
-  assert.equal(paused.completed, 0)
-  assert.match(paused.error!, /逐字定位/)
-  await api.action({ action: 'resume' })
   await api.wait('published')
+  assert.equal(api.calls.filter(item => !item.candidates && !item.subject).length, 1)
+  const tasks = (await api.app().inject(api.url + '/tasks')).json<{ role: string; attempts: number }[]>()
+  assert.deepEqual(tasks.filter(task => task.role === 'researcher').map(task => task.attempts), [2])
   assert.equal(extracts, 2)
   assert.equal(api.calls.filter(item => item.candidates).length, 2)
   assert.equal(api.calls.filter(item => item.subject && !item.rows && !item.issues).length, 3)
@@ -472,7 +910,7 @@ test('unreadable verdicts never turn every paragraph into a repair request', asy
 test('核验连续不可读时整节仅留提示，不提交未核验段落', async t => {
   let reviews = 0
   const api = await fixture(t, input => {
-    if (input.rows && ++reviews <= 2) return '{"issues":['
+    if (input.rows && ++reviews <= 4) return '{"issues":['
     return answer(input)
   })
   await api.upload('师说.txt', Buffer.from(sentence))
@@ -482,7 +920,7 @@ test('核验连续不可读时整节仅留提示，不提交未核验段落', as
   await api.action({ action: 'confirm', outlineVersion: plan.outlineVersion! })
   const done = await api.wait('published')
   assert.match(done.detail, /撤下/)
-  assert.equal(reviews, 4)
+  assert.equal(reviews, 6)
   assert.equal(api.calls.filter(item => item.issues).length, 0)
   const group = (await api.app().inject('/api/groups/' + api.job.id)).json()
   assert.deepEqual(group.chapters[0].blocks.map((row: { text: string }) => row.text), ['此处待核实'])
@@ -490,7 +928,7 @@ test('核验连续不可读时整节仅留提示，不提交未核验段落', as
   assert.equal(group.chapters[1].blocks.length, 5)
 })
 
-test('工具查阅有上限，修订回复损坏也只尝试两次并自动撤下有问题的段落', async t => {
+test('轻量核验最多查阅两轮工具，修订回复损坏也只尝试两次并自动撤下有问题的段落', async t => {
   let turns = 0
   let repairs = 0
   const observed: number[] = []
@@ -514,9 +952,43 @@ test('工具查阅有上限，修订回复损坏也只尝试两次并自动撤�
   const plan = await api.wait('needs_confirmation')
   await api.action({ action: 'confirm', outlineVersion: plan.outlineVersion! })
   await api.wait('published')
-  assert.deepEqual(observed, [2, 2, 0, 0, 0])
+  assert.deepEqual(observed, [2, 2, 0, 2, 0])
   assert.equal(repairs, 2)
   const group = (await api.app().inject('/api/groups/' + api.job.id)).json()
   assert.match(group.chapters[0].blocks[2].text, /^此处待核实/)
   assert.deepEqual(group.chapters[0].blocks[2].citations, [])
+})
+
+test('轻量两次修订后由独立审校员只读查证转述，不重写或恢复无依据的引号', async t => {
+  let repairs = 0
+  let checks = 0
+  let first = true
+  const api = await fixture(t, (input, wire) => {
+    if (input.rows && first) {
+      first = false
+      return { issues: [{ target: 'p3', code: 'quality', reason: '解释解惑。' }] }
+    }
+    if (input.issues) {
+      repairs++
+      return { patches: [{ id: 'p3', paragraph: { kind: 'source', text: '作者说老师要帮助学生“解开疑惑”。', refs: ['b1-e1'] } }] }
+    }
+    if (input.proposals) {
+      checks++
+      assert.equal(wire.tools?.length ?? 0, 0)
+      return { approved: [{ id: 'p3', refs: ['b1-e1'] }] }
+    }
+    return answer(input)
+  })
+  await api.upload('师说.txt', Buffer.from(sentence))
+  await api.wait('draft')
+  await api.action({ action: 'outline', question: '' })
+  const plan = await api.wait('needs_confirmation')
+  await api.action({ action: 'confirm', outlineVersion: plan.outlineVersion! })
+  const job = await api.wait('published')
+  assert.equal(repairs, 2)
+  assert.equal(checks, 1)
+  assert.deepEqual(job.gaps, [])
+  const group = (await api.app().inject('/api/groups/' + api.job.id)).json()
+  assert.equal(group.chapters[0].blocks[2].text, '作者说老师要帮助学生解开疑惑。')
+  assert.deepEqual(group.chapters[0].blocks[2].citations, ['b1-e1'])
 })

@@ -15,6 +15,7 @@ const id = z.string().min(1).max(256)
 const agentRequest = z.object({
   question: z.string().trim().min(1).max(6000),
   intent: z.enum(['ask', 'rewrite']),
+  research: z.boolean().optional(),
   context: turnContext.optional(),
   selection: modelSelection.optional(),
   chapterId: id.optional(),

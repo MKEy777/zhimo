@@ -3,6 +3,7 @@ import type { Paragraph } from '../../shared/types.js'
 import { citationIndex, provenance, sectionKey } from './schema.js'
 import type { DraftParagraph, Evidence, SectionDraft } from './schema.js'
 import { checkDraft } from './verify.js'
+import { inlineCitation, quotedText } from './inline.js'
 
 /** Assemble the lightweight research report: numbered sections followed by every cited passage. */
 export function publish(ctx: CompositionContext, outline: Outline, evidence: Evidence[], sections: SectionDraft[]): Publication {
@@ -42,10 +43,20 @@ export function publish(ctx: CompositionContext, outline: Outline, evidence: Evi
   const chapters = verified.map((draft, index) => {
     const id = sectionKey(index)
     const blocks: Paragraph[] = draft.paragraphs.map(row => {
-      for (const ref of row.refs) used.add(ref)
+      const refs = new Set(row.refs)
+      if (row.kind !== 'quote' && row.kind !== 'notice') {
+        for (const quoted of row.text.matchAll(quotedText())) {
+          const citation = inlineCitation(ctx, indexed, row.refs, quoted.slice(1).find(Boolean)!)
+          if (citation && !refs.has(citation.id)) {
+            indexed.set(citation.id, citation)
+            refs.add(citation.id)
+          }
+        }
+      }
+      for (const ref of refs) used.add(ref)
       return {
         id: `${id}-${row.id}`, kind: row.kind === 'quote' ? 'quote' : 'p', text: textOf(row),
-        terms: [], citations: [...new Set(row.refs)],
+        terms: [], citations: [...refs],
       }
     })
     return { id, title: outline.sections[index].title, blocks }

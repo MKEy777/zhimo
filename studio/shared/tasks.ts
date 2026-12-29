@@ -5,7 +5,9 @@ const id = z.string().min(1)
 const scope = z.object({ taskId: id, groupId: id, sourceFingerprint: id })
 const section = z.object({ chapterId: id, sectionId: id })
 const approved = scope.extend({ outlineVersion: id })
-export const edition = approved.extend({ versionId: id, contentFingerprint: id })
+export const edition = approved.extend({
+  versionId: id, contentFingerprint: id, skillVersion: id.optional(), modelFingerprint: id.optional(),
+})
 export type Edition = z.infer<typeof edition>
 
 export const task = scope.extend({

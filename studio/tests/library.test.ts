@@ -5,13 +5,46 @@ import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import Fastify from 'fastify'
-import { loadLegacy } from '../server/library/index.js'
+import { loadLegacy, validateReferences } from '../server/library/index.js'
 import { registerReader } from '../server/reader.js'
 import type { ReadingBundle, SourcePage } from '../shared/types.js'
 
 const runtime = fileURLToPath(new URL('../.runtime/library/', import.meta.url))
 const dataDir = fileURLToPath(new URL('../.local/', import.meta.url))
 const [legacy] = await loadLegacy(dataDir)
+
+test('读本的关系出处须覆盖两书，单侧、未知或越界的原文位置均不能发布', () => {
+  const ids = ['a', 'b', 'c']
+  const data: ReadingBundle = {
+    group: {
+      id: 'reader', title: '对读', description: '', sample: false, format: 'reader',
+      books: ids.map(id => ({ id, title: id, author: id })),
+      chapters: [{ id: 'ch01', title: '本章', blocks: [
+        { id: 'p', kind: 'p', text: '辨别词义', terms: [], citations: ['a', 'b'] },
+      ] }],
+      concepts: ids.map(id => ({ id, title: '同名词', bookId: id, aliases: [], definition: id,
+        citations: [id], links: [] })),
+      citations: Object.fromEntries(ids.map(id => [id, { id, bookId: id, sourceId: id,
+        label: id, block: 0, offset: 0, quote: id }])),
+    },
+    sources: ids.map(id => ({ id, bookId: id, title: id, blocks: [{ text: id }] })),
+  }
+  const edge = { to: 'b', type: '未决', citations: ['a', 'b'] }
+  data.group.concepts[0].links.push(edge)
+  validateReferences(data)
+  for (const wrong of [['a'], ['a', 'missing'], ['a', 'b', 'c'], []]) {
+    edge.citations = wrong
+    assert.throws(() => validateReferences(data), /两侧出处/)
+  }
+  edge.citations = ['a', 'b']
+  for (const offset of [-1, 0.1, NaN]) {
+    data.group.citations.a.offset = offset
+    assert.throws(() => validateReferences(data), /引文无法定位/)
+  }
+  data.group.citations.a.offset = 0
+  data.group.citations.a.quote = ''
+  assert.throws(() => validateReferences(data), /引文无法定位/)
+})
 
 test('legacy loader ignores absent libraries and rejects corrupted UTF-16 anchors', async t => {
   await mkdir(runtime, { recursive: true })
