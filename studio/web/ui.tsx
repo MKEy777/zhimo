@@ -14,14 +14,15 @@ export function Trouble({ children, retry }: { children: ReactNode; retry?: () =
   return <div className="trouble" role="alert"><span>{children}</span>{retry && <button className="quiet" onClick={retry}>重试</button>}</div>
 }
 
-export function Dialog({ title, children, onClose, className = '' }: {
-  title: string; children: ReactNode; onClose: () => void; className?: string
+export function Dialog({ title, children, onClose, className = '', suspended = false }: {
+  title: string; children: ReactNode; onClose: () => void; className?: string; suspended?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const callback = useRef(onClose)
   callback.current = onClose
   useEffect(() => {
+    if (suspended) return
     const dialog = ref.current
     const trigger = document.activeElement
     dialog?.showModal()
@@ -29,7 +30,7 @@ export function Dialog({ title, children, onClose, className = '' }: {
       dialog?.close()
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true })
     }
-  }, [])
+  }, [suspended])
   return <dialog className={`panel-dialog ${className}`} ref={ref} aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); callback.current() }}>
     <header className="dialog-bar">

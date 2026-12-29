@@ -1,0 +1,370 @@
+.bk-dialog {
+  width: min(740px, calc(100vw - 26px));
+  height: min(680px, calc(100dvh - 32px));
+}
+
+.bk-tabs {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  overflow-x: auto;
+}
+
+.bk-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 7px 12px;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.bk-tab:hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.bk-tab[aria-pressed='true'] {
+  background: var(--accent-light);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.bk-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 18px 20px 22px;
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+
+.bk-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px 15px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.bk-card h3 {
+  font: 700 17px/1.35 var(--serif);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bk-card h4 {
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.bk-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.bk-stat {
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--paper);
+  display: grid;
+  gap: 3px;
+}
+
+.bk-stat span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.bk-stat strong {
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.bk-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.bk-list {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 5px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.bk-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink);
+}
+
+.bk-notice.bk-warn {
+  border-left: 3px solid var(--seal);
+  color: var(--seal);
+}
+
+.bk-notice.bk-ok {
+  border-left: 3px solid var(--accent);
+  background: var(--accent-light);
+  color: var(--accent);
+}
+
+.bk-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.55;
+  cursor: pointer;
+}
+
+.bk-check input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  margin-top: 3px;
+  flex: none;
+  accent-color: var(--accent);
+}
+
+.bk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.bk-progress {
+  display: grid;
+  gap: 7px;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--paper);
+}
+
+.bk-progress-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.bk-progress progress {
+  height: 5px;
+}
+
+.bk-dropzone {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 16px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 6px;
+  background: var(--paper);
+}
+
+.bk-dropzone.bk-dragging {
+  border-color: var(--accent);
+  background: var(--accent-light);
+}
+
+.bk-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.bk-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 14px;
+  font-size: 12.5px;
+}
+
+.bk-meta-grid dt {
+  color: var(--muted);
+}
+
+.bk-meta-grid dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  word-break: break-all;
+}
+
+.bk-diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.bk-diff-table th,
+.bk-diff-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+.bk-diff-table th {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.bk-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bk-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.bk-tag.bk-tag-accent {
+  background: var(--accent-light);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.bk-item-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.bk-item-list > li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--paper);
+}
+
+.bk-item-info {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.bk-item-info strong {
+  font-size: 13px;
+}
+
+.bk-item-info small {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.bk-details summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 13px;
+}
+
+.bk-details ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.bk-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--surface);
+}
+
+.bk-wait-box {
+  padding: 22px 16px;
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent-light);
+}
+
+@media (max-width: 600px) {
+  .bk-dialog {
+    width: calc(100vw - 16px);
+    height: calc(100dvh - 16px);
+  }
+
+  .bk-tabs {
+    padding: 8px 10px;
+    gap: 4px;
+  }
+
+  .bk-tab {
+    flex: 1 1 auto;
+    justify-content: center;
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+
+  .bk-body {
+    padding: 12px 12px 16px;
+  }
+
+  .bk-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .bk-columns,
+  .bk-meta-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .bk-actions > button {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}

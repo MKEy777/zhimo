@@ -5,7 +5,8 @@ import type { FastifyInstance } from 'fastify'
 import type { Paragraph, ReadingBundle, ReadingPosition } from '../shared/types.js'
 
 const address = z.object({chapterId: z.string(), blockId: z.string()})
-const position = address.extend({offset: z.number().int().nonnegative(), percent: z.number().min(0).max(100)})
+const position = address.extend({offset: z.number().int().nonnegative(), percent: z.number().min(0).max(100),
+  sampledAt: z.number().int().nonnegative().optional()})
 const replacement = z.string().min(1).max(20000).regex(/^[^\r\n\u2028\u2029]+$/).refine(value => Boolean(value.trim()))
 const revision = address.extend({original: z.string(), replacement})
 const revert = revision.pick({chapterId: true, blockId: true, original: true})
@@ -32,7 +33,8 @@ function replaceText(block: Paragraph, text: string): Paragraph {
   return {...block, text, terms, edited: true, markdown: undefined}
 }
 
-export function registerReader(app: FastifyInstance, db: DatabaseSync, bundles: ReadingBundle[]) {
+export function registerReader(app: FastifyInstance, db: DatabaseSync, bundles: ReadingBundle[],
+  annotated?: (id: string, chapter: string, block: string) => boolean) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS reading_position (
       volume TEXT PRIMARY KEY, location TEXT NOT NULL
@@ -48,6 +50,12 @@ export function registerReader(app: FastifyInstance, db: DatabaseSync, bundles: 
   const groupKey = (volume:string, chapter:string, block:string) => JSON.stringify([volume, chapter, block])
   const progress = db.prepare('SELECT location FROM reading_position WHERE volume = ?')
   const changes = db.prepare('SELECT chapter, block, base, replacement FROM paragraph_edit WHERE volume = ?')
+  function savedPosition(id: string) {
+    const row = progress.get(id)
+    if (!row) return
+    try { return position.safeParse(JSON.parse(String(row.location))).data ?? null }
+    catch { return null }
+  }
   function install(bundle: ReadingBundle) {
     const { group } = bundle
     if (library.has(group.id)) throw new Error('书组编号重复')
@@ -58,11 +66,6 @@ export function registerReader(app: FastifyInstance, db: DatabaseSync, bundles: 
       delete block.edited
     }
     library.set(group.id, bundle)
-    const saved = progress.get(group.id)
-    if (saved) {
-      const pos: ReadingPosition = JSON.parse(String(saved.location))
-      if (group.chapters.find(ch => ch.id === pos.chapterId)?.blocks.some(b => b.id === pos.blockId)) group.progress = pos
-    }
     for (const row of changes.all(group.id)) {
       const chapter = group.chapters.find(ch => ch.id === row.chapter)
       const i = chapter?.blocks.findIndex(block => block.id === row.block) ?? -1
@@ -72,6 +75,15 @@ export function registerReader(app: FastifyInstance, db: DatabaseSync, bundles: 
       originals.set(groupKey(group.id, chapter.id, block.id), block)
       chapter.blocks[i] = replaceText(block, String(row.replacement))
     }
+    const pos = savedPosition(group.id)
+    if (pos === undefined) return
+    const chapter = (pos && group.chapters.find(ch => ch.id === pos.chapterId && ch.blocks.length)) || group.chapters.find(ch => ch.blocks.length)
+    const match = pos && chapter?.id === pos.chapterId && chapter.blocks.find(b => b.id === pos.blockId)
+    const block = match || chapter?.blocks[0]
+    if (!match || pos.offset > match.text.length) group.progressAdjusted = true
+    if (chapter && block) group.progress = { chapterId: chapter.id, blockId: block.id,
+      offset: match ? Math.min(block.text.length, pos.offset) : 0,
+      percent: match ? pos.percent : 0 }
   }
   for (const bundle of bundles) install(bundle)
   function remove(id: string) {
@@ -110,11 +122,17 @@ export function registerReader(app: FastifyInstance, db: DatabaseSync, bundles: 
     const group = getBundle(req.params.groupId)?.group
     if (!group) return res.code(404).send(missing)
     const pos = position.safeParse(req.body).data
-    if (!pos || !group.chapters.find(ch => ch.id === pos.chapterId)?.blocks.some(b => b.id === pos.blockId))
+    const target = pos && group.chapters.find(ch => ch.id === pos.chapterId)?.blocks.find(b => b.id === pos.blockId)
+    if (!pos || !target || pos.offset > target.text.length)
       return res.code(400).send({error:'无法定位阅读位置'})
-    putProgress.run(group.id, JSON.stringify(pos))
-    group.progress = pos
-    return pos
+    const { sampledAt, ...place } = pos
+    const prior = savedPosition(group.id)?.sampledAt
+    const now = Date.now()
+    if (sampledAt !== undefined && prior && prior <= now && sampledAt < prior) return group.progress
+    putProgress.run(group.id, JSON.stringify({ ...place, sampledAt: Math.min(now, sampledAt ?? now) }))
+    delete group.progressAdjusted
+    group.progress = place
+    return place
   })
   for (const operation of ['replace','undo']) {
     app.post<WithGroup>('/api/groups/:groupId/' + operation, async (req, res) => {
@@ -127,6 +145,8 @@ export function registerReader(app: FastifyInstance, db: DatabaseSync, bundles: 
       if (!chapter || index < 0) return res.code(404).send(missing)
       const current = chapter.blocks[index]
       if (current.text !== edit.original) return res.code(409).send({error:'段落内容已变化，请刷新后重新预览。'})
+      if (annotated?.(group.id, chapter.id, current.id))
+        return res.code(409).send({error:'本段已关联划线或笔记。请先在笔记中处理关联，原摘录会保留。'})
       const key = groupKey(group.id, chapter.id, current.id)
       const base = originals.get(key)
       if (operation === 'undo') {

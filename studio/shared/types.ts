@@ -65,6 +65,7 @@ export interface GroupSummary {
   progress?: ReadingPosition
 }
 export interface ReaderGroup extends Omit<GroupSummary, 'chapters'> {
+  progressAdjusted?: boolean
   chapters: Chapter[]
   topics?: import('./research.js').TopicLocation[]
   concepts: Concept[]

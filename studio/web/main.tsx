@@ -13,6 +13,7 @@ import type { Preferences, SettingsProps } from './settings'
 import { Brand, Trouble } from './ui'
 import { chapterCount, type LightGroup } from './volume'
 import './styles.css'
+const BackupDialog = lazy(() => import('./backup').then(m => ({ default: m.BackupDialog })))
 
 const ReaderSpace = lazy(() => import('./reader').then(module => ({ default: module.ReaderSpace })))
 const preferences: Preferences = { size: 19, theme: 'paper' }
@@ -51,12 +52,14 @@ function Cover({ group }: { group: LightGroup }) {
   </div>
 }
 
-function Shelf({ groups, loading, error, retry, settings, onAgent, local, commission }: {
+function Shelf({ groups, loading, error, retry, settings, onAgent, local, commission, offline }: {
+  offline: boolean
   groups: LightGroup[]; loading: boolean; error: string; retry: () => void;
   settings: SettingsProps; onAgent: () => void; local: boolean
   commission?: { count: number; start: (seed?: CommissionSeed) => void; tasks: () => void; manage: () => void }
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [backup, setBackup] = useState(false)
   const model = settings.main.value
   useEffect(() => { document.title = '知墨 · 书架' }, [])
   return <div className="shelf-screen" onDragOver={commission ? allowBookDrop : undefined} onDrop={commission ? event => {
@@ -72,6 +75,7 @@ function Shelf({ groups, loading, error, retry, settings, onAgent, local, commis
         <button className="solid" onClick={() => commission.start()}><Plus size={16} />新建书组</button>
         <button className="outline" onClick={commission.tasks}>编书委托{commission.count > 0 && ` · ${commission.count}`}</button>
         <button className="quiet" onClick={commission.manage}>管理书组</button>
+        {offline && <button className="quiet" onClick={() => setBackup(true)}>数据与备份</button>}
         <p className="subtle">可直接拖入原著。</p>
       </div>}
       {error && <Trouble retry={retry}>{error}</Trouble>}
@@ -102,6 +106,7 @@ function Shelf({ groups, loading, error, retry, settings, onAgent, local, commis
       {groups.length > 0 && <button className="quiet shelf-agent-open" onClick={onAgent}>{configured(model) ? '打开对话' : '打开 Agent'}<ArrowRight size={17} /></button>}
     </aside></div></div>}
     {settingsOpen && <SettingsDialog {...settings} onClose={() => setSettingsOpen(false)} />}
+    {backup && <Suspense fallback={<p role="status">正在打开数据与备份…</p>}><BackupDialog onClose={() => setBackup(false)} /></Suspense>}
   </div>
 }
 
@@ -113,6 +118,7 @@ function App() {
   const [retry, setRetry] = useState(0)
   const [local, setLocal] = useState(false)
   const [hasCommission, setHasCommission] = useState(false)
+  const [offline, setOffline] = useState(false)
   const [commissionScreen, setCommissionScreen] = useState<CommissionScreen>()
   const [manage, setManage] = useState(false)
   const [published, setPublished] = useState<Commission[]>([])
@@ -168,8 +174,9 @@ function App() {
     api<LightGroup[]>('/api/groups', options).then(setGroups)
       .catch(error => { if (!controller.signal.aborted) setLibraryError(messageOf(error)) })
       .finally(() => { if (!controller.signal.aborted) setLibraryLoading(false) })
-    api<{ app: string; commissions?: boolean }>('/api/health', options).then(health => {
+    api<{ app: string; commissions?: boolean; offlineReading?: boolean }>('/api/health', options).then(health => {
       setLocal(health.app === 'zhimo-studio')
+      setOffline(health.offlineReading === true)
       setHasCommission(health.commissions === true)
     }).catch(() => undefined)
     return () => controller.abort()
@@ -197,10 +204,10 @@ function App() {
     start: startCommission, tasks: showTasks, manage: () => setManage(true),
   } : undefined
   return <>
-    {!route ? <Shelf groups={groups} settings={settings} loading={libraryLoading} error={libraryError}
+    {!route ? <Shelf groups={groups} settings={settings} loading={libraryLoading} error={libraryError} offline={offline}
       retry={() => setRetry(value => value + 1)} local={local} onAgent={openAgent} commission={commission} />
       : <Suspense fallback={<p className="loading-body" role="status">正在打开读本…</p>}>
-        <ReaderSpace key={route.id} id={route.id} light={groups.find(group => group.id === route.id)?.light} work={route.work} initialAgent={startAgent === route.id}
+        <ReaderSpace key={route.id} id={route.id} offline={offline} light={groups.find(group => group.id === route.id)?.light} work={route.work} initialAgent={startAgent === route.id}
           settings={settings} onWork={openWorkspace} onRead={returnToReader} onProgress={onProgress}
           onCommission={commission?.start} onTasks={commission?.tasks} />
       </Suspense>}
@@ -209,7 +216,7 @@ function App() {
         <a className="quiet" href={readerHref(item.id)} onClick={() => setPublished(current => current.filter(task => task.id !== item.id))}>{item.format === 'report' ? '打开报告' : '打开读本'}<ArrowUpRight size={15} /></a></div>)}
     </div><button className="icon-btn" aria-label="关闭成书通知" onClick={() => setPublished([])}><X size={18} /></button></aside>}
     {commissionScreen && <CommissionDialog initial={commissionScreen} library={commissioned} settings={settings} onClose={() => setCommissionScreen(undefined)} />}
-    {manage && <GroupManager groups={groups} onClose={() => setManage(false)} onChange={async () => {
+    {manage && <GroupManager groups={groups} offline={offline} onClose={() => setManage(false)} onChange={async () => {
       await refreshGroups()
       void commissioned.refresh().catch(() => undefined)
     }} />}

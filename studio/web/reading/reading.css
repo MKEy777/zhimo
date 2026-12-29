@@ -1,0 +1,56 @@
+.reading-tools-panel { background:var(--paper); min-height:0; overflow:hidden; }
+.reading-tools-panel > div { height:100%; min-height:0; overflow:auto; }
+.reader-grid [hidden] { display:none !important; }
+.reader-tools [aria-expanded=true] { background:var(--accent-light); color:var(--accent); }
+.reader-block { position:relative; }
+.reader-block .reading-ink { background:color-mix(in srgb, var(--ink-color, #e6b64d) 42%, transparent); color:inherit; border-bottom:1px solid var(--ink-color); }
+.reading-ink[role=button] { cursor:pointer; }
+.reader-block .reading-hit { color:inherit; background:color-mix(in srgb, #f9bf32 48%, transparent); border-radius:2px; }
+.reading-marks { position:absolute; right:-32px; top:.32em; padding:3px; display:inline-flex; gap:2px; align-items:center; background:none; border:none; font:12px system-ui; color:var(--accent); }
+.reading-marks:hover { background:var(--accent-light); }
+.reading-preview-controls, .selection-menu { display:flex; align-items:center; background:var(--paper); padding:4px; gap:3px; border:1px solid var(--line); border-radius:9px; box-shadow:var(--shadow); }
+.reading-preview-controls { position:absolute; left:50%; bottom:20px; transform:translateX(-50%); z-index:7; white-space:nowrap; }
+.selection-menu button { white-space:nowrap; font-size:13px; padding:7px 9px; min-height:32px; }
+.reading-ref { position:relative; }
+.ref-preview { display:none; }
+.citation:focus-visible + .ref-preview, .citation:hover + .ref-preview { display:block; position:fixed; width:min(260px,55vw); max-height:min(210px,40vh); overflow:hidden; background:var(--paper); border:1px solid var(--line); box-shadow:var(--shadow); z-index:5; color:var(--ink); padding:12px; font:14px/1.65 system-ui; border-radius:8px; overflow-wrap:anywhere; pointer-events:none; }
+.ref-preview::before { content:attr(data-quote); }
+.ref-preview::after { content:attr(data-label); display:block; margin-top:5px; font-size:12px; color:var(--muted); }
+@media(max-width:1050px) {
+  .reader-tools .quiet > span { display:none; }
+}
+@media(max-width:860px) {
+  .reader-grid.is-preview .reading-tools-panel { visibility:hidden; pointer-events:none; }
+  .reading-tools-panel { width:min(430px,100%); }
+}
+@media(max-width:640px) {
+  .reader-tools .quiet { padding-inline:6px; }
+  .reading-marks { position:static; margin-top:-5px; }
+  .reading-preview-controls { bottom:10px; }
+  .reading-ref .ref-preview { display:none !important; }
+  .source-footer { flex-wrap:wrap; gap:3px; }
+}
+@media(max-width:400px) {
+  .reader-breadcrumb .brand { display:none; }
+  .reader-breadcrumb .shelf-return span { display:inline; }
+  .reader-breadcrumb .shelf-return { width:auto !important; padding-inline:4px; }
+  .reader-breadcrumb .shelf-return { min-height:34px; }
+  .reader-tools .quiet { padding-inline:5px; }
+  .selection-menu button { padding:6px; }
+}
+.graph-filters { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:7px 14px; border-bottom:1px solid var(--line); }
+.graph-filters input, .graph-filters select { border:1px solid var(--line); border-radius:6px; font:13px/1.5 system-ui; padding:5px; background:var(--paper); color:var(--ink); max-width:155px; }
+.graph-filters .quiet, .edge-end .quiet { font-size:13px; }
+.graph-search { position:relative; }
+.graph-results { position:absolute; top:100%; left:0; z-index:8; width:min(280px,80vw); background:var(--paper); padding:6px; max-height:200px; overflow:auto; box-shadow:var(--shadow); }
+.graph-results button { width:100%; justify-content:flex-start; text-align:left; }
+.edge-end, .sense-compare { color:var(--muted); font-size:14px; padding-block:5px; }
+.sense-compare > div { display:flex; overflow:auto; gap:8px; }
+.sense-compare article { flex:0 0 calc(50% - 4px); }
+.edge-end summary, .sense-compare summary { cursor:pointer; }
+@media(max-width:640px) {
+  .graph-filters { padding:5px 9px; }
+  .graph-filters input, .graph-filters select { width:clamp(81px,26vw,120px); }
+  .concept-dialog { overflow:auto; }
+  .concept-dialog .index-body { min-height:280px; }
+}

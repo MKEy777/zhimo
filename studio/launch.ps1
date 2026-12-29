@@ -1,16 +1,20 @@
-param([switch]$NoBrowser, [switch]$StopServer)
+﻿param([switch]$NoBrowser, [switch]$StopServer, [switch]$Rollback)
 
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $port = if ($env:ZHIMO_PORT) { [int]$env:ZHIMO_PORT } else { 18769 }
 $base = "http://127.0.0.1:$port"
+$defaultDir = Join-Path $PSScriptRoot '.local'
+$statePath = Join-Path $defaultDir '.zhimo-library-state.json'
+
 function Test-StudioReady {
     try {
         $health = Invoke-RestMethod -Uri "$base/api/health" -TimeoutSec 2
         return $health.app -eq 'zhimo-studio'
     } catch { return $false }
 }
-if ($StopServer) {
+
+function Stop-StudioServer {
     if (Test-StudioReady) {
         $null = Invoke-RestMethod -Method Post -Uri "$base/api/quit" -Headers @{ 'X-Zhimo' = 'studio' } -ContentType 'application/json' -Body '{}' -TimeoutSec 5
         $limit = (Get-Date).AddSeconds(10)
@@ -19,20 +23,117 @@ if ($StopServer) {
             Start-Sleep -Milliseconds 200
         }
     }
+}
+
+function Read-SwitchState {
+    if ($env:ZHIMO_DATA_DIR -or -not (Test-Path -LiteralPath $statePath)) { return $null }
+    try {
+        return Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch { return $null }
+}
+
+function Get-ActiveDataDir {
+    if ($env:ZHIMO_DATA_DIR) { return $env:ZHIMO_DATA_DIR }
+    $state = Read-SwitchState
+    if ($state -and $state.activeDir) {
+        $candidate = [System.IO.Path]::GetFullPath([string]$state.activeDir)
+        $restoredPrefix = [System.IO.Path]::GetFullPath((Join-Path $defaultDir 'restored-libraries')) + [System.IO.Path]::DirectorySeparatorChar
+        if (($candidate.Equals($defaultDir, [System.StringComparison]::OrdinalIgnoreCase) -or
+            $candidate.StartsWith($restoredPrefix, [System.StringComparison]::OrdinalIgnoreCase)) -and
+            (Test-Path -LiteralPath $candidate)) {
+            return $candidate
+        }
+    }
+    return $defaultDir
+}
+
+function Invoke-NativeRollback([string]$Reason) {
+    if ($env:ZHIMO_DATA_DIR) {
+        throw 'ZHIMO_DATA_DIR is set; rollback does not modify the default user library.'
+    }
+    $node = (Get-Command node.exe).Source
+    $cli = Join-Path $PSScriptRoot 'build/server/backup/cli.js'
+    if (Test-Path -LiteralPath $cli) {
+        $argsList = @($cli, 'rollback', '--default-dir', $defaultDir, '--original')
+        if ($Reason) { $argsList += @('--reason', $Reason) }
+        $null = & $node @argsList
+        if ($LASTEXITCODE -ne 0) { throw 'Library rollback failed.' }
+        return
+    }
+    if (Test-Path -LiteralPath $statePath) {
+        $tmp = Join-Path $defaultDir (".tmp-rollback-{0}.json" -f [Guid]::NewGuid().ToString('N'))
+        $payload = @{
+            version = 1
+            activeDir = $defaultDir
+            previousDir = $null
+            originalDir = $defaultDir
+            status = if ($Reason) { 'rolled_back' } else { 'stable' }
+            switchedAt = (Get-Date).ToUniversalTime().ToString('o')
+            pendingAttempts = 0
+        }
+        if ($Reason) {
+            $payload.lastFailure = @{
+                at = (Get-Date).ToUniversalTime().ToString('o')
+                failedDir = $defaultDir
+                reason = $Reason
+            }
+        }
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($tmp, ($payload | ConvertTo-Json -Depth 4), $utf8NoBom)
+        Move-Item -LiteralPath $tmp -Destination $statePath -Force
+    }
+}
+
+function Start-StudioOnce([string]$NodeExe) {
+    $dataDir = Get-ActiveDataDir
+    $null = New-Item -ItemType Directory -Path $dataDir -Force
+    $instance = Start-Process -FilePath $NodeExe -ArgumentList 'build/server/main.js' -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $dataDir 'server.log') -RedirectStandardError (Join-Path $dataDir 'server.err.log')
+    $limit = (Get-Date).AddSeconds(30)
+    while (-not (Test-StudioReady)) {
+        if ($instance.HasExited -or (Get-Date) -gt $limit) {
+            if (-not $instance.HasExited) {
+                try { Stop-Process -Id $instance.Id -Force -ErrorAction SilentlyContinue } catch {}
+            }
+            return @{ Ready = $false; DataDir = $dataDir }
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    return @{ Ready = $true; DataDir = $dataDir }
+}
+
+if ($StopServer) {
+    Stop-StudioServer
     return
 }
+
+if ($Rollback) {
+    Stop-StudioServer
+    Invoke-NativeRollback ''
+    Write-Output "Rolled back to default library: $defaultDir"
+    if ($NoBrowser) { return }
+}
+
 if (-not (Test-StudioReady)) {
     $node = (Get-Command node.exe).Source
     if (-not (Test-Path -LiteralPath 'dist/index.html') -or -not (Test-Path -LiteralPath 'build/server/main.js')) {
         throw 'Run npm.cmd run build in studio before launching.'
     }
-    $dataDir = if ($env:ZHIMO_DATA_DIR) { $env:ZHIMO_DATA_DIR } else { Join-Path $PSScriptRoot '.local' }
-    $null = New-Item -ItemType Directory -Path $dataDir -Force
-    $instance = Start-Process -FilePath $node -ArgumentList 'build/server/main.js' -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $dataDir 'server.log') -RedirectStandardError (Join-Path $dataDir 'server.err.log')
-    $limit = (Get-Date).AddSeconds(30)
-    while (-not (Test-StudioReady)) {
-        if ($instance.HasExited -or (Get-Date) -gt $limit) { throw "Startup failed. Check $dataDir/server.err.log" }
-        Start-Sleep -Milliseconds 250
+    $beforeState = Read-SwitchState
+    $wasPending = ($null -ne $beforeState -and $beforeState.status -eq 'pending')
+    $attempt = Start-StudioOnce $node
+    if (-not $attempt.Ready) {
+        $afterState = Read-SwitchState
+        if (-not $env:ZHIMO_DATA_DIR -and ($wasPending -or ($null -ne $afterState -and ($afterState.status -eq 'pending' -or $afterState.status -eq 'rolled_back')))) {
+            if ($null -ne $afterState -and $afterState.status -eq 'pending') {
+                Invoke-NativeRollback '新资料库启动健康检查失败，已自动回退到原资料库。'
+            }
+            $retry = Start-StudioOnce $node
+            if (-not $retry.Ready) {
+                throw "Startup failed after automatic rollback. Check $($retry.DataDir)/server.err.log"
+            }
+        } else {
+            throw "Startup failed. Check $($attempt.DataDir)/server.err.log"
+        }
     }
 }
 if ($NoBrowser) { Write-Output $base } else { Start-Process -FilePath $base }

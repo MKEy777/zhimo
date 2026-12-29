@@ -241,6 +241,43 @@ async function run(target, previous) {
   } finally { await page.close() }
 }
 
+// Optional P5 integration with real published bundles, source files and research checkpoints.
+async function verifyLibrary(deep, report) {
+  const call = async (path, method = 'GET', body, extra = {}, status = 200) => {
+    const result = await fetch(origin + '/api/' + path, { method, headers: { ...(body === undefined ? { 'X-Zhimo': 'studio' } : headers), ...extra },
+      body: Buffer.isBuffer(body) ? body : JSON.stringify(body) })
+    if (result.status !== status) throw Error(path + ' ' + result.status + ': ' + (await result.text()).slice(0, 230))
+    return result
+  }
+  for (const job of [deep, report]) {
+    const path = 'groups/' + job.id
+    const results = await (await call(path + '/search', 'POST', { scope: 'source', query: '请教' })).json()
+    assert.ok(results.items.length)
+    const target = results.items[0].target
+    assert.equal(target.kind, 'source')
+    await call(path + '/annotations', 'POST', { kind: 'note', target, body: 'edition-' + job.id }, {}, 201)
+  }
+  const isolated = await (await call('groups/' + report.id + '/search', 'POST', { query: 'edition-' + deep.id })).json()
+  assert.equal(isolated.totalBlocks, 0)
+  const job = await (await call('backups', 'POST', {}, {}, 202)).json()
+  await expect.poll(async () => (await api('backups/' + job.id)).state).toBe('ready')
+  const data = Buffer.from(await (await call('backups/' + job.id + '/download')).arrayBuffer())
+  const { preflightId, archiveSha256 } = await (await call('backups/preflight', 'POST', data, { 'Content-Type': 'application/octet-stream' })).json()
+  const restored = await (await call('backups/restore', 'POST', { preflightId, archiveSha256, confirm: true })).json()
+  assert.equal(restored.manifest.stats.publishedGroups, 2)
+  assert.equal(restored.unlocatableAnnotations.length, 0)
+  assert.ok(restored.manifest.stats.manuscripts >= 2)
+  assert.equal(restored.canSwitch, false)
+  const path = 'groups/' + deep.id
+  const summary = await api(path + '/removal')
+  assert.equal(summary.notes, 1)
+  await call(path, 'DELETE', undefined, {}, 409)
+  await call(path, 'DELETE', undefined, { 'X-Zhimo-Removal': summary.revision })
+  await call(path + '/annotations', 'GET', undefined, {}, 404)
+  assert.equal((await api('groups/' + report.id + '/removal')).notes, 1)
+  console.log('Verified both published formats, source anchors, isolated backup and removal.')
+}
+
 try {
   model.listen(0, host)
   await once(model, 'listening')
@@ -256,6 +293,7 @@ try {
     assert.equal((await api('commissions/' + job.id)).status, 'published')
     assert.equal((await api('groups/' + job.id)).title, job.title)
   }
+  if (process.argv.includes('--verify-library')) await verifyLibrary(deep, report)
   assert.equal(calls, count)
   assert.deepEqual(errors, [])
   console.log('Restarted with both editions and no additional requests.')

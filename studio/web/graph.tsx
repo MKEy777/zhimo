@@ -1,8 +1,7 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Focus, Minus, Plus } from 'lucide-react'
 import { Background, BaseEdge, EdgeLabelRenderer, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, getBezierPath, useReactFlow } from '@xyflow/react'
 import type { Edge, EdgeProps, Node as FlowNode, NodeProps } from '@xyflow/react'
-import dagre from '@dagrejs/dagre'
 import type { Concept } from '../shared/types'
 import type { GraphRelationship } from './graph-scope'
 import '@xyflow/react/dist/style.css'
@@ -23,39 +22,52 @@ function Relationship({ id, label, sourceX, sourceY, targetX, targetY, sourcePos
 const nodeTypes = { concept: TermNode }
 const edgeTypes = { relationship: Relationship }
 
-function graphOf(concepts: Concept[], links: GraphRelationship[]) {
-  const layout = new dagre.graphlib.Graph()
-  layout.setGraph({ rankdir: 'TB', nodesep: 32, ranksep: 56, acyclicer: 'greedy' })
-  layout.setDefaultEdgeLabel(() => ({}))
-  for (const { id } of concepts) layout.setNode(id, { width: 156, height: 48 })
-  const edges: Edge[] = links.map(link => {
-    layout.setEdge(link.source, link.target)
-    return {
-      id: link.id, source: link.source, target: link.target, label: link.label, type: 'relationship',
-      markerEnd: link.directed ? { type: MarkerType.ArrowClosed, color: '#496656' } : undefined,
+type Point = { x: number; y: number }
+const positions = new Map<string, Point[]>()
+function useLayout(concepts: Concept[], links: GraphRelationship[]) {
+  const key = useMemo(() => JSON.stringify({ ids: concepts.map(c => c.id), pairs: links.map(l => [l.source, l.target]) }), [concepts, links])
+  const [result, setResult] = useState<{ key: string; points?: Point[] }>()
+  useEffect(() => {
+    const cached = positions.get(key)
+    if (cached) { setResult({ key, points: cached }); return }
+    if (!concepts.length) return
+    let worker: Worker
+    try {
+      worker = new Worker(new URL('./reading/graph-worker.ts', import.meta.url), { type: 'module' })
+    } catch { setResult({ key }); return }
+    worker.onmessage = ({ data }: MessageEvent<Point[]>) => {
+      if (positions.size >= 12) positions.delete(positions.keys().next().value!)
+      positions.set(key, data)
+      setResult({ key, points: data })
+      worker.terminate()
     }
-  })
-  dagre.layout(layout)
-  const nodes: GraphNode[] = concepts.map(concept => {
-    const { id } = concept
-    const point = layout.node(id)
-    return { id, type: 'concept', ariaLabel: concept.title, data: { label: concept.title, selected: false },
-      position: { x: point.x - 78, y: point.y - 24 } }
-  })
-  return { nodes, edges }
+    worker.onerror = () => { setResult({ key }); worker.terminate() }
+    worker.postMessage(JSON.parse(key))
+    return () => worker.terminate()
+  }, [key, concepts.length])
+  return result?.key === key ? result : undefined
 }
 
 function GraphCanvas({ concepts, links, selected, onSelect, onEdge }: {
   concepts: Concept[]; links: GraphRelationship[]; selected: string
   onSelect: (id: string) => void; onEdge: (id: string) => void
 }) {
-  const graph = useMemo(() => graphOf(concepts, links), [concepts, links])
-  const nodes = useMemo(() => graph.nodes.map(node => ({ ...node, data: { ...node.data, selected: node.id === selected } })), [graph, selected])
+  const result = useLayout(concepts, links)
+  const points = result?.points
+  const nodes = useMemo<GraphNode[]>(() => points ? concepts.map(({ id, title }, i) => ({
+    id, type: 'concept', ariaLabel: title, data: { label: title, selected: id === selected }, position: points[i],
+  })) : [], [points, concepts, selected])
+  const edges = useMemo<Edge[]>(() => links.map(link => ({
+    id: link.id, source: link.source, target: link.target, label: link.label, type: 'relationship',
+    markerEnd: link.directed ? { type: MarkerType.ArrowClosed, color: '#496656' } : undefined,
+  })), [links])
   const flow = useReactFlow()
-  useEffect(() => { const frame = requestAnimationFrame(() => { void flow.fitView({ padding: 0.16, maxZoom: 1.2 }) }); return () => cancelAnimationFrame(frame) }, [flow, graph])
+  useEffect(() => { const frame = requestAnimationFrame(() => { void flow.fitView({ padding: 0.16, maxZoom: 1.2 }) }); return () => cancelAnimationFrame(frame) }, [flow, points])
+  if (!concepts.length) return <p className="dialog-empty">筛选后没有概念。</p>
+  if (!points) return <p className="dialog-empty" role="status">{result ? "图谱布局失败，请切换至概念列表。" : "正在排布概念…"}</p>
   return <div className="graph-canvas">
-    <ReactFlow nodes={nodes} edges={graph.edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} fitView fitViewOptions={{ padding: 0.16, maxZoom: 1.2 }}
-      nodesDraggable={false} nodesConnectable={false} minZoom={0.12} maxZoom={2} onNodeClick={(_, node) => onSelect(node.id)}
+    <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} fitView fitViewOptions={{ padding: 0.16, maxZoom: 1.2 }}
+      nodesDraggable={false} nodesConnectable={false} minZoom={0.015} maxZoom={2} onNodeClick={(_, node) => onSelect(node.id)}
       onEdgeClick={(_, edge) => onEdge(edge.id)}
       onSelectionChange={({ nodes: picked, edges }) => { if (picked[0]) onSelect(picked[0].id); else if (edges[0]) onEdge(edges[0].id) }}
       ariaLabelConfig={{ 'node.a11yDescription.default': '按回车键选择概念。', 'edge.a11yDescription.default': '按回车键查看关系依据。', 'controls.ariaLabel': '图谱控制' }}>

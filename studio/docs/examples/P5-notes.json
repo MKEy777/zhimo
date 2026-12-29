@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "exportedAt": "2026-12-29T05:35:23.989Z",
+  "warning": "本文件包含个人阅读笔记与摘录，请妥善保管。",
+  "includesPrivate": false,
+  "group": {
+    "id": "learning",
+    "title": "自学时，为什么还要请教别人？",
+    "books": [
+      {
+        "id": "xun",
+        "title": "劝学",
+        "author": "荀子"
+      },
+      {
+        "id": "han",
+        "title": "师说",
+        "author": "韩愈"
+      }
+    ]
+  },
+  "count": 3,
+  "items": [
+    {
+      "id": "8c87aff6-0cfb-4340-a414-6011324d519b",
+      "kind": "highlight",
+      "body": "",
+      "color": "#e6b64d",
+      "colorLabel": "浅黄",
+      "private": false,
+      "tags": [],
+      "revision": 1,
+      "createdAt": "2026-12-29T05:35:20.842Z",
+      "updatedAt": "2026-12-29T05:35:20.842Z",
+      "anchor": {
+        "target": {
+          "kind": "reader",
+          "chapterId": "borrow",
+          "blockId": "means",
+          "from": 0,
+          "to": 47,
+          "text": "荀子把这种能力称为“善假于物”。这里的“假”是借助的意思。想过河的人，得先看清手边有什么能用。"
+        },
+        "status": "verified",
+        "excerpt": "荀子把这种能力称为“善假于物”。这里的“假”是借助的意思。想过河的人，得先看清手边有什么能用。",
+        "contentHash": "6b1859df081f22b88367429d465e2bed0bc476b74bac1b90a2070adeba956e45",
+        "locationLabel": "读本 · 靠自己，也可以借力",
+        "bookId": "xun",
+        "bookTitle": "劝学",
+        "author": "荀子",
+        "chapterTitle": "靠自己，也可以借力"
+      }
+    },
+    {
+      "id": "17c1c816-abe0-4fa5-ac5a-901342fb1c71",
+      "kind": "note",
+      "body": "读到这里，先回想一个自己的例子。",
+      "color": "#5d97c4",
+      "colorLabel": "缥蓝",
+      "private": false,
+      "tags": [],
+      "revision": 1,
+      "createdAt": "2026-12-29T05:35:22.510Z",
+      "updatedAt": "2026-12-29T05:35:22.510Z",
+      "anchor": {
+        "target": {
+          "kind": "source",
+          "sourceId": "learning-xunzi",
+          "block": 2,
+          "from": 37,
+          "to": 41,
+          "text": "善假于物"
+        },
+        "status": "verified",
+        "excerpt": "善假于物",
+        "contentHash": "2d095cd0ce60fc8956ae01479c797ba036f0c601df2f81b0a12246b3802a3423",
+        "locationLabel": "《劝学》 · 劝学（节选）",
+        "bookId": "xun",
+        "bookTitle": "劝学",
+        "author": "荀子",
+        "sourceTitle": "劝学（节选）"
+      }
+    },
+    {
+      "id": "1be8697f-77fa-4220-8ae7-31898830225d",
+      "kind": "note",
+      "body": "先录一遍自己的练习。\n请朋友指出哪一拍开始落后。",
+      "color": "#5d97c4",
+      "colorLabel": "缥蓝",
+      "private": false,
+      "tags": [
+        "复读"
+      ],
+      "revision": 1,
+      "createdAt": "2026-12-29T05:35:23.971Z",
+      "updatedAt": "2026-12-29T05:35:23.971Z",
+      "anchor": null
+    }
+  ]
+}

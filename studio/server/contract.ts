@@ -5,6 +5,7 @@ import type { ReadingBundle } from '../shared/types.js'
 export interface AgentContext {
   db: DatabaseSync
   dataDir: string
+  activeThreads?: Set<string>
   // Each call resolves a group including the latest local rewrites.
   getBundle(groupId: string): ReadingBundle | undefined
 }

@@ -1,14 +1,27 @@
+import { clearPublicDrafts } from './annotations/drafts'
 import { useEffect, useRef, useState } from 'react'
 import { api, change, groupApi, messageOf, request } from './api'
 import { Dialog, Trouble } from './ui'
 import type { LightGroup } from './volume'
 
-export function GroupManager({ groups, onClose, onChange }: {
+interface RemovalSummary { generated: boolean; notes: number; highlights: number; trashed: number; threads: number; revision: string }
+
+export function GroupManager({ groups, onClose, onChange, offline }: {
+  offline?: boolean
   groups: LightGroup[]; onClose: () => void; onChange: () => Promise<void>
 }) {
   const [editing, setEditing] = useState('')
   const [title, setTitle] = useState('')
   const [remove, setRemove] = useState<LightGroup>()
+  const [summary, setSummary] = useState<RemovalSummary>()
+  useEffect(() => {
+    if (!offline || !remove) return
+    const controller = new AbortController()
+    api<RemovalSummary>(groupApi(remove.id) + '/removal', { signal: controller.signal })
+      .then(info => { if (!controller.signal.aborted) setSummary(info) })
+      .catch(failure => { if (!controller.signal.aborted) setError(messageOf(failure)) })
+    return () => controller.abort()
+  }, [remove, offline])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [hidden, setHidden] = useState<{ id: string; title?: string }[]>([])
@@ -46,7 +59,10 @@ export function GroupManager({ groups, onClose, onChange }: {
           <strong>{group.title}</strong>
           <div className="commission-actions">
             <button className="quiet" disabled={busy} aria-label={`重命名 ${group.title}`} onClick={() => { setEditing(group.id); setTitle(group.title) }}>重命名</button>
-            <button className="quiet" disabled={busy} aria-label={`移除 ${group.title}`} onClick={() => setRemove(group)}>移除</button>
+            <button className="quiet" disabled={busy} aria-label={`移除 ${group.title}`} onClick={() => {
+              if (remove?.id === group.id) return
+              setError(''); setSummary(undefined); setRemove(group)
+            }}>移除</button>
           </div>
         </>}
       </li>)}</ul>
@@ -57,10 +73,18 @@ export function GroupManager({ groups, onClose, onChange }: {
       </button>)}
       {remove && <section className="commission-section" aria-label="确认移除">
         <h3>移除《{remove.title}》？</h3>
-        <p className="subtle">{remove.light && !remove.sample ? '同时移除本机导入副本、委托和相关阅读记录。' : '此书组将从书架隐藏。'}</p>
+        {offline && !summary ? <p role="status">{error ? '请返回后重新查看影响范围。' : '正在核对关联记录…'}</p> :
+          (summary?.generated ?? Boolean((remove.light || remove.format) && !remove.sample)) ? <>
+            <p>{summary ? '将永久删除本机导入副本、委托、会话和阅读记录。原文件保持不变。' : '同时移除本机导入副本、委托和相关阅读记录。'}</p>
+            {summary && <p>包括 {summary.notes} 条笔记、{summary.highlights} 处划线、回收站 {summary.trashed} 项和 {summary.threads} 个会话。</p>}
+            {summary && <a className="quiet" href={'#read/' + encodeURIComponent(remove.id)} onClick={onClose}>先打开读本，在笔记中导出</a>}
+          </> : <p className="subtle">此书组将从书架隐藏。恢复后仍可查看原有的阅读记录和笔记。</p>}
         <div className="commission-actions">
           <button className="outline" disabled={busy} onClick={() => setRemove(undefined)}>返回</button>
-          <button className="solid" disabled={busy} onClick={() => void apply(() => request(groupApi(remove.id), { method: 'DELETE' }))}>确认移除</button>
+          <button className="solid" disabled={busy || (offline && !summary)} onClick={() => void apply(async () => {
+            await request(groupApi(remove.id), { method: 'DELETE', headers: summary ? { 'X-Zhimo-Removal': summary.revision } : undefined })
+            if (summary?.generated) clearPublicDrafts(remove.id)
+          })}>确认移除</button>
         </div>
       </section>}
       {error && <Trouble>{error}</Trouble>}

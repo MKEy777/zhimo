@@ -1,4 +1,5 @@
 import type { AgentEvent, AgentRequest, ModelInfo } from '../shared/types'
+import { bindLibrary, identifyLibrary } from './library'
 
 export const groupApi = (id: string) => `/api/groups/${encodeURIComponent(id)}`
 export const messageOf = (error: unknown) => error instanceof Error ? error.message : '操作失败，请重试。'
@@ -14,8 +15,10 @@ export function configured(model?: ModelInfo) {
 export async function request(path: string, options: RequestInit = {}) {
   const headers = new Headers(options.headers)
   headers.set('X-Zhimo', 'studio')
+  if (!path.startsWith('/api/backups') && path !== '/api/health') bindLibrary(headers)
   if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
   const response = await fetch(path, { ...options, headers, credentials: 'same-origin' })
+  identifyLibrary(response)
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { error?: string } | null
     throw new Error(body?.error || `知墨服务暂时无法完成此操作（${response.status}）。`)

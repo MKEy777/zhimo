@@ -22,6 +22,11 @@ interface CommissionOptions {
   store: Store
   directory: string
   reader: ReturnType<typeof registerReader>
+  personal?: {
+    counts(id: string): { notes: number; highlights: number; trashed: number }
+    remove(id: string): void
+    evict?(id: string): void
+  }
 }
 type Scope = { id: string }
 type BookScope = Scope & { bookId: string }
@@ -44,7 +49,7 @@ function input<T>(schema: z.ZodType<T>, body: unknown) {
   return parsed.data
 }
 
-export async function registerCommissions(app: FastifyInstance, { store, directory, reader }: CommissionOptions) {
+export async function registerCommissions(app: FastifyInstance, { store, directory, reader, personal }: CommissionOptions) {
   const { db } = store
   initRuntime(store)
   initSkills(db)
@@ -175,14 +180,29 @@ export async function registerCommissions(app: FastifyInstance, { store, directo
     bundle.group.title = data.title
     return { ok: true }
   })
+  function removalSummary(id: string) {
+    if (!reader(id)) throw new AgentProblem(404, '找不到这部读本。')
+    const generated = Boolean(db.prepare('SELECT 1 FROM publication WHERE job=?').get(id))
+    const counts = personal?.counts(id) ?? { notes: 0, highlights: 0, trashed: 0 }
+    const threads = Number(db.prepare('SELECT count(*) AS n FROM agent_thread WHERE group_id=?').get(id)?.n)
+    return { generated, ...counts, threads, revision: [counts.notes, counts.highlights, counts.trashed, threads].join('-') }
+  }
+  if (personal) app.get<{ Params: Scope }>('/api/groups/:id/removal', async request => removalSummary(request.params.id))
   app.delete<{ Params: Scope }>('/api/groups/:id', async request => {
     const { id } = request.params
     const bundle = reader(id)
     if (!bundle) throw new AgentProblem(404, '找不到这部读本。')
     const generated = Boolean(db.prepare('SELECT 1 FROM publication WHERE job=?').get(id))
+    if (generated && personal) {
+      const summary = removalSummary(id)
+      if ((summary.notes || summary.highlights || summary.trashed || request.headers['x-zhimo-removal']) &&
+          request.headers['x-zhimo-removal'] !== summary.revision)
+        throw new AgentProblem(409, '书组记录已变化，请重新查看移除范围。')
+    }
     const discardPath = generated ? materialsPath(directory, id) : undefined
     store.transaction(() => {
       if (generated) {
+        personal?.remove(id)
         db.prepare('DELETE FROM commission WHERE id=?').run(id)
         db.prepare('DELETE FROM shelf_setting WHERE id=?').run(id)
         for (const table of ['agent_turn', 'agent_compaction', 'agent_pi_session', 'agent_thread']) {
@@ -193,6 +213,7 @@ export async function registerCommissions(app: FastifyInstance, { store, directo
       } else db.prepare('INSERT OR REPLACE INTO shelf_setting(id,title,hidden) VALUES(?,?,1)').run(id, bundle.group.title)
     })
     reader.remove(id)
+    personal?.evict?.(id)
     notify()
     if (discardPath) await rm(discardPath, { recursive: true, force: true, maxRetries: 3 })
     return { ok: true }

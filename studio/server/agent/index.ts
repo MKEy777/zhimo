@@ -42,11 +42,11 @@ function clientSignal(reply: FastifyReply, shutdown: AbortSignal, timeout: numbe
   return { disconnected: disconnected.signal, signal: AbortSignal.any([disconnected.signal, shutdown, AbortSignal.timeout(timeout)]) }
 }
 
-export const registerAgent: RegisterAgent = async (app, { db, getBundle, dataDir }) => {
+export const registerAgent: RegisterAgent = async (app, { db, getBundle, dataDir, activeThreads }) => {
   const settings = modelSettings(db)
   const preferences = agentPreferences(db)
   const threads = threadHistory(db)
-  const active = new Set<string>()
+  const active = activeThreads ?? new Set<string>()
   const shutdown = new AbortController()
   app.addHook('preClose', async () => shutdown.abort())
 
