@@ -16,6 +16,7 @@ import { registerBackup } from './backup/index.js'
 import { getOrCreateLibraryRootId, resolveBootstrap } from './backup/bootstrap.js'
 import { runMigrations, WORKBENCH_MIGRATION, READING_PREFERENCES_MIGRATION } from './backup/migrate.js'
 import { appVersion, diagnostics, registerSystem } from './system/index.js'
+import { PORT_CONFLICT_EXIT, startupFailure, startupReporter } from './system/startup.js'
 import { registerReadingPreferences } from './system/reading-preferences.js'
 import { changeJob } from './commission/actions.js'
 import { isActive } from './commission/runner.js'
@@ -31,22 +32,28 @@ const instanceId = process.env.ZHIMO_INSTANCE_ID ||= randomUUID()
 const bootId = randomUUID()
 const port = Number(process.env.ZHIMO_PORT || 18769)
 const host = '127.0.0.1'
+const reportStartup = startupReporter(portable, instanceId, bootId)
+let retryablePortConflict = false
 async function start() {
+  reportStartup('database')
   const boot = resolveBootstrap(options)
   const { dataDir } = boot
-  const library = portable ? getOrCreateLibraryRootId(options.defaultDir) + ':' + (boot.activeLibraryId ?? 'original')
-    : boot.activeLibraryId ?? (boot.customDir ? createHash('sha256').update(dataDir).digest('hex') : 'original')
   const log = diagnostics(dataDir)
   const app = Fastify({bodyLimit: 256 * 1024})
+  let binding = false
   try {
+    const library = portable ? getOrCreateLibraryRootId(options.defaultDir) + ':' + (boot.activeLibraryId ?? 'original')
+      : boot.activeLibraryId ?? (boot.customDir ? createHash('sha256').update(dataDir).digest('hex') : 'original')
     mkdirSync(dataDir, { recursive: true })
     const db = new DatabaseSync(join(dataDir, 'studio.sqlite3'))
     app.addHook('onClose', async () => db.close())
+    runMigrations(db, [WORKBENCH_MIGRATION, READING_PREFERENCES_MIGRATION])
     db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;')
     const store = new Store(db)
-    runMigrations(db, [WORKBENCH_MIGRATION, READING_PREFERENCES_MIGRATION])
     const bundles = store.shelf([...await loadLegacy(dataDir), sampleBundle()])
-    const mutations = new Set<object>()
+    reportStartup('service')
+    const mutations = new Map<object, boolean>()
+    let closing = false
     app.addHook('onRequest', async (req, res) => {
       const origin = req.headers.origin
       if (req.headers.host !== host + ':' + port || (origin && origin !== 'http://' + req.headers.host))
@@ -70,14 +77,15 @@ async function start() {
           return res.code(403).send({error:'请重新打开知墨。'})
         if (!['GET', 'HEAD'].includes(req.method) && !req.url.startsWith('/api/backups') && req.url !== '/api/quit' &&
             !/^\/api\/groups\/[^/]+\/(search|annotations\/export)(\?|$)/.test(req.url)) {
-          mutations.add(req)
+          if (closing) return res.code(409).send({error:'知墨正在退出，请重新打开后再操作。'})
+          mutations.set(req, /^\/api\/groups\/[^/]+\/(agent|threads\/[^/]+\/compact)(\?|$)/.test(req.url))
           req.raw.once('aborted', () => mutations.delete(req))
           res.raw.once('close', () => mutations.delete(req))
         }
       }
     })
     const activeThreads = new Set<string>()
-    const activeJob = db.prepare("SELECT 1 FROM commission WHERE json_extract(state, '$.status') IN ('preparing','running') LIMIT 1")
+    const activeJob = db.prepare("SELECT json_extract(state, '$.stage') AS stage FROM commission WHERE json_extract(state, '$.status') IN ('preparing','running')")
     const busy = () => !!mutations.size || !!activeThreads.size || !!activeJob.get()
     const backup = await registerBackup(app, { db, dataDir, ...options, busy, instanceId, bootId, appVersion })
     registerReadingPreferences(app, db)
@@ -86,12 +94,21 @@ async function start() {
       if (error.code === 'ENOSPC' || ('errcode' in error && error.errcode === 13)) log.record('storage-full')
       else if (!error.statusCode || error.statusCode >= 500) log.record('request-failed')
     })
-    app.get('/api/health', async () => ({app:'zhimo-studio', version:1, groups:getBundle.size(), commissions:true,
-      offlineReading:true, appVersion, instanceId, bootId, busy:busy() || backup.isMaintenance()}))
+    const writing = () => [...mutations.values()].some(agent => !agent)
+    app.get('/api/health', async () => {
+      const jobs = activeJob.all()
+      const maintenance = backup.isMaintenance()
+      return {app:'zhimo-studio', version:1, groups:getBundle.size(), commissions:true,
+        offlineReading:true, appVersion, instanceId, bootId, busy:busy() || maintenance,
+        maintenance, writing:writing(), agent:activeThreads.size > 0 || [...mutations.values()].some(Boolean),
+        research:jobs.some(j => j.stage !== 'inspect' && j.stage !== 'ocr'),
+        processing:jobs.some(j => j.stage === 'inspect' || j.stage === 'ocr')}
+    })
     app.post('/api/quit', async (req, res) => {
       if (portable && req.headers['x-zhimo-instance'] !== instanceId)
         return res.code(409).send({error:'知墨已重新启动，请从当前托盘退出。'})
       if (backup.isMaintenance()) return res.code(409).send({error:'资料库正在维护，请稍后退出。'})
+      if (closing || writing()) return res.code(409).send({error:'正在保存资料，请稍后再退出。'})
       const pause = (req.body as { pause?: boolean } | undefined)?.pause === true
       if (portable && !pause && busy()) return res.code(409).send({error:'有任务在运行，请先暂停。'})
       if (pause && activeJob.get()) {
@@ -100,6 +117,7 @@ async function start() {
           changeJob(store, settings, job, { action:'pause', operationId:randomUUID(), revision:job.revision })
         }
       }
+      closing = true
       log.record('shutdown')
       res.raw.once('finish', () => { void app.close() })
       return {ok:true}
@@ -136,15 +154,31 @@ async function start() {
         evict: search.evict,
       } })
     if (existsSync('dist/index.html')) await app.register(staticFiles, {root:resolve('dist'), cacheControl:false})
+    binding = true
     const address = await app.listen({ host, port })
+    binding = false
     boot.confirmHealthy(db)
+    reportStartup('ready')
     log.record('started')
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { void app.close() })
     console.log('知墨已启动', address)
   } catch (error) {
     log.record('startup-failed')
-    await app.close().catch(() => undefined)
-    if (!boot.failBoot(error)) throw error
+    let failure = error
+    let portConflict = binding && startupFailure(error) === 'port'
+    let closed = true
+    try { await app.close() }
+    catch (closeError) {
+      if (portConflict) failure = closeError
+      portConflict = false
+      closed = false
+    }
+    if (portConflict) {
+      boot.retryAfterPortConflict?.()
+      retryablePortConflict = true
+      throw error
+    }
+    if (!boot.failBoot(failure) || !closed) throw failure
     log.record('rollback')
     console.warn('恢复库启动失败，正在回到上一次可用的资料库。')
     await start()
@@ -152,7 +186,14 @@ async function start() {
 }
 
 await start().catch(error => {
+  if (retryablePortConflict) {
+    reportStartup('failed', error)
+    console.error('EADDRINUSE')
+    process.exitCode = PORT_CONFLICT_EXIT
+    return
+  }
   if (!portable) throw error
+  reportStartup('failed', error)
   console.error(error?.code === 'EADDRINUSE' ? 'EADDRINUSE' : error?.code === 'ENOSPC' ? 'ENOSPC' : 'STARTUP_FAILED')
   process.exitCode = 1
 })

@@ -33,6 +33,7 @@ export function releasePathAllowed(kind, name, directory) {
       (!directory && /(?:^|\/)(?:credentials|secrets)$/i.test(name))) return false
   if (kind === 'source') return directory ? sourceDirectories.test(name) : name === 'SOURCE.json' || allowedSource(name)
   if (!directory && required[kind].includes(name)) return true
+  if (kind === 'portable' && !directory && name === '更新记录.md') return true
   const program = kind === 'portable' ? '程序/' : ''
   if (kind === 'portable' && directory && ['程序', '扩展', '程序/runtime', '程序/dist', '程序/dist/assets'].includes(name)) return true
   if (!name.startsWith(program)) return false

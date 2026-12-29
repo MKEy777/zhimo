@@ -149,10 +149,11 @@ progress::-moz-progress-bar { background:var(--accent); }
 .reader-topbar { display:flex; align-items:center; justify-content:space-between; gap:15px; padding:0 22px; z-index:5; }
 .reader-breadcrumb, .reader-tools { display:flex; align-items:center; gap:8px; min-width:0; }
 .reader-breadcrumb .brand { margin-right:5px; }
+.reader-breadcrumb :is(.brand, .crumb-divider, .shelf-return, .crumb-chevron) { flex-shrink:0; }
 .crumb-divider { width:1px; height:23px; background:var(--line); }
 .shelf-return, .crumb-chevron, .crumb-title { color:var(--muted); }
 .shelf-return { flex:none; }
-.crumb-title { font-size:13px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.crumb-title { min-width:0; font-size:13px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .reader-tools { flex:none; gap:4px; }
 .reader-tools button { white-space:nowrap; }
 .agent-toggle { margin-left:4px; color:var(--accent); background:var(--accent-light); }
@@ -456,6 +457,11 @@ progress::-moz-progress-bar { background:var(--accent); }
   border:1px solid var(--line-strong); border-radius:6px; box-shadow:var(--shadow); font-size:13px; }
 .commission-notice [role='status'] > div { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
 .commission-notice svg { color:var(--accent); }
+.reader-screen ~ .commission-notice { top:74px; bottom:auto; max-width:min(420px,calc(100vw - 30px)); }
+.reader-screen ~ .commission-notice [role='status'] span { overflow-wrap:anywhere; }
+.deferred-status { margin:12px; }
+.deferred-agent { padding:12px; height:100%; background:var(--paper); }
+.deferred-status.trouble { flex-wrap:wrap; }
 .agent-attachments { padding-bottom:5px; }
 .agent-attachments ul { display:flex; flex-wrap:wrap; gap:4px; }
 .agent-attachments li { min-width:0; display:flex; align-items:center; gap:4px; padding-left:7px; background:var(--surface); border-radius:4px; font-size:12px; }
@@ -664,6 +670,7 @@ progress::-moz-progress-bar { background:var(--accent); }
   .agent-choices { gap:9px; }
   .agent-work .agent-actions { flex:none; }
   .side-frame { top:58px; }
+  .reader-screen ~ .commission-notice { top:64px; }
   .reading-article { width:calc(100% - 38px); padding-top:37px; }
   .reading-title { padding-bottom:18px; margin-bottom:23px; }
   .reading-title h1 { font-size:clamp(31px,7.4vw,42px); }

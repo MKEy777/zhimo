@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { createWriteStream } from 'node:fs'
-import { mkdir, rm } from 'node:fs/promises'
+import { createWriteStream, mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { lstat, mkdir, readdir, rm } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import type { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -51,16 +51,26 @@ export function bookPath(directory: string, job: Job, bookId: string) {
   return join(directory, 'materials', job.id, bookId)
 }
 
-export async function upload(store: Store, directory: string, id: string, name: string, file: Readable, replace?: string) {
+export async function upload(store: Store, directory: string, id: string, name: string, file: Readable, replace?: string, operationId?: string) {
+  const receipt = operationId && `upload:${operationId}`
   const before = store.get(id)
+  if (receipt && store.hasAction(id, receipt)) {
+    file.resume()
+    return before
+  }
   editable(before)
   if (replace) materialOf(before, replace)
   const bookId = randomUUID()
   const path = bookPath(directory, before, bookId)
-  await mkdir(join(directory, 'materials', id), { recursive: true })
+  const root = join(directory, 'materials')
+  const temporary = join(root, `.upload-${bookId}.partial`)
+  const pending = join(root, `.upload-${id}_${bookId}.pending`)
+  await mkdir(root, { recursive: true })
   const hash = createHash('sha256')
   const limit = manuscriptLimitMiB(extname(name).slice(1).toLowerCase())
   let size = 0
+  let moved = false
+  let removeMarker = false
   try {
     await pipeline(file, async function* (chunks) {
       for await (const chunk of chunks) {
@@ -69,9 +79,10 @@ export async function upload(store: Store, directory: string, id: string, name: 
         hash.update(chunk)
         yield chunk
       }
-    }, createWriteStream(path, { flags: 'wx' }))
-    if (!size) throw new AgentProblem(422, '文件为空，请重新选择。')
+    }, createWriteStream(temporary, { flags: 'wx' }))
     const job = store.get(id)
+    if (receipt && store.hasAction(id, receipt)) return job
+    if (!size) throw new AgentProblem(422, '文件为空，请重新选择。')
     editable(job)
     const book: Material = {
       id: bookId, name: basename(name), title: basename(name).replace(/\.[^.]+$/, '') || '未命名书稿',
@@ -81,15 +92,56 @@ export async function upload(store: Store, directory: string, id: string, name: 
     if (replace) job.materials.splice(job.materials.indexOf(materialOf(job, replace)), 1, book)
     else job.materials.push(book)
     updateInspection(job)
+    // Keep in-flight bytes outside the job so discarding it cannot race with a late upload.
+    mkdirSync(join(root, id), { recursive: true })
+    // Leave a pointer to the promoted file if the process stops before SQLite commits.
+    writeFileSync(pending, '', { flag: 'wx' })
+    removeMarker = true
+    renameSync(temporary, path)
+    moved = true
     store.save(job, () => {
       if (replace) store.db.prepare('DELETE FROM manuscript WHERE job=? AND id=?').run(id, replace)
       store.db.prepare('INSERT INTO manuscript(job,id,hash) VALUES(?,?,?)').run(id, bookId, hash.digest('hex'))
+      if (receipt) store.recordAction(id, receipt)
     })
     if (replace) await rm(bookPath(directory, job, replace), { force: true }).catch(() => {})
     return job
   } catch (error) {
-    await rm(path, { force: true }).catch(() => {})
+    if (moved) await rm(path, { force: true }).catch(() => { removeMarker = false })
     throw error
+  } finally {
+    if (!moved) await rm(temporary, { force: true }).catch(() => {})
+    if (removeMarker) await rm(pending, { force: true }).catch(() => {})
+  }
+}
+
+const uuidPath = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
+const partialName = new RegExp(`^\\.upload-${uuidPath}\\.partial$`)
+const pendingName = new RegExp(`^\\.upload-(${uuidPath})_(${uuidPath})\\.pending$`)
+
+export async function cleanInterruptedUploads(store: Store, directory: string) {
+  const root = join(directory, 'materials')
+  const entries = await readdir(root, { withFileTypes: true }).catch(error => {
+    if (error.code === 'ENOENT') return []
+    throw error
+  })
+  for (const entry of entries) {
+    if (!entry.isFile()) continue
+    if (partialName.test(entry.name)) {
+      await rm(join(root, entry.name), { force: true }).catch(() => {})
+      continue
+    }
+    const receipt = pendingName.exec(entry.name)
+    if (!receipt) continue
+    const [, jobId, bookId] = receipt
+    try {
+      if (!store.db.prepare('SELECT 1 FROM manuscript WHERE job=? AND id=?').get(jobId, bookId)) {
+        const parent = join(root, jobId)
+        const folder = await lstat(parent).catch(error => { if (error.code !== 'ENOENT') throw error })
+        if (folder?.isDirectory()) await rm(join(parent, bookId), { force: true })
+      }
+      await rm(join(root, entry.name), { force: true })
+    } catch { /* Leave the recovery marker for the next start. */ }
   }
 }
 

@@ -32,7 +32,10 @@ async function getMermaidPlugin() {
           fontFamily: 'var(--sans, system-ui, sans-serif)',
         },
       }),
-    )
+    ).catch(error => {
+      cachedMermaidPlugin = undefined
+      throw error
+    })
   }
   return cachedMermaidPlugin
 }

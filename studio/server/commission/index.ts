@@ -13,10 +13,11 @@ import { getCoverage, initRuntime, listActivity, listTasks, taskSummary } from '
 import { initSkills, loadResearchSkill } from '../skills.js'
 import type { registerReader } from '../reader.js'
 import { actionInput, changeJob, createInput, title } from './actions.js'
-import { bookPath, materialOf, upload } from './materials.js'
+import { bookPath, cleanInterruptedUploads, materialOf, upload } from './materials.js'
+import { planModel } from './model.js'
 import { Runner } from './runner.js'
 import { reuseOriginals } from './reuse.js'
-import { view, type Store } from './store.js'
+import { conflict, view, type Job, type Store } from './store.js'
 
 interface CommissionOptions {
   store: Store
@@ -57,7 +58,8 @@ export async function registerCommissions(app: FastifyInstance, { store, directo
   initSkills(db)
   const settings = modelSettings(db)
   const listeners = new Map<ServerResponse, string>()
-  const summaries = () => store.list().map(view)
+  const visible = (job: Job) => ({ ...view(job), planModel: planModel(settings, job) })
+  const summaries = () => store.list().map(visible)
   function notify() {
     if (!listeners.size) return
     const event = 'data: ' + JSON.stringify(summaries()) + '\n\n'
@@ -98,7 +100,7 @@ export async function registerCommissions(app: FastifyInstance, { store, directo
     })
     reply.raw.on('close', () => listeners.delete(reply.raw))
   })
-  app.get<{ Params: Scope }>(item, async request => view(store.get(request.params.id)))
+  app.get<{ Params: Scope }>(item, async request => visible(store.get(request.params.id)))
   app.get<{ Params: Scope }>(item + '/tasks', async request => {
     const job = store.get(request.params.id)
     const query = input(historyQuery, request.query)
@@ -108,14 +110,23 @@ export async function registerCommissions(app: FastifyInstance, { store, directo
     listActivity(store, store.get(request.params.id), input(historyQuery, request.query).limit))
   app.get<{ Params: Scope }>(item + '/coverage', async request => getCoverage(store, store.get(request.params.id)))
   app.post(base, async request => {
-    const { title, question = '', mode = 'light', fromGroupId } = input(createInput, request.body)
+    const { title, question = '', mode = 'light', fromGroupId, selection, operationId: operation } = input(createInput, request.body)
+    const operationId = operation?.toLowerCase()
+    const existing = store.created(operationId)
+    if (existing) return visible(existing)
     const original = fromGroupId && reader(fromGroupId)
     if (fromGroupId && !original) throw new AgentProblem(404, '原书组已不在书架上。')
     const job = original
-      ? await reuseOriginals(store, directory, original, title || original.group.title, question, mode)
-      : store.create(title || '新读本', question, mode)
+      ? await reuseOriginals(store, directory, original, title || original.group.title, question, mode, operationId, selection)
+      : store.transaction(() => {
+        const previous = store.created(operationId)
+        if (previous) return previous
+        const draft = store.create(title || '新读本', question, mode, undefined, [], selection)
+        store.recordCreation(draft.id, operationId)
+        return draft
+      })
     notify()
-    return view(job)
+    return visible(job)
   })
 
   app.addContentTypeParser('application/octet-stream', (_request, payload, done) => done(null, payload))
@@ -127,9 +138,10 @@ export async function registerCommissions(app: FastifyInstance, { store, directo
     try { decoded = decodeURIComponent(String(name)) }
     catch { throw new AgentProblem(422, '文件名无效。') }
     if (!decoded.trim() || decoded.length > 400 || /[\/\\\x00-\x1f]/.test(decoded)) throw new AgentProblem(422, '文件名无效。')
-    const job = await upload(store, directory, request.params.id, decoded, request.body, request.query.replace)
+    const operation = input(z.uuid().optional(), request.headers['x-zhimo-operation'])
+    const job = await upload(store, directory, request.params.id, decoded, request.body, request.query.replace, operation?.toLowerCase())
     changed()
-    return view(job)
+    return visible(job)
   })
   app.get<{ Params: BookScope; Querystring: { start?: string; page?: string } }>(item + '/books/:bookId/preview', async request => {
     const job = store.get(request.params.id)
@@ -187,17 +199,24 @@ export async function registerCommissions(app: FastifyInstance, { store, directo
   app.post<{ Params: Scope }>(item + '/actions', async request => {
     const command = input(actionInput, request.body)
     const job = store.get(request.params.id)
-    if (store.hasAction(job.id, command.operationId)) return view(job)
+    if (store.hasAction(job.id, command.operationId)) {
+      if (command.action === 'updateDraft' && job.draftOperation !== command.operationId) {
+        conflict('另一处已更新草稿，请载入最新草稿。当前修改仍可保留。')
+      }
+      return visible(job)
+    }
     const discardPath = command.action === 'discard' ? materialsPath(directory, job.id) : undefined
     changeJob(store, settings, job, command)
-    if (command.action === 'pause' || command.action === 'cancel') runner.interrupt(job.id)
-    changed()
+    const interrupted = command.action === 'pause' || command.action === 'cancel' || discardPath ? runner.interrupt(job.id) : undefined
+    if (command.action === 'updateDraft') notify()
+    else changed()
     if (discardPath) {
+      await interrupted
       await rm(discardPath, { recursive: true, force: true, maxRetries: 3 })
       return { ok: true }
     }
     if (command.action === 'remove') await rm(bookPath(directory, job, command.bookId), { force: true })
-    return view(job)
+    return visible(job)
   })
 
   app.patch<{ Params: Scope }>('/api/groups/:id', async request => {
@@ -277,5 +296,8 @@ export async function registerCommissions(app: FastifyInstance, { store, directo
     reader.install(legacy)
     return { ok: true }
   })
-  app.addHook('onReady', async () => runner.recover())
+  app.addHook('onReady', async () => {
+    await cleanInterruptedUploads(store, directory)
+    runner.recover()
+  })
 }

@@ -1,6 +1,7 @@
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { readSwitchState, rollbackPendingSwitch } from './bootstrap.js'
+import { PORT_CONFLICT_EXIT } from '../system/startup.js'
 
 interface RespawnPayload {
   parentPid: number
@@ -40,9 +41,10 @@ async function probeHealth(payload: RespawnPayload): Promise<boolean> {
   }
 }
 
-async function launchOnce(payload: RespawnPayload): Promise<{ healthy: boolean; childPid?: number }> {
-  let exited = false
-  let cleanExit = false
+type Outcome = 'ready' | 'stopped' | 'port' | 'failed'
+
+async function launchOnce(payload: RespawnPayload): Promise<{ outcome: Outcome; child?: ChildProcess }> {
+  let result: Outcome | undefined
   const child = spawn(payload.execPath, [...payload.execArgv, ...payload.argv], {
     cwd: payload.cwd,
     env: { ...process.env, ZHIMO_PORT: String(payload.port), ZHIMO_INSTANCE_ID: payload.instanceId },
@@ -53,18 +55,28 @@ async function launchOnce(payload: RespawnPayload): Promise<{ healthy: boolean; 
   })
   // A user can quit or switch again as soon as the new page responds, before
   // our next health probe. A clean service exit must never resurrect that copy.
-  child.once('exit', code => { cleanExit = code === 0; exited = true })
-  child.once('error', () => { exited = true })
+  child.once('exit', code => { result = code === 0 ? 'stopped' : code === PORT_CONFLICT_EXIT ? 'port' : 'failed' })
+  child.once('error', () => { result = 'failed' })
   child.unref()
 
   const deadline = Date.now() + 25_000
-  while (!exited && Date.now() < deadline) {
-    if (await probeHealth(payload) && !exited) {
-      return { healthy: true, childPid: child.pid }
+  while (!result && Date.now() < deadline) {
+    if (await probeHealth(payload) && !result &&
+        (payload.customDir || readSwitchState(payload.defaultDir)?.status !== 'pending')) {
+      return { outcome: 'ready' }
     }
     await delay(250)
   }
-  return { healthy: cleanExit, childPid: exited ? undefined : child.pid }
+  return { outcome: result ?? 'failed', child: result ? undefined : child }
+}
+
+async function stopFailedChild(child: ChildProcess | undefined): Promise<boolean> {
+  const exited = () => !child || child.exitCode !== null || child.signalCode !== null
+  if (exited()) return true
+  try { child?.kill('SIGTERM') } catch { /* Check exit before touching the pointer. */ }
+  const deadline = Date.now() + 4000
+  while (!exited() && Date.now() < deadline) await delay(100)
+  return exited()
 }
 
 async function main() {
@@ -80,22 +92,26 @@ async function main() {
   if (isPidAlive(payload.parentPid)) process.exit(1)
   await delay(150)
 
-  const first = await launchOnce(payload)
-  if (first.healthy) process.exit(0)
-
-  // First boot failed: stop unhealthy child if still lingering, roll back pending switch, and retry once.
-  if (first.childPid && isPidAlive(first.childPid)) {
-    try { process.kill(first.childPid, 'SIGTERM') } catch { /* ignore */ }
+  const recoveryTrial = !payload.customDir && readSwitchState(payload.defaultDir)?.recoveryTrial
+  let first = await launchOnce(payload)
+  if (first.outcome === 'port') {
+    // Browser tabs still address the original port. If it stays occupied, a
+    // fresh launcher can select another port and retry the same pending library.
     await delay(500)
+    first = await launchOnce(payload)
   }
+  if (first.outcome === 'ready' || first.outcome === 'stopped') process.exit(0)
+  if (first.outcome === 'port' || !await stopFailedChild(first.child)) process.exit(1)
 
   if (!payload.customDir) {
     const state = readSwitchState(payload.defaultDir)
     if (state?.status === 'pending') {
       rollbackPendingSwitch(payload.defaultDir, '新资料库重启后健康检查未通过，已自动回退到原资料库。')
     }
+    if (recoveryTrial) process.exit(1)
     const second = await launchOnce(payload)
-    process.exit(second.healthy ? 0 : 1)
+    if (second.outcome === 'ready' || second.outcome === 'stopped') process.exit(0)
+    await stopFailedChild(second.child)
   }
   process.exit(1)
 }

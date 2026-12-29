@@ -11,9 +11,10 @@ import type {
   UnlocatableAnnotationInfo,
 } from '../../shared/backup.js'
 import { validRange } from '../../shared/location.js'
-import type { Paragraph, ReadingBundle, ReadingPosition } from '../../shared/types.js'
+import type { Paragraph, ReadingBundle } from '../../shared/types.js'
 import { AgentProblem } from '../agent/problem.js'
 import { sampleBundle } from '../sample.js'
+import { parseSavedReadingPosition } from '../reader.js'
 import { pauseRestoredActiveJobs, runMigrations } from './migrate.js'
 import { replayRewrites } from '../rewrites/index.js'
 import { installPersonalConcepts } from '../workbench/concepts.js'
@@ -610,16 +611,14 @@ export async function verifyAndPrepareRestoredDir(
     let invalidPositions = 0
     if (tableExists(db, 'reading_position')) {
       for (const row of db.prepare('SELECT volume, location FROM reading_position').all()) {
-        let pos: ReadingPosition
-        try {
-          pos = JSON.parse(String(row.location)) as ReadingPosition
-        } catch {
+        const pos = parseSavedReadingPosition(String(row.location))
+        if (!pos) {
           invalidPositions++
           continue
         }
         const bundle = bundles.get(String(row.volume))
         const block = bundle?.group.chapters.find(ch => ch.id === pos.chapterId)?.blocks.find(b => b.id === pos.blockId)
-        if (!block || !Number.isInteger(pos.offset) || pos.offset < 0 || pos.offset > block.text.length) {
+        if (!block || pos.offset > block.text.length) {
           invalidPositions++
         }
       }

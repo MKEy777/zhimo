@@ -1,7 +1,5 @@
 using System;
 using System.ComponentModel;
-using System.Diagnostics;
-using System.Drawing;
 using System.IO;
 using System.IO.Pipes;
 using System.Security.AccessControl;
@@ -17,7 +15,7 @@ using System.Windows.Forms;
 
 namespace Zhimo.Launcher
 {
-    internal enum Command : byte { Open = 1, Quiet, Stop, Rollback, QuietRollback, Tasks, Diagnostics, Data }
+    internal enum Command : byte { Open = 1, Quiet, Stop, Rollback, QuietRollback, Tasks, Diagnostics, Data, Recover, TrayStop }
 
     internal static class Launcher
     {
@@ -29,7 +27,8 @@ namespace Zhimo.Launcher
             Command command;
             if (!Parse(arguments, out command))
             {
-                MessageBox.Show("支持的参数：--no-browser、--stop、--rollback。", "知墨", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                if (Environment.UserInteractive && Array.IndexOf(arguments, "--no-browser") < 0 && Array.IndexOf(arguments, "--stop") < 0)
+                    ShowError(Command.Open, "支持的参数：--no-browser、--stop、--rollback、--recover。");
                 return 2;
             }
 
@@ -37,7 +36,7 @@ namespace Zhimo.Launcher
             Application.SetCompatibleTextRenderingDefault(false);
             try { return Run(command); }
             catch (LauncherProblem error) { ShowError(command, error.Message); }
-            catch (Exception) { ShowError(command, GenericError); }
+            catch (Exception error) { ShowError(command, LauncherProblem.FromException(error).Message); }
             return 1;
         }
 
@@ -104,21 +103,23 @@ namespace Zhimo.Launcher
 
         private static bool Parse(string[] args, out Command command)
         {
-            bool quiet = false, stop = false, rollback = false;
+            bool quiet = false, stop = false, rollback = false, recover = false;
             foreach (var arg in args)
             {
                 if (arg == "--no-browser") quiet = true;
                 else if (arg == "--stop") stop = true;
                 else if (arg == "--rollback") rollback = true;
+                else if (arg == "--recover") recover = true;
                 else { command = Command.Quiet; return false; }
             }
-            command = stop ? Command.Stop : rollback ? (quiet ? Command.QuietRollback : Command.Rollback) : quiet ? Command.Quiet : Command.Open;
-            return !stop || !rollback;
+            command = recover ? Command.Recover : stop ? Command.Stop :
+                rollback ? (quiet ? Command.QuietRollback : Command.Rollback) : quiet ? Command.Quiet : Command.Open;
+            return recover ? !quiet && !stop && !rollback : !stop || !rollback;
         }
 
         internal static bool ShowsErrors(Command command)
         {
-            return command != Command.Quiet && command != Command.Stop && command != Command.QuietRollback;
+            return Environment.UserInteractive && command != Command.Quiet && command != Command.Stop && command != Command.QuietRollback;
         }
 
         internal static void ShowError(Command command, string message)
@@ -179,7 +180,7 @@ namespace Zhimo.Launcher
                     {
                         server.WaitForConnection();
                         var request = ReadByte(server, 2000);
-                        if (request >= (int)Command.Open && request <= (int)Command.QuietRollback)
+                        if ((request >= (int)Command.Open && request <= (int)Command.QuietRollback) || request == (int)Command.Recover)
                         {
                             var result = dispatch((Command)request).GetAwaiter().GetResult();
                             server.WriteByte((byte)result);
@@ -222,185 +223,4 @@ namespace Zhimo.Launcher
         }
     }
 
-    internal sealed class TrayContext : ApplicationContext
-    {
-        private readonly StudioService service;
-        private readonly NotifyIcon tray;
-        private readonly Icon icon;
-        private readonly ContextMenuStrip menu;
-        private readonly Control dispatcher = new Control();
-        private readonly InstancePipe pipe;
-        private readonly SemaphoreSlim operation = new SemaphoreSlim(1);
-        private readonly System.Windows.Forms.Timer monitor = new System.Windows.Forms.Timer { Interval = 550 };
-        private readonly Command initial;
-        private volatile bool closing;
-
-        internal TrayContext(string root, string data, string pipeName, Command initial)
-        {
-            this.initial = initial;
-            service = new StudioService(root, data);
-            dispatcher.CreateControl();
-            pipe = new InstancePipe(pipeName);
-            icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-            menu = new ContextMenuStrip();
-            AddMenu("打开书架", Command.Open);
-            AddMenu("打开委托", Command.Tasks);
-            AddMenu("打开资料目录", Command.Data);
-            AddMenu("诊断", Command.Diagnostics);
-            menu.Items.Add(new ToolStripSeparator());
-            AddMenu("退出知墨", Command.Stop);
-            tray = new NotifyIcon { Icon = icon, Text = "知墨 · 正在启动", ContextMenuStrip = menu, Visible = initial != Command.QuietRollback };
-            tray.DoubleClick += async (sender, args) => { await HandleTray(Command.Open); };
-
-            dispatcher.BeginInvoke(new Action(async () =>
-            {
-                Result = await Execute(initial, true, Launcher.ShowsErrors(initial));
-                if (closing) ExitThread();
-                else monitor.Start();
-            }));
-            pipe.Listen(Dispatch, () => { if (closing) Post(ExitThread); });
-            monitor.Tick += Monitor;
-        }
-
-        internal int Result { get; private set; }
-
-        private void AddMenu(string label, Command command)
-        {
-            menu.Items.Add(label, null, async (sender, args) => { await HandleTray(command); });
-        }
-
-        private async Task HandleTray(Command command)
-        {
-            var result = await Execute(command, false, true);
-            if (closing)
-            {
-                Result = result;
-                ExitThread();
-            }
-        }
-
-        private Task<int> Dispatch(Command command)
-        {
-            var result = new TaskCompletionSource<int>();
-            if (!Post(async () =>
-            {
-                var code = await Execute(command, false, false);
-                if (closing) Result = code;
-                result.TrySetResult(code);
-            }))
-                result.TrySetResult(1);
-            return result.Task;
-        }
-
-        private bool Post(Action action)
-        {
-            try { dispatcher.BeginInvoke(action); return true; }
-            catch (InvalidOperationException) { return false; }
-        }
-
-        private async Task<int> Execute(Command command, bool first, bool interactive)
-        {
-            await operation.WaitAsync();
-            try
-            {
-                if (closing) return command == Command.Stop ? 0 : 1;
-                if (command == Command.Stop || command == Command.Rollback || command == Command.QuietRollback)
-                {
-                    if (!await Task.Run(() => service.Stop()))
-                        throw new LauncherProblem("知墨未能确认工作已保存。服务继续运行，请稍后再退出或回退。");
-                    if (command != Command.Stop) await Task.Run(() => service.Rollback());
-                    if (command != Command.Rollback)
-                    {
-                        closing = true;
-                        return 0;
-                    }
-                }
-
-                if (command == Command.Data)
-                {
-                    Open(service.Data);
-                    return 0;
-                }
-
-                if (first || command == Command.Rollback)
-                    await Task.Run(() => service.Start());
-                else if (!await Task.Run(() => WaitForService()))
-                    throw new LauncherProblem("知墨服务暂时无法访问。请等待资料库重启完成后重试。");
-                if (command != Command.Quiet)
-                {
-                    var route = command == Command.Tasks ? "/?view=tasks" : command == Command.Diagnostics ? "/?view=diagnostics" : "/";
-                    Open(service.Address + route);
-                }
-                return 0;
-            }
-            catch (Exception error)
-            {
-                service.Record("operation-failed");
-                if (!service.HasProcesses) closing = true;
-                if (interactive)
-                    MessageBox.Show(error is LauncherProblem ? error.Message : Launcher.GenericError, "知墨",
-                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return 1;
-            }
-            finally { operation.Release(); }
-        }
-
-        private bool WaitForService()
-        {
-            var time = Stopwatch.StartNew();
-            while (service.HasProcesses && time.ElapsedMilliseconds < 8000)
-            {
-                if (service.Ready()) return true;
-                Thread.Sleep(150);
-            }
-            return false;
-        }
-
-        private async void Monitor(object sender, EventArgs args)
-        {
-            if (closing || !operation.Wait(0)) return;
-            try
-            {
-                var status = await Task.Run(() => service.Ready());
-                tray.Text = status ? "知墨" : "知墨 · 正在等待服务";
-                if (status || service.HasProcesses) return;
-                closing = true;
-                Result = 1;
-                await Task.Run(() => service.Record("service-ended"));
-                Launcher.ShowError(initial, "知墨服务意外结束。请重新打开知墨，或查看资料目录中的 launcher.log。");
-                ExitThread();
-            }
-            finally { operation.Release(); }
-        }
-
-        private static void Open(string path)
-        {
-            try
-            {
-                using (Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })) {}
-            }
-            catch (Win32Exception)
-            {
-                throw new LauncherProblem("无法打开本机浏览器或文件管理器。请检查 Windows 的默认应用设置。");
-            }
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                monitor.Dispose();
-                pipe.Dispose();
-                service.Dispose();
-                try { StudioService.RemoveInstance(service.Data); }
-                catch (IOException) {}
-                catch (UnauthorizedAccessException) {}
-                tray.Dispose();
-                menu.Dispose();
-                icon.Dispose();
-                dispatcher.Dispose();
-            }
-            base.Dispose(disposing);
-        }
-    }
 }

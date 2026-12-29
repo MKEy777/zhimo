@@ -54,6 +54,8 @@ export interface ReadingPosition {
   blockId: string
   offset: number
   percent: number
+  /** Vertical offset of the addressed block or character within the reader, in CSS pixels. */
+  relativeTop?: number
 }
 export interface GroupSummary {
   id: string

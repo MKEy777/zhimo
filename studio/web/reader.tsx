@@ -1,9 +1,10 @@
 import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { computePosition, flip, offset, shift } from '@floating-ui/dom'
+import { createPortal } from 'react-dom'
 import type { AppDestination, RewritePreview, RewriteResult } from '../shared/workbench'
-import { ArrowLeft, ArrowUpRight, BookOpen, Check, ChevronRight, List, Network, PanelLeftClose, Send, Sparkles, Type, Undo2, NotebookPen, Search, Highlighter } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, BookOpen, Check, ChevronRight, GitBranch, List, Network, PanelLeftClose, Send, Sparkles, Type, Undo2, NotebookPen, Search, Highlighter } from 'lucide-react'
 import type { Chapter, Paragraph, Passage, ReaderGroup, ReadingPosition } from '../shared/types'
-import { AgentPanel, useAgent } from './agent'
+import { useAgent } from './agent-state'
 import { api, change, groupApi, messageOf } from './api'
 import { ConceptIndex, ConceptPeek, SourceView } from './concepts'
 import type { ConceptPlace, Peek } from './concepts'
@@ -15,17 +16,27 @@ import type { Preferences, SettingsProps } from './settings'
 import { chapterCount, chapterLabel } from './volume'
 import type { CommissionSeed } from './commission-files'
 import { align, readingAnchor, selectionIn } from './reading/navigation'
+import { useHighlights } from './reading/highlights'
 import { blockKey, fragments, indexMarks, type Hit } from './reading/ranges'
 import { validRange, type NotebookProps, type NoteTarget, type ReaderMark, type ReadingTarget } from '../shared/location'
-import { Notebook } from './annotations'
-import { SearchPanel } from './search'
+import { fetchMarks } from './annotations/api'
+import { deferredComponent } from './deferred-component'
 import './reading/reading.css'
 import { ResearchGaps, ResearchTopics } from './research-progress'
 
 const localProgress = new Map<string, ReadingPosition>()
-const ReportGraphView = lazy(() => import('./workbench/report-graph').then(module => ({ default: module.ReportGraphView })))
+const AgentPanel = deferredComponent(async () => ({ default: (await import('./agent')).AgentPanel }), '精读 Agent')
+const Notebook = deferredComponent(async () => ({ default: (await import('./annotations')).Notebook }), '笔记与划线')
+const SearchPanel = deferredComponent(async () => ({ default: (await import('./search')).SearchPanel }), '全文检索')
+const ReportGraphView = deferredComponent(async () => ({ default: (await import('./workbench/report-graph')).ReportGraphView }), '报告主干图')
 const BackupDialog = lazy(() => import('./backup').then(module => ({ default: module.BackupDialog })))
 const progressWrites = new Map<string, Promise<unknown>>()
+const narrowReader = '(max-width: 860px)'
+
+function restoreFocus(target: HTMLElement | null, fallback?: HTMLElement | null) {
+  const destination = target?.isConnected && !target.closest('[hidden], [inert]') && target.getClientRects().length ? target : fallback
+  destination?.focus({ preventScroll: true })
+}
 
 function saveProgress(groupId: string, position: ReadingPosition, sampledAt: number) {
   const previous = progressWrites.get(groupId) || Promise.resolve()
@@ -36,7 +47,8 @@ function saveProgress(groupId: string, position: ReadingPosition, sampledAt: num
 }
 
 function samePlace(left?: ReadingPosition, right?: ReadingPosition) {
-  return left?.chapterId === right?.chapterId && left?.blockId === right?.blockId && left?.offset === right?.offset && left?.percent === right?.percent
+  return left?.chapterId === right?.chapterId && left?.blockId === right?.blockId && left?.offset === right?.offset &&
+    left?.percent === right?.percent && left?.relativeTop === right?.relativeTop
 }
 
 const ParagraphView = memo(function ParagraphView({ block, chapterId, located, citations, onConcept, onSource, onUndo,
@@ -48,6 +60,7 @@ const ParagraphView = memo(function ParagraphView({ block, chapterId, located, c
 }) {
   const endMarks = marks?.filter(mark => mark.atEnd)
   const inline = endMarks?.length ? marks?.filter(mark => !mark.atEnd) : marks
+  const inlineIds = inline?.length ? [...new Set(inline.map(mark => mark.id))] : []
   function run(from: number, to: number, insideTerm = false) {
     if (from === to) return null
     if (!inline?.length && !hit) return block.text.slice(from, to)
@@ -95,8 +108,8 @@ const ParagraphView = memo(function ParagraphView({ block, chapterId, located, c
       : block.kind === 'h3' ? <h4>{text}{refs}</h4>
       : block.kind === 'quote' ? <blockquote>{text}{refs}</blockquote>
       : <p>{text}{refs}</p>}
-    {!!inline?.length && <button className="reading-marks" onClick={() => onMarks(inline.map(mark => mark.id))}
-      aria-label={`查看本段 ${inline.length} 条划线和笔记`}><NotebookPen size={14} />{inline.length}</button>}
+    {!!inlineIds.length && <button className="reading-marks" onClick={() => onMarks(inlineIds)}
+      aria-label={`查看本段 ${inlineIds.length} 条划线和笔记`}><NotebookPen size={14} />{inlineIds.length}</button>}
     {!!endMarks?.length && <button className="quiet end-marks" onClick={() => onMarks(endMarks.map(mark => mark.id))}>
       <NotebookPen size={14} />{(['note', 'highlight'] as const).flatMap(kind => {
         const count = new Set(endMarks.filter(mark => mark.kind === kind).map(mark => mark.id)).size
@@ -120,7 +133,7 @@ export function ReaderSpace(props: ReaderProps) {
     const controller = new AbortController()
     setError('')
     api<ReaderGroup & { light?: boolean }>(groupApi(props.id), { signal: controller.signal })
-      .then(data => setGroup({ ...data, progress: localProgress.get(props.id) || data.progress }))
+      .then(data => { if (!controller.signal.aborted) setGroup({ ...data, progress: localProgress.get(props.id) || data.progress }) })
       .catch(error => { if (!controller.signal.aborted) setError(messageOf(error)) })
     return () => controller.abort()
   }, [props.id, retry])
@@ -149,17 +162,26 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
   const [citationId, setCitationId] = useState('')
   const [sourceHit, setSourceHit] = useState<ReaderGroup['citations'][string]>()
   const [panel, setPanel] = useState<'notes' | 'search'>()
+  const currentPanel = useRef(panel)
+  currentPanel.current = panel
+  const [searchUsed, setSearchUsed] = useState(false)
+  const highlights = useHighlights(id)
+  const [notesUsed, setNotesUsed] = useState(!!highlights.next)
+  const [narrow, setNarrow] = useState(() => window.matchMedia(narrowReader).matches)
   const [noteIntent, setNoteIntent] = useState<NotebookProps['intent']>()
   const [marks, setMarks] = useState<ReaderMark[]>([])
   const marksByBlock = useMemo(() => indexMarks(marks), [marks])
   const [revision, setRevision] = useState(0)
   const changed = useCallback(() => setRevision(n => n + 1), [])
+  const marksRequest = useRef<AbortController>(null)
+  const marksSignature = useRef('[]')
   const [indexHidden, setIndexHidden] = useState(false)
   const [preview, setPreview] = useState<ConceptPlace & { hit?: Hit }>()
   const origin = useRef<ReturnType<typeof readingAnchor>>(undefined)
   const focusBeforeLookup = useRef<HTMLElement | null>(null)
   const searchTrigger = useRef<HTMLButtonElement>(null)
   const notesTrigger = useRef<HTMLButtonElement>(null)
+  const panelOpener = useRef<HTMLElement | null>(null)
   const fromSearch = useRef(false)
   const [selected, setSelected] = useState<ReturnType<typeof selectionIn>>()
   const [focusMark, setFocusMark] = useState<ConceptPlace>()
@@ -174,6 +196,17 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
   const sideClose = useRef<HTMLButtonElement>(null)
   const workClose = useRef<HTMLButtonElement>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
+  const focusComposerWhenReady = useRef(false)
+  const focusAgent = useCallback(() => {
+    const requested = focusComposerWhenReady.current
+    focusComposerWhenReady.current = false
+    if (document.querySelector('dialog[open]')) return
+    if (workClose.current) workClose.current.focus({ preventScroll: true })
+    else if (document.activeElement === document.body || document.activeElement === agentTrigger.current ||
+      (requested && document.activeElement === scroller.current)) {
+      composer.current?.focus({ preventScroll: true })
+    }
+  }, [])
   const chapterTrigger = useRef<HTMLButtonElement>(null)
   const progress = useRef(group.progress)
   const sampledAt = useRef(Date.now())
@@ -186,6 +219,33 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
   const lastLayout = useRef<ReturnType<typeof readingAnchor>>(undefined)
   const wasWork = useRef(work)
   const refreshPosition = useRef<() => void>(() => undefined)
+  const updateMarks = useCallback((next: ReaderMark[]) => {
+    const signature = JSON.stringify(next)
+    if (marksSignature.current === signature) return
+    marksSignature.current = signature
+    if (scroller.current) lastLayout.current = readingAnchor(scroller.current, progress.current)
+    setMarks(next)
+  }, [])
+  useEffect(() => {
+    const media = window.matchMedia(narrowReader)
+    const update = () => setNarrow(media.matches)
+    media.addEventListener('change', update)
+    update()
+    return () => media.removeEventListener('change', update)
+  }, [])
+  useEffect(() => {
+    if (!offline) return
+    const controller = new AbortController()
+    marksRequest.current = controller
+    void fetchMarks(id, controller.signal).then(result => {
+      if (!controller.signal.aborted) updateMarks(result.marks)
+    }).catch(() => undefined)
+    return () => controller.abort()
+  }, [id, offline, group.chapters, updateMarks])
+  const receiveMarks = useCallback((next: ReaderMark[]) => {
+    marksRequest.current?.abort()
+    updateMarks(next)
+  }, [updateMarks])
   const getBlock = (portion: ConceptPlace) => scroller.current?.querySelector<HTMLElement>(`[data-chapter="${CSS.escape(portion.chapterId)}"][data-reading-block="${CSS.escape(portion.blockId)}"]`)
   const positions = useMemo(() => {
     const places = new Map<string, ConceptPlace>()
@@ -220,9 +280,9 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
     if (!box || initialized.current) return
     initialized.current = true
     if (group.progress?.percent === 100) box.scrollTop = box.scrollHeight
-    else if (group.progress && (group.progress.percent > 0 || group.progress.offset > 0 || group.progress.chapterId !== group.chapters[0]?.id || group.progress.blockId !== group.chapters[0]?.blocks[0]?.id)) {
+    else if (group.progress && (group.progress.relativeTop !== undefined || group.progress.percent > 0 || group.progress.offset > 0 || group.progress.chapterId !== group.chapters[0]?.id || group.progress.blockId !== group.chapters[0]?.blocks[0]?.id)) {
       const target = getBlock(group.progress)
-      if (target) align(box, target, group.progress.offset)
+      if (target) align(box, target, group.progress.offset, group.progress.relativeTop)
     }
   }, [group])
 
@@ -240,7 +300,7 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
       const target = getBlock(saved.position)
       if (target) align(box, target, saved.position.offset, saved.relativeTop)
     }
-  }, [prefs, side, toc, panel])
+  }, [prefs, side, toc, panel, marks])
 
   refreshPosition.current = () => {
     const box = scroller.current
@@ -265,7 +325,7 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
       if (anchor.percent === 100) box.scrollTop = box.scrollHeight
       else {
         const block = getBlock(anchor)
-        if (block) align(box, block, anchor.offset)
+        if (block) align(box, block, anchor.offset, anchor.relativeTop)
       }
     }
     window.addEventListener('resize', restoreOnResize)
@@ -338,6 +398,8 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
   }
   function panelVisibility(next?: 'notes' | 'search') {
     keepLayout()
+    if (next === 'search') setSearchUsed(true)
+    if (next === 'notes') setNotesUsed(true)
     setPanel(next)
     setReaderPrefs(false)
     setPeek(undefined)
@@ -347,6 +409,7 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
     if (origin.current) leavePreview(false)
     if (next === panel) return closePanel()
     fromSearch.current = false
+    panelOpener.current = next === 'search' ? searchTrigger.current : notesTrigger.current
     panelVisibility(next)
   }
   function closePanel() {
@@ -358,7 +421,9 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
     }
     panelVisibility()
     const button = panel === 'search' ? searchTrigger : notesTrigger
-    requestAnimationFrame(() => button.current?.focus({ preventScroll: true }))
+    const opener = panelOpener.current
+    panelOpener.current = null
+    requestAnimationFrame(() => restoreFocus(opener, button.current ?? scroller.current))
   }
   function leavePreview(continueHere: boolean) {
     const start = origin.current
@@ -372,7 +437,8 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
       keepLayout()
       setPanel(undefined)
       fromSearch.current = false
-      requestAnimationFrame(() => { refreshPosition.current(); flush() })
+      panelOpener.current = null
+      requestAnimationFrame(() => { restoreFocus(getBlock(preview ?? start.position) ?? null, scroller.current); refreshPosition.current(); flush() })
     } else {
       const box = scroller.current
       const before = getBlock(start.position)
@@ -381,12 +447,13 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
         else if (start.position.percent === 100) box.scrollTop = box.scrollHeight
         else align(box, before, start.position.offset, start.relativeTop)
       }
-      requestAnimationFrame(() => focusBeforeLookup.current?.focus({ preventScroll: true }))
+      requestAnimationFrame(() => restoreFocus(focusBeforeLookup.current, scroller.current))
     }
   }
   const exitLookup = useRef(leavePreview)
   exitLookup.current = leavePreview
   const editNote = useCallback((target?: NoteTarget, ids?: string[], targets?: NoteTarget[]) => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     if (origin.current) exitLookup.current(false)
     if (scroller.current) lastLayout.current = readingAnchor(scroller.current, progress.current)
     setSelected(undefined)
@@ -396,10 +463,10 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
     setIndex(undefined)
     setIndexHidden(false)
     setPeek(undefined)
-    setPanel(previous => {
-      if (previous === 'search') fromSearch.current = true
-      return 'notes'
-    })
+    setNotesUsed(true)
+    if (currentPanel.current === 'search') fromSearch.current = true
+    else if (currentPanel.current !== 'notes') panelOpener.current = opener
+    setPanel('notes')
     setNoteIntent(last => ({ action: ids ? 'open' : 'note', ids, target, targets, serial: (last?.serial ?? 0) + 1 }))
   }, [])
   const openMarks = useCallback((ids: string[]) => editNote(undefined, ids), [editNote])
@@ -412,7 +479,8 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
     const target = selected.targets[0]
     const targets = selected.targets.length > 1 ? selected.targets : undefined
     if (!highlight) return editNote(target, undefined, targets)
-    setNoteIntent(last => ({ action: 'highlight', target, targets, serial: (last?.serial ?? 0) + 1 }))
+    setNotesUsed(true)
+    highlights.add(target, targets)
     setSelected(undefined)
     window.getSelection()?.removeAllRanges()
   }
@@ -478,9 +546,15 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
     if (!side) keepLayout()
     setSide(true)
     setSideOpenOnMobile(true)
-    requestAnimationFrame(() => composer.current?.focus({ preventScroll: true }))
+    focusComposerWhenReady.current = true
+    requestAnimationFrame(() => {
+      if (!focusComposerWhenReady.current || !composer.current) return
+      focusComposerWhenReady.current = false
+      composer.current.focus({ preventScroll: true })
+    })
   }
   function closeSide() {
+    focusComposerWhenReady.current = false
     keepLayout()
     setSide(false)
     setSideOpenOnMobile(false)
@@ -508,7 +582,7 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
         else if (selected) { setSelected(undefined); window.getSelection()?.removeAllRanges() }
         else if (origin.current) leavePreview(false)
         else if (panel) closePanel()
-        else if (side) closeSide()
+        else if (side && (!narrow || sideOpenOnMobile)) closeSide()
         else return
         event.preventDefault()
       }
@@ -584,14 +658,16 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
   function destination(dest: AppDestination) {
     if (dest === 'settings') return openSettings()
     if (dest === 'backup') return setBackup(true)
-    if (dest === 'commission') return onCommission?.({ fromGroupId: id, fromGroupTitle: group.title })
-    if (dest === 'tasks') return onTasks?.()
+    if (dest === 'commission') { flush(); return onCommission?.({ fromGroupId: id, fromGroupTitle: group.title }) }
+    if (dest === 'tasks') { flush(); return onTasks?.() }
     if (dest === 'graph') return group.format === 'report' ? setReportOpen(true) : setIndex({})
     if (work) onRead()
+    panelOpener.current = dest === 'search' ? searchTrigger.current : notesTrigger.current
     panelVisibility(dest)
   }
 
   const volume = { ...group, light: group.light ?? light }
+  const graphTitle = group.sample && group.format !== 'report' ? '试读卷主干图' : '报告主干图'
   const chapterNumber = (index: number) => {
     const label = chapterLabel(volume, index)
     return label === group.chapters[index].title ? null : <span>{label}</span>
@@ -606,7 +682,9 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
     setSettingsOpen(true)
   }
   const toggleToc = () => { keepLayout(); setToc(value => !value) }
-  const commonAgent = { group, model: main.value, modelError: settings.models.error || main.error || settings.agent.error, state: agent, chapterId: active, onExpand: onWork, onSettings: openSettings, onSource: openSource, onCommission, onTasks,
+  const commonAgent = { group, model: main.value, modelError: settings.models.error || main.error || settings.agent.error, state: agent, chapterId: active, onExpand: onWork, onSettings: openSettings, onSource: openSource, onReady: focusAgent,
+    onCommission: onCommission && ((seed: CommissionSeed) => { flush(); onCommission(seed) }),
+    onTasks: onTasks && (() => { flush(); onTasks() }),
     onReplace: replace, onRead: (passage: Passage) => jump(passage, passage.from),
     onDestination: destination, onApply: (preview: RewritePreview) => applyRevision(preview.id, 'apply'),
     onChanged: refreshAgentData, onVisit: (target: ReadingTarget) => {
@@ -616,24 +694,24 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
   return <div className={`reader-screen${work ? ' work-mode' : ''}`} style={{ '--reading-size': `${prefs.size}px` } as React.CSSProperties}>
     <div className="reader-frame" inert={work}>
       <header className="topbar reader-topbar">
-        <div className="reader-breadcrumb"><Brand /><span className="crumb-divider" /><a className="quiet shelf-return" aria-label="书架" href="#" onClick={flush}><ArrowLeft size={16} /><span>书架</span></a><ChevronRight className="crumb-chevron" size={14} /><span className="crumb-title">{group.title}</span></div>
+        <div className="reader-breadcrumb"><Brand /><span className="crumb-divider" /><a className="quiet shelf-return" aria-label="书架" href="#" onClick={flush}><ArrowLeft size={16} /><span>书架</span></a><ChevronRight className="crumb-chevron" size={14} /><span className="crumb-title" title={group.title}>{group.title}</span></div>
         <div className="reader-tools">
-          <button className="quiet toc-toggle" ref={chapterTrigger} onClick={() => { if (window.matchMedia('(max-width: 860px)').matches) setMobileToc(true); else toggleToc() }} aria-label="目录"><List size={18} /><span>目录</span></button>
+          <button className="quiet toc-toggle" ref={chapterTrigger} onClick={() => { if (narrow) setMobileToc(true); else toggleToc() }} aria-label="目录"><List size={18} /><span>目录</span></button>
           {offline && <>
             <button className="quiet" ref={searchTrigger} aria-label="全文检索" aria-expanded={panel === 'search'}
               title="全文检索 (Ctrl+Shift+F)" onClick={() => togglePanel('search')}><Search size={18} /><span>搜索</span></button>
             <button className="quiet" ref={notesTrigger} aria-label="笔记与划线" aria-expanded={panel === 'notes'}
               onClick={() => togglePanel('notes')}><NotebookPen size={18} /><span>笔记</span></button>
           </>}
-          {group.workbench && group.format === 'report' && <button className="quiet" onClick={() => setReportOpen(true)}
-            aria-haspopup="dialog" aria-label="报告主干图"><Network size={18} /><span>主干图</span></button>}
+          {group.workbench && (group.sample || group.format === 'report') && <button className="quiet" onClick={() => setReportOpen(true)}
+            aria-haspopup="dialog" aria-label={graphTitle} title={graphTitle}><GitBranch size={18} /><span>主干图</span></button>}
           {(group.format !== 'report' || group.workbench) && group.concepts.length > 0 && <button className="quiet" onClick={() => { setIndex({}); setPeek(undefined) }} aria-haspopup="dialog" aria-label="概念索引"><Network size={18} /><span>概念</span></button>}
           <div className="settings-anchor"><button className="quiet" ref={settingsTrigger} aria-expanded={readerPrefs} aria-label="阅读设置" onClick={() => setReaderPrefs(value => !value)}><Type size={19} /><span>排版</span></button>
             {readerPrefs && <div className="read-settings" role="group" aria-label="阅读设置">
               <ReadingControls prefs={prefs} onPrefs={changePrefs} />
             </div>}
           </div>
-          <button className="quiet agent-toggle" ref={agentTrigger} aria-label="打开精读 Agent" aria-expanded={side && !panel} onClick={() => !panel && side && (sideOpenOnMobile || !window.matchMedia('(max-width: 860px)').matches) ? closeSide() : showAgent()}><Sparkles size={17} /><span>精读 Agent</span></button>
+          <button className="quiet agent-toggle" ref={agentTrigger} aria-label="打开精读 Agent" aria-expanded={side && !panel && (!narrow || sideOpenOnMobile)} onClick={() => !panel && side && (sideOpenOnMobile || !narrow) ? closeSide() : showAgent()}><Sparkles size={17} /><span>精读 Agent</span></button>
           <SettingsButton onClick={openSettings} />
         </div>
       </header>
@@ -641,7 +719,8 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
         {toc && <aside className="reader-toc"><div className="toc-heading"><h2>目录</h2><button className="icon-btn small" aria-label="收起目录" onClick={() => { toggleToc(); chapterTrigger.current?.focus() }}><PanelLeftClose size={16} /></button></div>{tocList}
           <div className="toc-progress"><div><span>阅读进度</span><strong>{percent}%</strong></div><progress max={100} value={percent} aria-label="阅读进度" />{progressError && <button className="quiet" onClick={flush}>进度保存失败 · 重试</button>}</div>
         </aside>}
-        <main ref={scroller} className="reading-scroll" onScroll={scroll} tabIndex={0} aria-label="读本正文">
+        <main ref={scroller} className="reading-scroll" onScroll={scroll} tabIndex={0} aria-label="读本正文"
+          inert={narrow && !preview && (!!panel || (side && sideOpenOnMobile))}>
           <article className="reading-article">
             <div className="reading-title"><div className="eyebrow"><BookOpen size={15} />{group.sample ? '试读卷' : group.format === 'report' ? '研究报告' : '综合读本'}</div><h1>{group.title}</h1><p>{group.description}</p>
               <div className="reading-meta">{group.sample ? group.books.map(item => `${item.author}《${item.title}》`).join(' × ') : `据 ${group.books.length} 部原著编排`}<span /><span>{chapterCount(volume)}</span></div>
@@ -670,13 +749,19 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
             <footer className="reading-end"><span>卷末</span><a className="quiet" href="#" onClick={flush}>返回书架<ArrowUpRight size={15} /></a></footer>
           </article>
         </main>
-        {side && <div hidden={!!panel} className={`side-frame${sideOpenOnMobile ? ' side-mobile-open' : ''}`}><AgentPanel {...commonAgent} kind="side" onClose={closeSide} closeRef={sideClose} composerRef={composer} /></div>}
+        {side && !work && <div hidden={!!panel} className={`side-frame${sideOpenOnMobile ? ' side-mobile-open' : ''}`}>
+          <AgentPanel {...commonAgent} kind="side" onClose={closeSide} closeRef={sideClose} composerRef={composer}
+            loadFrame={status => <div className="deferred-agent">{status}<button className="quiet" onClick={closeSide}>收起 Agent</button></div>} />
+        </div>}
         {offline && <div className="side-frame reading-tools-panel side-mobile-open" hidden={!panel}>
-          <div hidden={panel !== 'search'}><SearchPanel group={group} revision={revision} visible={panel === 'search'}
-            onClose={closePanel} onVisit={visit} /></div>
-          <div hidden={panel !== 'notes'}><Notebook group={group} intent={noteIntent} onMarks={setMarks} onChanged={changed}
+          {searchUsed && <div hidden={panel !== 'search'}><SearchPanel group={group} revision={revision} visible={panel === 'search'}
+            onClose={closePanel} onVisit={visit} /></div>}
+          {notesUsed && <div hidden={panel !== 'notes'}><Notebook group={group} intent={noteIntent} onMarks={receiveMarks} onChanged={changed}
+            highlight={highlights.next} onHighlightDone={highlights.done}
             onSource={openSource} onAttach={group.workbench ? noteId => { showAgent(); agent.attachNote(noteId) } : undefined}
-            visible={panel === 'notes'} onClose={closePanel} onVisit={visit} /></div>
+            visible={panel === 'notes'} onClose={closePanel} onVisit={visit}
+            loadFrame={status => panel === 'notes' ? status : highlights.next ?
+              createPortal(<div className="action-notice">{status}</div>, document.body) : null} /></div>}
         </div>}
       </div>
       {preview && <div className="reading-preview-controls" aria-label="临时查阅">
@@ -684,11 +769,11 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
         <button className="solid" onClick={() => leavePreview(true)}>从这里继续读</button>
       </div>}
     </div>
-    {work && <AgentPanel {...commonAgent} kind="work" onClose={returnToReader} closeRef={workClose} />}
-    {reportOpen && <Suspense fallback={<p role="status">正在打开主干图…</p>}>
-      <ReportGraphView groupId={id} onVisit={target => { setReportOpen(false); visit(target) }}
-        onSource={openSource} onClose={() => setReportOpen(false)} />
-    </Suspense>}
+    {work && <AgentPanel {...commonAgent} kind="work" onClose={returnToReader} closeRef={workClose}
+      loadFrame={status => <div className="agent-work deferred-agent">{status}<button className="quiet" onClick={returnToReader}>返回精读</button></div>} />}
+    {reportOpen && <ReportGraphView groupId={id} heading={graphTitle} onVisit={target => { setReportOpen(false); visit(target) }}
+      onSource={openSource} onClose={() => setReportOpen(false)}
+      loadFrame={status => <Dialog title={graphTitle} onClose={() => setReportOpen(false)}>{status}</Dialog>} />}
     {backup && <Suspense fallback={<p role="status">正在打开数据与备份…</p>}><BackupDialog onClose={() => setBackup(false)} /></Suspense>}
     {settingsOpen && <SettingsDialog {...settings} onPrefs={changePrefs} onClose={() => setSettingsOpen(false)} />}
     {!work && selected && (offline || selected.canSend) && !peek && !index && !citationId && !sourceHit &&

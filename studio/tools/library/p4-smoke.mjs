@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium, expect } from '@playwright/test'
 import { deepReply } from '../../tests/support/p4-wire.ts'
+import { lightReply } from './research-fixture.mjs'
 
 const cwd = process.env.ZHIMO_TEST_PROGRAM || fileURLToPath(new URL('../../', import.meta.url))
 await Promise.all(['build/server/main.js', 'dist/index.html'].map(path => access(join(cwd, path))))
@@ -27,22 +28,6 @@ let browser, server, origin, mode, failOnce = true
 let calls = 0
 const closeReader = Promise.withResolvers()
 
-function lightReply(input) {
-  if (input.candidates) return { passages: [{ candidate: 0, quote: input.candidates[0].quote }] }
-  if (input.rows) return { issues: [] }
-  if (input.subject) {
-    const refs = input.passages.map(row => row.ref)
-    return { paragraphs: [
-      { kind: 'quote', refs: [refs[0]] },
-      { kind: 'analysis', text: '试着复述问题，再用练习检查自己的理解。', refs },
-    ] }
-  }
-  return { title: '学会提问', question,
-    books: input.books.map(({ bookId }) => ({ bookId, role: '找出提问和练习的条件' })),
-    sections: ['发现疑惑', '如何请教', '独立练习'].map(title => ({ title, question: '如何' + title + '？' })),
-  }
-}
-
 const model = createServer(async (req, res) => {
   try {
     const chunks = []
@@ -57,7 +42,7 @@ const model = createServer(async (req, res) => {
       await closeReader.promise
       if (interrupt) return
     }
-    const result = retry ? {} : mode === 'light' ? lightReply(input) : deepReply(input)
+    const result = retry ? {} : mode === 'light' ? lightReply(input, question) : deepReply(input)
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
     for (const [delta, finish_reason] of [[{ role: 'assistant', content: JSON.stringify(result) }, null], [{}, 'stop']]) {
       res.write('data: ' + JSON.stringify({ id: 'local', model: 'local', choices: [{ index: 0, delta, finish_reason }] }) + '\n\n')
@@ -82,7 +67,8 @@ async function start() {
   const port = probe.address().port
   await new Promise(resolve => probe.close(resolve))
   origin = 'http://' + host + ':' + port
-  server = spawn(process.execPath, ['build/server/main.js'], { cwd, windowsHide: true,
+  const runtime = process.env.ZHIMO_TEST_PROGRAM ? join(cwd, 'runtime/node.exe') : process.execPath
+  server = spawn(runtime, ['build/server/main.js'], { cwd, windowsHide: true,
     env: { ...process.env, ZHIMO_DATA_DIR: dir, ZHIMO_PORT: String(port) }, stdio: ['ignore', 'pipe', 'inherit'] })
   const [line] = await once(server.stdout, 'data', { signal: AbortSignal.timeout(20000) })
   assert.ok(String(line).includes(origin))
@@ -154,16 +140,19 @@ async function run(target, previous) {
   const plan = job.getByRole('region', { name: '研究计划', exact: true })
   try {
     await page.goto(origin)
+    const created = page.waitForResponse(r => r.url() === origin + '/api/commissions' && r.request().method() === 'POST')
     await button(deep ? '新建书组' : '用《提问与练习》的原著新建委托').click()
-    await newJob.getByRole('radio', { name: deep ? '深度精读' : '轻量研究' }).check()
-    await newJob.getByLabel(/想读懂什么/).fill(question)
     if (deep) await newJob.getByLabel('选择原著文件').setInputFiles(files.map(([name, text]) =>
       ({ name, mimeType: 'text/plain', buffer: Buffer.from(text) })))
-    const created = page.waitForResponse(r => r.url() === origin + '/api/commissions' && r.request().method() === 'POST')
-    await button('创建书组').click()
     const { id } = await (await created).json()
     const taskPath = 'commissions/' + id
+    await job.getByRole('radio', { name: deep ? '深度精读' : '轻量研究' }).check()
+    await job.getByLabel(/想读懂什么/).fill(question)
     await expect(button('拟定研究计划')).toBeEnabled()
+    await expect.poll(async () => {
+      const current = await api(taskPath)
+      return [current.mode, current.question, current.materials.length]
+    }).toEqual([target, question, 2])
     const task = await api(taskPath)
     assert.equal(task.mode, target)
     assert.equal(task.materials.length, 2)
@@ -194,7 +183,7 @@ async function run(target, previous) {
       else closeReader.resolve()
       await expect.poll(async () => (await api(taskPath)).status, { timeout: 45000 }).toBe('published')
     } else await job.getByRole('link', { name: '打开报告' }).click({ timeout: 60000 })
-    assert.deepEqual(actions, deep ? ['outline', 'updatePlan', 'confirm'] : ['outline', 'confirm'])
+    assert.deepEqual(actions.filter(action => action !== 'updateDraft'), deep ? ['outline', 'updatePlan', 'confirm'] : ['outline', 'confirm'])
     const done = await api(taskPath)
     assert.equal(done.status, 'published')
     assert.equal(done.incomplete, false, JSON.stringify(done.gaps))

@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import type { BookAssignment, Commission, CommissionAction, Outline } from '../shared/commission'
 import type { ResearchMode } from '../shared/research'
+import { thinkingLabels } from './model-profiles'
 import { Trouble } from './ui'
 
 export const researchModes = {
@@ -111,11 +112,11 @@ function SourceAssignments({ outline, book, label, change }: {
 
 type PlanAction = Extract<CommissionAction, { action: 'updatePlan' | 'revise' | 'confirm' }> | { action: 'edit' }
 
-export function CommissionPlan({ commission, model, busy, failure, onAction, onCancel }: {
-  commission: Commission & { outline: Outline }; model: string; busy: boolean; failure: string;
+export function CommissionPlan({ commission, busy, failure, onAction, onCancel }: {
+  commission: Commission & { outline: Outline }; busy: boolean; failure: string;
   onAction: (action: PlanAction) => Promise<boolean>; onCancel: () => void
 }) {
-  const { outline, outlineVersion, estimatedMinutes } = commission
+  const { outline, outlineVersion, estimatedMinutes, planModel, ocrSummary } = commission
   const [draft, setDraft] = useState<{ outline: Outline; version?: string }>()
   const [feedback, setFeedback] = useState('')
   const [reviseVersion, setReviseVersion] = useState<string>()
@@ -123,6 +124,8 @@ export function CommissionPlan({ commission, model, busy, failure, onAction, onC
   const dirty = Boolean(draft && JSON.stringify(draft.outline) !== JSON.stringify(outline))
   const stale = Boolean((draft && draft.version !== outlineVersion) || (feedback.trim() && reviseVersion !== outlineVersion))
   const deep = commission.mode === 'deep'
+  const canRevise = (commission.planRevisions ?? 0) < 2
+  const recognized = commission.materials.filter(book => book.recognized.length > 0)
   const label = (id: string): { title: string; author?: string; name?: string } => commission.materials.find(material => material.id === id) ?? { title: '原著名称不可用' }
   const sourceName = (id: string) => {
     const material = label(id)
@@ -140,13 +143,23 @@ export function CommissionPlan({ commission, model, busy, failure, onAction, onC
   return <section className="commission-outline commission-fields" aria-label="研究计划">
     <div className="commission-section-head"><h3>{shown.title}</h3>
       <span className="commission-tag">待确认</span></div>
-    <p className="subtle plan-meta">
-      <span>{format.name} · {format.format}</span><span>模型 {model}</span>
-      {estimatedMinutes && <span>预计 {estimatedMinutes[0]}–{estimatedMinutes[1]} 分钟</span>}
-    </p>
+    <p className="subtle">{format.name} · {format.format}</p>
+    <dl className="commission-plan-facts">
+      <div><dt>主模型</dt><dd>{planModel ? <bdi>{planModel.name}</bdi> : '计划模型配置待核对'}</dd></div>
+      <div><dt>主模型接口</dt><dd>{planModel?.origin ? <bdi>{planModel.origin}</bdi> : '暂无可显示的地址'}</dd></div>
+      <div><dt>思考级别</dt><dd>{planModel ? thinkingLabels[planModel.thinking] : '未能确认'}</dd></div>
+      <div><dt>预计时间</dt><dd>{estimatedMinutes ? `${estimatedMinutes[0]}–${estimatedMinutes[1]} 分钟` : '暂未估计'}</dd></div>
+      <div><dt>已处理 OCR 页</dt><dd>{ocrSummary ? `${ocrSummary.processed} 页` : recognized.length ?
+        `${recognized.reduce((sum, book) => sum + book.recognized.length, 0)} 页` : '旧委托未记录'}</dd></div>
+      <div><dt>OCR 缓存复用</dt><dd>{ocrSummary ? `${ocrSummary.reused} 页` : '旧委托未记录'}</dd></div>
+    </dl>
+    {recognized.length > 0 && <details className="commission-material-details">
+      <summary>查看已处理的 OCR 页</summary>
+      <ul>{recognized.map(book => <li key={book.id}>{book.title} · 第 {book.recognized.join('、')} 页</li>)}</ul>
+    </details>}
     <label>研究主题<textarea rows={2} maxLength={3000} value={shown.question} disabled={busy}
       onChange={event => change({ ...shown, question: event.target.value })} /></label>
-    <h4>研究要点</h4>
+    <h4>章节与研究要点</h4>
     <ol>{shown.sections.map((section, index) => <li key={index}>
       <strong>{section.title}</strong><p className="subtle">{section.question}</p>
       {!!section.bookIds?.length && <small>{section.bookIds.map(id => shown.books.find(book => book.bookId === id)?.title || label(id).title).join('、')}</small>}
@@ -154,8 +167,9 @@ export function CommissionPlan({ commission, model, busy, failure, onAction, onC
     <h4>原著分工（{shown.books.length}）</h4>
     <ul>{shown.books.map(book => <li key={book.bookId}>
       <strong>{book.title || label(book.bookId).title}</strong> · {book.role}
+      <span> · {scopeLabels[book.scope ?? 'unknown']}</span>
+      {(book.author || label(book.bookId).author) && <span> · {book.author || label(book.bookId).author}</span>}
       {deep && <>
-        <span> · {scopeLabels[book.scope ?? 'unknown']}</span>
         <p className="subtle">主稿：{mainSources(book).map(sourceName).join('、')}</p>
         {!!book.auxiliaryIds?.length && <p className="subtle">附属材料：{book.auxiliaryIds.map(sourceName).join('、')}</p>}
       </>}
@@ -203,30 +217,33 @@ export function CommissionPlan({ commission, model, busy, failure, onAction, onC
         })}
       </fieldset>
     </details>
-    <details className="commission-material-details">
+    {canRevise ? <details className="commission-material-details">
       <summary>按意见重拟计划</summary>
       <label>调整研究要点（可选）<textarea rows={2} maxLength={3000} value={feedback} disabled={busy}
         placeholder="例如，补充两位作者观点不同的地方" onChange={event => {
           if (!feedback.trim()) setReviseVersion(outlineVersion)
           setFeedback(event.target.value)
         }} /></label>
-    </details>
+    </details> : <p className="subtle">已按意见重拟两次。仍可直接编辑计划。</p>}
     {dirty && !stale && <p className="subtle" role="status">直接修改尚未保存。按意见重拟会采用当前主题并重新安排要点与分工。</p>}
     {dirty && uncovered.length > 0 && <p className="subtle" role="status">请为{uncovered.map(book => book.title || label(book.bookId).title).join('、')}安排研究要点。</p>}
     {stale && <Trouble>另一处已更新计划。载入最新版本后，可以重新调整并确认。
       <button className="quiet" disabled={busy} onClick={() => { setDraft(undefined); setFeedback(''); setReviseVersion(undefined) }}>载入最新计划</button>
     </Trouble>}
     {failure && <Trouble>{failure}</Trouble>}
-    <p className="subtle commission-data-scope">{deep
-      ? '开始研究后，纳入正文范围的原著会分段发送给计划中的模型，用于通读、复读和核验。'
-      : '开始研究后，会向计划中的模型发送研究问题、检索得到的原著片段及写作所需的上下文。'}
-      {' '}确认一次即可在后台继续。</p>
+    <div className="commission-disclosure">
+      <h4>开始研究后发送的材料</h4>
+      <p>{deep
+        ? '深度精读会发送研究问题、计划、纳入正文范围的原著全文及相关附属材料。原著会分段发送，用于通读、复读和核验。'
+        : '轻量研究会发送研究问题、计划、检索得到的原著片段及写作和核验所需的上下文。'}</p>
+      <p>模型服务商可能对请求收费。确认一次即可在后台继续。</p>
+    </div>
     <div className="commission-actions commission-footer plan-actions">
       <button className="quiet" disabled={busy} onClick={onCancel}>取消委托</button>
       <button className="quiet" disabled={busy} onClick={() => void submit({ action: 'edit' })}>返回编辑材料</button>
       {dirty && !feedback.trim() && <button className="outline" disabled={busy || stale || invalid || !outlineVersion}
         onClick={() => outlineVersion && void submit({ action: 'updatePlan', outlineVersion, outline: shown })}>保存计划修改</button>}
-      {feedback.trim() ? <button className="solid" disabled={busy || stale || !shown.question.trim()}
+      {canRevise && feedback.trim() ? <button className="solid" disabled={busy || stale || !shown.question.trim()}
         onClick={() => void submit({ action: 'revise', question: shown.question.trim(), feedback: feedback.trim() })}>按意见重拟</button>
       : <button className="solid" disabled={busy || stale || dirty || !outlineVersion} onClick={() => {
         if (outlineVersion) void submit({ action: 'confirm', outlineVersion })

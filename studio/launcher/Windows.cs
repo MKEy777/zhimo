@@ -185,6 +185,12 @@ namespace Zhimo.Launcher
             return code;
         }
 
+        internal static bool IsPipeClient(SafePipeHandle pipe, SafeFileHandle process)
+        {
+            uint client;
+            return GetNamedPipeClientProcessId(pipe, out client) && client != 0 && client == GetProcessId(process);
+        }
+
         // CommandLineToArgvW rules for an argument that is always enclosed in quotes.
         internal static string QuoteArgument(string value)
         {
@@ -310,6 +316,10 @@ namespace Zhimo.Launcher
         private static extern uint WaitForSingleObject(SafeFileHandle handle, uint milliseconds);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool GetExitCodeProcess(SafeFileHandle process, out int code);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint processId);
+        [DllImport("kernel32.dll")]
+        private static extern uint GetProcessId(SafeFileHandle handle);
         [DllImport("iphlpapi.dll")]
         private static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool sort, int addressFamily, int tableClass, uint reserved);
     }

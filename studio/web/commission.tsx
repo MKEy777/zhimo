@@ -1,22 +1,23 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { ArrowLeft, ArrowUpRight, Cpu, Plus, Settings2, Upload } from 'lucide-react'
-import type { Commission, CommissionAction, CommissionStage, CommissionStatus } from '../shared/commission'
-import type { ResearchMode } from '../shared/research'
-import type { ModelSelection } from '../shared/types'
+import { selectedOcrPages, serviceOrigin, type Commission, type CommissionAction, type CommissionDraft, type CommissionStage, type CommissionStatus } from '../shared/commission'
 import { api, configured, messageOf } from './api'
 import { commissionApi, createCommission, sendCommissionAction, uploadManuscript, type Commissions } from './commission-api'
-import { ACCEPT_BOOKS, allowBookDrop, filesFromDrop, type CommissionSeed } from './commission-files'
+import { draftOf, matchesDraft, useCommissionDraft } from './commission-draft'
+import { ACCEPT_BOOKS, allowBookDrop, filesFromDrop, forgetUpload, interruptedUploads, queueFiles, rememberUpload, type CommissionSeed, type QueuedFile } from './commission-files'
 import { MaterialList, needsOcr } from './commission-materials'
 import { CommissionPlan, ResearchModes, researchModes } from './commission-plan'
 import { ModelPicker } from './model-picker'
-import { thinkingLabels } from './model-profiles'
 import { QuickModelDialog } from './quick-model'
 import { ResearchGaps, ResearchProgress } from './research-progress'
 import { SettingsDialog, type SettingsProps } from './settings'
 import { Dialog, Trouble } from './ui'
+import './commission-draft.css'
 
 export type CommissionScreen = { kind: 'list' } | { kind: 'task'; id: string } | { kind: 'new'; seed?: CommissionSeed }
-type QueuedFile = { file: File; replace?: string }
+const newDraftOf = (seed?: CommissionSeed): CommissionDraft => ({
+  title: '', question: seed?.question ?? '', mode: seed?.mode ?? 'light', selection: seed?.selection,
+})
 const statusLabels: Record<CommissionStatus, string> = {
   draft: '草稿', preparing: '准备中', needs_material: '待处理材料', needs_confirmation: '待确认',
   running: '研究中', paused: '已暂停', needs_review: '待核验', published: '已发布', cancelled: '已取消',
@@ -37,35 +38,43 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
 }) {
   const [screen, setScreen] = useState(initial)
   const seed = initial.kind === 'new' ? initial.seed : undefined
-  const [question, setQuestion] = useState<string | undefined>(seed?.question)
-  const [title, setTitle] = useState('')
-  const [mode, setMode] = useState<ResearchMode | undefined>(seed?.mode)
-  const [selection, setSelection] = useState<ModelSelection | undefined>(seed?.selection)
+  const [newDraft, setNewDraft] = useState(() => newDraftOf(seed))
   const [busy, setBusy] = useState('')
   const lock = useRef(false)
   const [failure, setFailure] = useState('')
-  const [queued, setQueued] = useState<QueuedFile[]>(() => seed?.files?.map(file => ({ file })) ?? [])
+  const [queued, setQueue] = useState<QueuedFile[]>([])
+  const queue = useRef(queued)
+  const importRun = useRef<AbortController>(undefined)
+  const createIntent = useRef<{ operationId: string; values: CommissionDraft }>(undefined)
+  const [importing, setImporting] = useState('')
+  const [importFailure, setImportFailure] = useState('')
   const [settingsTab, setSettingsTab] = useState<'quick' | 'model' | 'ocr'>()
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [pickerOpen, setPickerOpen] = useState(false)
-  const [naming, setNaming] = useState(false)
-  const [confirm, setConfirm] = useState<'cancel' | 'discard'>()
+  const [confirm, setConfirm] = useState<{ action: 'cancel' | 'discard'; draftRevision?: number }>()
+  const [leave, setLeave] = useState<{ next?: CommissionScreen }>()
   const created = useRef(seed?.onCreated)
   const newPicker = useRef<HTMLInputElement>(null)
   const id = screen.kind === 'task' ? screen.id : undefined
+  const target = useRef(id)
   const task = id ? library.items.find(item => item.id === id) : undefined
-  const researchMode = mode ?? task?.mode ?? 'light'
+  const editable = Boolean(task && editableStatus(task))
+  const { upsert, refresh } = library
+  const draft = useCommissionDraft(id, task, editable && confirm?.action !== 'discard', upsert)
+  const form = draft.values ?? (task ? draftOf(task) : newDraft)
+  const researchMode = form.mode
   const group = screen.kind === 'new' ? screen.seed : undefined
   const catalog = settings.models.value
-  const model = catalog?.profiles.find(profile => profile.id === (selection || task?.selection)?.profileId)
-    || catalog?.profiles.find(profile => profile.id === catalog.defaultId)
-  const modelReady = configured(model || settings.main.value)
-  const chosen = model ? (selection || task?.selection)?.profileId === model.id
-    ? selection || task?.selection : { profileId: model.id, thinking: model.defaultThinking } : undefined
+  const model = catalog?.profiles.find(profile => profile.id === (form.selection?.profileId ?? catalog.defaultId))
+  const main = model ?? (form.selection ? undefined : settings.main.value)
+  const chosen = form.selection ?? (model && { profileId: model.id, thinking: model.defaultThinking })
+  const modelReady = configured(main)
   const ocr = settings.ocr.value
   const shared = catalog?.profiles.find(profile => profile.id === (ocr?.profileId || catalog.defaultId))
-  const ocrReady = ocr?.mode === 'custom' ? configured(ocr.custom) : ocr?.mode === 'shared' && configured(shared || settings.main.value)
-  const { upsert, refresh } = library
+  const ocrModel = ocr?.mode === 'custom' ? ocr.custom : shared ?? (ocr?.profileId ? undefined : settings.main.value)
+  const ocrReady = Boolean(ocr && ocr.mode !== 'off' && configured(ocrModel))
+  const ocrAddress = serviceOrigin(ocrModel?.baseUrl)
+  const orphaned = id ? interruptedUploads(id).filter(item => !queued.some(entry => entry.operationId === item.operationId)) : []
 
   useEffect(() => {
     if (!id) return
@@ -89,67 +98,153 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
     }
     finally { lock.current = false; setBusy('') }
   }
-  function navigate(next: CommissionScreen) {
-    setFailure('')
-    setQueued(next.kind === 'new' ? next.seed?.files?.map(file => ({ file })) ?? [] : [])
-    setQuestion(next.kind === 'new' ? next.seed?.question : undefined)
-    setTitle('')
-    setSelection(next.kind === 'new' ? next.seed?.selection : undefined)
-    setMode(next.kind === 'new' ? next.seed?.mode : undefined)
-    created.current = next.kind === 'new' ? next.seed?.onCreated : undefined
-    setNaming(false)
-    setScreen(next)
-  }
-  function importFiles(files: QueuedFile[]) {
-    if (lock.current) return
-    void run(files.length ? '正在导入…' : '正在新建委托…', async () => {
-      setQueued(files)
-      let taskId = id
-      if (!taskId) {
-        const item = await createCommission(question ?? '', title, researchMode, group?.fromGroupId)
-        taskId = item.id
-        upsert(item)
-        setScreen({ kind: 'task', id: taskId })
-      }
-      for (const [index, entry] of files.entries()) {
-        setBusy(`正在导入 ${index + 1}/${files.length} · ${entry.file.name}`)
-        upsert(await uploadManuscript(taskId, entry.file, entry.replace))
-        setQueued(files.slice(index + 1))
-      }
-      created.current?.()
-      created.current = undefined
-    })
+  function setQueued(files: QueuedFile[]) {
+    queue.current = files
+    setQueue(files)
   }
 
-  function actions(entries: CommissionAction[], planVersion?: string) {
+  function navigate(next: CommissionScreen) {
+    setFailure('')
+    setImportFailure('')
+    setQueued([])
+    target.current = next.kind === 'task' ? next.id : undefined
+    createIntent.current = undefined
+    setNewDraft(newDraftOf(next.kind === 'new' ? next.seed : undefined))
+    created.current = next.kind === 'new' ? next.seed?.onCreated : undefined
+    setScreen(next)
+  }
+
+  function setField(patch: Partial<CommissionDraft>) {
+    if (task) draft.edit(task, patch)
+    else setNewDraft(current => ({ ...current, ...patch }))
+  }
+
+  async function importFiles(fromGroup?: string, values = newDraft) {
+    if (importRun.current || (!queue.current.length && !fromGroup)) return
+    const controller = new AbortController()
+    const { signal } = controller
+    importRun.current = controller
+    setImportFailure('')
+    setImporting('正在准备本地草稿…')
+    try {
+      let taskId = target.current
+      if (!taskId) {
+        // The draft can accept further drops before the create receipt arrives.
+        // On leave, retain this queue before navigate() clears it for the next job.
+        let interrupted: QueuedFile[] | undefined
+        signal.addEventListener('abort', () => { interrupted = queue.current }, { once: true })
+        const intent = createIntent.current ??= { operationId: crypto.randomUUID(), values }
+        const item = await createCommission(intent.values, intent.operationId, fromGroup)
+        upsert(item)
+        taskId = item.id
+        for (const entry of interrupted ?? queue.current) rememberUpload(taskId, entry)
+        if (signal.aborted) return
+        target.current = taskId
+        if (values !== intent.values) draft.edit(item, {
+          ...values, title: values.title || item.title,
+        })
+        setScreen({ kind: 'task', id: taskId })
+      }
+      while (!signal.aborted && queue.current.length) {
+        const entry = queue.current[0]
+        rememberUpload(taskId, entry)
+        setImporting(`正在导入 ${entry.file.name}`)
+        const item = await uploadManuscript(taskId, entry.file, entry.operationId, entry.replace, signal)
+        upsert(item)
+        forgetUpload(taskId, entry)
+        if (!signal.aborted) setQueued(queue.current.slice(1))
+      }
+      if (!signal.aborted) { created.current?.(); created.current = undefined }
+    } catch (error) {
+      if (!signal.aborted) setImportFailure(messageOf(error))
+    } finally {
+      if (importRun.current === controller) { importRun.current = undefined; setImporting('') }
+    }
+  }
+
+  const importSeed = useEffectEvent(() => {
+    if (!seed?.files?.length && !seed?.fromGroupId) return
+    setQueued(queueFiles(seed.files ?? []))
+    void importFiles(seed.fromGroupId)
+  })
+  useEffect(() => { importSeed() }, [])
+
+  useEffect(() => {
+    if (!queued.length) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [queued.length])
+
+  function actions(entries: CommissionAction[], planVersion?: string, discardRevision?: number) {
     if (!id) return Promise.resolve(false)
     return run('正在更新委托…', async () => {
       for (const entry of entries) {
         const latest = library.find(id)
         if (!latest) throw new Error('此委托已移除。')
         if (planVersion !== undefined && latest.outlineVersion !== planVersion) throw new Error('研究计划已更新，请载入最新版本。')
+        if (entry.action === 'discard' && discardRevision !== (latest.draftRevision ?? latest.revision)) {
+          throw new Error('另一处已更新草稿，请核对最新内容后再丢弃。')
+        }
         const response = await sendCommissionAction(latest, entry)
-        if ('revision' in response) upsert(response)
-        else { library.remove(id); navigate({ kind: 'list' }) }
-        if (entry.action === 'revise' || entry.action === 'edit') setQuestion(undefined)
-        if (entry.action === 'outline') setMode(undefined)
-        if (entry.action === 'rename') setNaming(false)
+        if ('revision' in response) {
+          if (response.status === 'cancelled') draft.forget(id)
+          upsert(response)
+        }
+        else {
+          draft.forget(id)
+          for (const item of interruptedUploads(id)) forgetUpload(id, item)
+          library.remove(id)
+          navigate({ kind: 'list' })
+        }
       }
     })
   }
-  const editable = Boolean(task && editableStatus(task))
+
+  function propose() {
+    if (!id || queue.current.length) return
+    void run('正在保存草稿并请求拟纲…', async () => {
+      if (!await draft.flush()) return
+      const latest = library.find(id)
+      if (!latest) throw new Error('此委托已移除。')
+      if (!matchesDraft(latest, form)) throw new Error('另一处已更新草稿，请核对最新内容后再拟纲。')
+      const response = await sendCommissionAction(latest, { action: 'outline', question: latest.question,
+        selection: latest.selection ?? chosen, mode: latest.mode ?? researchMode })
+      if ('revision' in response) upsert(response)
+    })
+  }
+
   const committed = Boolean(task?.materials.some(book => book.status === 'ready'))
-  const upload = (files: File[], replace?: string) => {
-    const next = [...queued, ...files.map(file => ({ file, replace }))]
-    if (screen.kind === 'new') setQueued(next)
-    else if (screen.kind === 'list') navigate({ kind: 'new', seed: { files } })
-    else importFiles(next)
+  function upload(files: File[], replace?: string) {
+    if (lock.current) return
+    const entries = queueFiles(files, replace, orphaned)
+    const taskId = target.current
+    if (taskId) for (const entry of entries) rememberUpload(taskId, entry)
+    if (screen.kind === 'list') navigate({ kind: 'new' })
+    setQueued([...queue.current, ...entries])
+    void importFiles(group?.fromGroupId, screen.kind === 'list' ? newDraftOf() : newDraft)
   }
   const drop = (event: React.DragEvent) => {
     const files = filesFromDrop(event)
     if (files.length && (screen.kind === 'new' || editable || screen.kind === 'list') && !busy) upload(files)
   }
-  const close = () => { if (!lock.current) onClose() }
+
+  function finishLeave(next?: CommissionScreen) {
+    importRun.current?.abort()
+    importRun.current = undefined
+    setImporting('')
+    setLeave(undefined)
+    if (next) navigate(next)
+    else onClose()
+  }
+  function requestLeave(next?: CommissionScreen) {
+    if (queue.current.length) setLeave({ next })
+    else finishLeave(next)
+  }
+  async function close(next?: CommissionScreen) {
+    if (lock.current || !await draft.flush()) return
+    requestLeave(next)
+  }
   const status = task?.status
   const outline = task?.outline
   const plan = status === 'needs_confirmation' ? outline : undefined
@@ -157,13 +252,10 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
   const working = status === 'preparing' || status === 'running' || status === 'paused' || status === 'needs_review'
   const preparingMaterials = stage === 'inspect' || stage === 'ocr'
   const preciseProgress = task && task.total > 0 && (working || editable) && (preparingMaterials || !task.skill)
-  const plannedProfile = catalog?.profiles.find(profile => profile.id === task?.selection?.profileId)
-  const planModel = task?.selection
-    ? `${plannedProfile?.name || '原研究模型'} · ${task.selection.thinking === 'off' ? '思考关闭' : `思考等级 ${thinkingLabels[task.selection.thinking]}`}`
-    : settings.main.value?.model || '默认研究模型'
-  return <Dialog title={screen.kind === 'new' ? '新建书组' : '编书委托'} className="commission-dialog" onClose={close}>
+  const ocrPages = task?.materials.reduce((sum, book) => sum + selectedOcrPages(book).size, 0) ?? 0
+  return <Dialog title={screen.kind === 'new' ? '新建书组' : '编书委托'} className="commission-dialog" onClose={() => void close()}>
     <div className="commission-body" onDragOver={allowBookDrop} onDrop={drop}>
-      {busy && <p className="subtle" role="status">{busy}</p>}
+      {(busy || importing) && <p className="subtle" role="status">{busy || importing}</p>}
       {screen.kind === 'list' && <>
         <div className="commission-section-head"><button className="solid" disabled={Boolean(busy)} onClick={() => navigate({ kind: 'new' })}><Plus size={16} />新建书组</button>
           <p className="subtle">也可直接将原著拖到这里。</p></div>
@@ -179,48 +271,39 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
         </li>)}</ul>
       </>}
       {screen.kind === 'new' && <>
-        <button className="quiet commission-back" disabled={Boolean(busy)} onClick={() => navigate({ kind: 'list' })}><ArrowLeft size={15} />全部委托</button>
-        <form className="commission-fields" onSubmit={event => { event.preventDefault(); importFiles(queued) }}>
-          <label>书组名称（可选）<input value={title} maxLength={200} disabled={Boolean(busy)} onChange={event => setTitle(event.target.value)} /></label>
-          <label>想读懂什么？（可选）<textarea rows={2} maxLength={3000} value={question ?? ''} disabled={Boolean(busy)} onChange={event => setQuestion(event.target.value)} /></label>
-          <ResearchModes value={researchMode} onChange={setMode} disabled={Boolean(busy)} />
-          {group?.fromGroupId && <p className="subtle">将复制《{group.fromGroupTitle || '当前书组'}》的全部原著，创建独立委托。</p>}
+        <button className="quiet commission-back" disabled={Boolean(busy || importing)} onClick={() => void close({ kind: 'list' })}><ArrowLeft size={15} />全部委托</button>
+        <div className="commission-fields">
+          <label>书组名称（可选）<input value={form.title} maxLength={200} disabled={Boolean(importing)} onChange={event => setField({ title: event.target.value })} /></label>
+          <label>想读懂什么？（可选）<textarea rows={2} maxLength={3000} value={form.question} disabled={Boolean(importing)} onChange={event => setField({ question: event.target.value })} /></label>
+          <ResearchModes value={researchMode} onChange={mode => setField({ mode })} disabled={Boolean(importing)} />
           <div className="commission-drop">
-            <p className="subtle">拖入 PDF、EPUB、HTML、Markdown 或 TXT。</p>
+            <p className="subtle">选择或拖入 PDF、EPUB、HTML、Markdown、TXT，即可创建草稿并在本机检查书稿。</p>
             <input hidden ref={newPicker} type="file" accept={ACCEPT_BOOKS} multiple aria-label="选择原著文件" onChange={event => {
               const files = Array.from(event.currentTarget.files ?? [])
               event.currentTarget.value = ''
               if (files.length) upload(files)
             }} />
-            <button type="button" className="outline" disabled={Boolean(busy)} onClick={() => newPicker.current?.click()}><Upload size={15} />选择原著</button>
+            <button type="button" className="outline" onClick={() => newPicker.current?.click()}><Upload size={15} />选择原著</button>
           </div>
-          {queued.length > 0 && <ul className="research-queue">{queued.map(({ file }, index) => <li key={index}>
-            <span>{file.name}</span><button type="button" className="quiet" aria-label={`移除原著 ${file.name}`}
-              onClick={() => setQueued(current => current.filter((_, at) => at !== index))}>移除</button>
-          </li>)}</ul>}
-          <div className="commission-actions"><button className="solid" disabled={Boolean(busy)}>创建书组</button>
-            {!modelReady && <button type="button" className="outline" disabled={Boolean(busy)}
+          <div className="commission-actions">
+            {!modelReady && <button type="button" className="outline" disabled={Boolean(importing)}
               onClick={() => setSettingsTab('quick')}><Settings2 size={15} />配置主模型</button>}
-            <p className="subtle">创建时将原著导入本机。拟定计划前，可以核对材料和模型。</p>
+            {!!group?.fromGroupId && !!importFailure && !queued.length && <button className="outline"
+              onClick={() => void importFiles(group.fromGroupId)}>重试复制原著</button>}
           </div>
-        </form>
+        </div>
       </>}
       {screen.kind === 'task' && <>
-        <button className="quiet commission-back" disabled={Boolean(busy)} onClick={() => navigate({ kind: 'list' })}><ArrowLeft size={15} />全部委托</button>
+        <button className="quiet commission-back" disabled={Boolean(busy)} onClick={() => void close({ kind: 'list' })}><ArrowLeft size={15} />全部委托</button>
         {!task && !failure && <p className="subtle" role="status">正在读取委托…</p>}
       </>}
       {task && <>
         {!plan && <section className="commission-task">
           <div className="commission-section-head"><h3>{outline?.title || task.title || '未命名书组'}</h3>
             <span className="commission-tag">{statusLabels[task.status]}</span></div>
-          {editable && (naming ? <form className="commission-actions commission-fields" onSubmit={event => {
-            event.preventDefault()
-            if (title.trim()) actions([{ action: 'rename', title: title.trim() }])
-          }}>
-            <label>书组名称<input value={title} maxLength={200} disabled={Boolean(busy)} onChange={event => setTitle(event.target.value)} required /></label>
-            <button className="outline" disabled={Boolean(busy)}>保存名称</button>
-            <button type="button" className="quiet" onClick={() => setNaming(false)}>取消</button>
-          </form> : <button className="quiet" onClick={() => { setTitle(task.title); setNaming(true) }}>修改名称</button>)}
+          {editable && <div className="commission-fields commission-draft-name">
+            <label>书组名称<input value={form.title} maxLength={200} disabled={Boolean(busy)} onChange={event => setField({ title: event.target.value })} /></label>
+          </div>}
           <div className="commission-progress">
             {(working || preciseProgress) &&
               <div className="commission-section-head">
@@ -234,16 +317,24 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
           </div>
           {task.incomplete && status === 'published' && <ResearchGaps gaps={task.gaps} />}
         </section>}
-        {editable && <MaterialList key={task.id} commission={task} editable busy={Boolean(busy)} onActions={actions} onFiles={upload}
+        {editable && <MaterialList key={task.id} commission={task} editable busy={Boolean(busy || importing)} uploadDisabled={Boolean(busy)} onActions={actions} onFiles={upload}
           onOcr={() => setSettingsTab('ocr')} />}
+        {editable && orphaned.length > 0 && <Trouble>上次有文件未收到上传回执。请核对已导入的书稿，并重新选择缺少的文件。
+          <button className="quiet" onClick={() => {
+            for (const item of orphaned) forgetUpload(task.id, item)
+            setQueued([...queue.current])
+          }}>已核对书稿</button>
+        </Trouble>}
         {editable && <section className="commission-section commission-fields" aria-label="拟定研究计划">
           <h3>{researchModes[researchMode].format}</h3>
-          <ResearchModes value={researchMode} onChange={setMode} disabled={Boolean(busy)} />
-          <label>想读懂什么？（可选）<textarea rows={2} maxLength={3000} value={question ?? task.question} disabled={Boolean(busy)} onChange={event => setQuestion(event.target.value)} /></label>
-          <div className="commission-data-scope">
-            <p className="subtle">拟定计划会向所选模型发送委托问题、书目信息和用于抽样的原著正文。短篇可能整篇发送。</p>
-            {modelReady && <p className="subtle">计划使用的接口：{(model || settings.main.value)?.baseUrl}</p>}
-            {needsOcr(task) && <p className="subtle">选用 OCR 的原页图像会发送至已配置的识别服务。</p>}
+          <ResearchModes value={researchMode} onChange={mode => setField({ mode })} disabled={Boolean(busy)} />
+          <label>想读懂什么？（可选）<textarea rows={2} maxLength={3000} value={form.question} disabled={Boolean(busy)} onChange={event => setField({ question: event.target.value })} /></label>
+          <div className="commission-disclosure">
+            <h4>拟纲时发送的材料</h4>
+            <p>点击拟定研究计划后，会向主模型发送委托问题、书目信息和抽样原文。短篇可能整篇发送。</p>
+            {modelReady && <p>主模型接口 <bdi>{serviceOrigin(main?.baseUrl) ?? '未知'}</bdi></p>}
+            {ocrPages > 0 && <p>已选 {ocrPages} 页 OCR。未缓存的原页图像会发往识别接口{ocrReady && ocrAddress ? <> <bdi>{ocrAddress}</bdi></> : '（待配置）'}。</p>}
+            <p>模型与 OCR 服务商可能对请求收费。</p>
           </div>
           {needsOcr(task) && !ocrReady && <div className="commission-actions"><p className="subtle">已选 OCR 页。请先配置识别服务。</p>
             <button className="outline" onClick={() => setSettingsTab('ocr')}>打开 OCR 设置</button></div>}
@@ -251,14 +342,14 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
             <button className="outline" disabled={Boolean(busy)} onClick={() => {
               if (catalog?.profiles.some(configured)) setPickerOpen(true)
               else setSettingsTab('quick')
-            }}>{modelReady ? <><Cpu size={15} />{model?.name || settings.main.value?.model}</>
+            }}>{modelReady ? <><Cpu size={15} />{model?.name || main?.model}</>
               : <><Settings2 size={15} />配置主模型</>}</button>
-            <button className="solid" disabled={Boolean(busy) || queued.length > 0 || status !== 'draft' || !committed || !modelReady || (needsOcr(task) && !ocrReady)}
-              onClick={() => actions([{ action: 'outline', question: (question ?? task.question).trim(), selection: chosen, mode: researchMode }])}>拟定研究计划</button>
+            <button className="solid" disabled={Boolean(busy || importing) || queued.length > 0 || status !== 'draft' || !committed || !modelReady || (ocrPages > 0 && !ocrReady)}
+              onClick={propose}>拟定研究计划</button>
           </div>
         </section>}
-        {plan && <CommissionPlan key={task.id} commission={{ ...task, outline: plan }} busy={Boolean(busy)} model={planModel}
-          failure={failure} onCancel={() => setConfirm('cancel')}
+        {plan && <CommissionPlan key={task.id} commission={{ ...task, outline: plan }} busy={Boolean(busy)}
+          failure={failure} onCancel={() => setConfirm({ action: 'cancel' })}
           onAction={entry => actions([entry], task.outlineVersion)} />}
         {['running', 'paused', 'needs_review', 'published', 'cancelled'].includes(task.status) &&
           <ResearchProgress key={task.id} commission={task} />}
@@ -280,15 +371,18 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
           </div>
         </section>}
         {!plan && <div className="commission-actions commission-footer">
-          {(status === 'running' || status === 'preparing') && <button className="outline" disabled={Boolean(busy)} onClick={() => actions([{ action: 'pause' }])}>暂停</button>}
+          {(status === 'running' || status === 'preparing') && <button className="outline" disabled={Boolean(busy || importing)} onClick={async () => {
+            if (await draft.flush()) void actions([{ action: 'pause' }])
+          }}>暂停</button>}
           {status === 'paused' && <>
             <button className="solid" disabled={Boolean(busy)} onClick={() => actions([{ action: 'resume' }])}>恢复委托</button>
             {(task.stage === 'ocr' || task.stage === 'outline' || task.stage === 'evidence' || task.stage === 'publish') &&
               <button className="quiet" disabled={Boolean(busy)} onClick={() => actions([{ action: 'edit' }])}>返回编辑材料</button>}
           </>}
-          {['preparing', 'running', 'paused', 'needs_confirmation', 'needs_review'].includes(task.status) && <button className="quiet" disabled={Boolean(busy)} onClick={() => setConfirm('cancel')}>取消委托</button>}
+          {['preparing', 'running', 'paused', 'needs_confirmation', 'needs_review'].includes(task.status) && <button className="quiet" disabled={Boolean(busy || importing)} onClick={() => setConfirm({ action: 'cancel' })}>取消委托</button>}
           {status === 'cancelled' && <button className="outline" disabled={Boolean(busy)} onClick={() => actions([{ action: 'edit' }])}>恢复草稿</button>}
-          {(editable || status === 'cancelled') && <button className="quiet" disabled={Boolean(busy)} onClick={() => setConfirm('discard')}>丢弃草稿</button>}
+          {(editable || status === 'cancelled') && <button className="quiet" disabled={Boolean(busy || importing || draft.saving)} onClick={() =>
+            setConfirm({ action: 'discard', draftRevision: task.draftRevision ?? task.revision })}>丢弃草稿</button>}
           {status === 'published' && <a className="solid" href={readerHref(task.id)} onClick={onClose}>{task.format === 'report' ? '打开报告' : '打开读本'}<ArrowUpRight size={16} /></a>}
         </div>}
         {!editable && task.materials.length > 0 && <details className="commission-material-details">
@@ -298,20 +392,42 @@ export function CommissionDialog({ initial, library, settings, onClose }: {
         </details>}
       </>}
       {failure && !plan && <Trouble retry={id && !task ? () => { setFailure(''); setLoadAttempt(value => value + 1) } : undefined}>{failure}</Trouble>}
-      {screen.kind === 'task' && !busy && queued.length > 0 && <div className="commission-actions">
-        <button className="outline" onClick={() => importFiles(queued)}>重试上传（{queued.length}）</button>
-        <button className="quiet" onClick={() => setQueued([])}>移除未上传文件</button>
+      {draft.failure && <Trouble>{draft.failure}<span className="commission-actions">
+        <button className="quiet" onClick={() => void draft.flush()}>重试保存草稿</button>
+        <button className="quiet" onClick={() => requestLeave()}>保留本页修改并离开</button>
+        <button className="quiet" onClick={() => void draft.reload()}>放弃本页修改并载入最新草稿</button>
+      </span></Trouble>}
+      {draft.saving && <p className="subtle" role="status">正在保存草稿…</p>}
+      {importFailure && <Trouble>{importFailure}</Trouble>}
+      {queued.length > 0 && <div className="commission-upload-queue">
+        <ul className="research-queue">{queued.map(({ file, operationId }) => <li key={operationId}>{file.name}</li>)}</ul>
+        {!importing && <div className="commission-actions">
+          <button className="outline" onClick={() => void importFiles(group?.fromGroupId)}>重试上传（{queued.length}）</button>
+          <button className="quiet" onClick={() => {
+            if (id) for (const item of queued) forgetUpload(id, item)
+            setQueued([])
+            setImportFailure('')
+          }}>移除未上传文件</button>
+        </div>}
       </div>}
     </div>
     {settingsTab && settingsTab !== 'quick' && <SettingsDialog {...settings} initial={settingsTab} onClose={() => setSettingsTab(undefined)} />}
     {settingsTab === 'quick' && <QuickModelDialog {...settings} onClose={() => setSettingsTab(undefined)} onAdvanced={() => setSettingsTab('model')} />}
-    {pickerOpen && <ModelPicker catalog={catalog} selection={chosen} title="研究模型" applyLabel="使用此模型" onApply={setSelection}
+    {pickerOpen && <ModelPicker catalog={catalog} selection={chosen} title="研究模型" applyLabel="使用此模型" onApply={selection => setField({ selection })}
       onSettings={() => setSettingsTab('model')} onClose={() => setPickerOpen(false)} />}
-    {confirm && <Dialog title={confirm === 'cancel' ? '取消委托' : '丢弃草稿'} className="commission-confirm" onClose={() => setConfirm(undefined)}>
-      <div className="commission-body"><p>{confirm === 'cancel' ? '取消后可以从任务列表恢复为草稿。' : '草稿和已导入的本机副本将被移除。'}</p>
+    {leave && <Dialog title="仍有文件未上传" className="commission-confirm" onClose={() => setLeave(undefined)}>
+      <div className="commission-body"><p>已上传的书稿会继续体检。现在离开后，请重新选择剩余书稿。</p>
+        <div className="commission-actions">
+          <button className="outline" onClick={() => setLeave(undefined)}>继续导入</button>
+          <button className="solid" onClick={() => finishLeave(leave.next)}>离开并稍后重选</button>
+        </div>
+      </div>
+    </Dialog>}
+    {confirm && <Dialog title={confirm.action === 'cancel' ? '取消委托' : '丢弃草稿'} className="commission-confirm" onClose={() => setConfirm(undefined)}>
+      <div className="commission-body"><p>{confirm.action === 'cancel' ? '取消后可以从任务列表恢复为草稿。' : '草稿和已导入的本机副本将被移除。'}</p>
         <div className="commission-actions"><button className="outline" onClick={() => setConfirm(undefined)}>返回</button>
-          <button className="solid" onClick={() => { actions([{ action: confirm }]); setConfirm(undefined) }}>
-            {confirm === 'cancel' ? '确认取消' : '确认丢弃'}</button></div>
+          <button className="solid" onClick={() => { actions([{ action: confirm.action }], undefined, confirm.draftRevision); setConfirm(undefined) }}>
+            {confirm.action === 'cancel' ? '确认取消' : '确认丢弃'}</button></div>
       </div>
     </Dialog>}
   </Dialog>

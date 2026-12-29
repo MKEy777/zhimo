@@ -29,6 +29,8 @@ function charRect(element: HTMLElement, offset: number) {
 export function align(scroller: HTMLElement, target: HTMLElement, offset: number, relativeTop = 24) {
   const text = target.querySelector<HTMLElement>('[data-reading-text]')
   const rect = text && offset > 0 ? charRect(text, offset) : target.getBoundingClientRect()
+  // A font or viewport change may have made the stored offset unreachable.
+  if (relativeTop >= scroller.clientHeight || relativeTop + rect.height <= 0) relativeTop = 24
   scroller.scrollTop += rect.top - scroller.getBoundingClientRect().top - relativeTop
 }
 
@@ -61,8 +63,9 @@ export function readingAnchor(box: HTMLElement, previous?: ReadingPosition) {
     }
   }
   const rect = text && offset ? charRect(text, offset) : block.getBoundingClientRect()
-  return { position: { chapterId: block.dataset.chapter || '', blockId: block.dataset.readingBlock || '', offset, percent },
-    relativeTop: rect.top - frame.top, scrollTop: box.scrollTop }
+  const relativeTop = rect.top - frame.top
+  return { position: { chapterId: block.dataset.chapter || '', blockId: block.dataset.readingBlock || '', offset, percent, relativeTop },
+    relativeTop, scrollTop: box.scrollTop }
 }
 
 export function selectionIn(scroller: HTMLElement, group: ReaderGroup) {

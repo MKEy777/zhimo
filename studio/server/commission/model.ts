@@ -1,18 +1,38 @@
 import { normalizeContext, type AssistantMessage } from '@earendil-works/pi-ai'
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
 import type { ModelSelection } from '../../shared/types.js'
+import { serviceOrigin } from '../../shared/commission.js'
 import type { ModelConnection, modelSettings } from '../agent/model.js'
 import { streamSimple } from '../agent/model.js'
 import { AgentProblem } from '../agent/problem.js'
 import { nativeManager, openNativeSession } from '../agent/session.js'
 import { InvalidReply } from '../composition/schema.js'
-import { digest } from './store.js'
+import { conflict, digest, type Job } from './store.js'
 
 export type Settings = ReturnType<typeof modelSettings>
 
 export function profileOf(settings: Settings, chosen?: ModelSelection) {
   const { profile, value } = settings.selection(chosen)
-  return { value, model: profile, hash: digest([profile.baseUrl, profile.model, value, profile.levels[value.thinking]]) }
+  return { value, model: profile, hash: digest([profile.baseUrl, profile.model, value, profile.levels[value.thinking]]),
+    details: digest([profile.contextWindow, profile.maxTokens, profile.supportsImages, profile.hasKey]) }
+}
+
+export function plannedProfile(settings: Settings, job: Job) {
+  const changed = () => conflict('研究模型配置已变更，请恢复原配置或返回材料重新拟定计划。')
+  const resolved = (() => {
+    try { return profileOf(settings, job.selection) }
+    catch (error) { if (error instanceof AgentProblem) return changed(); throw error }
+  })()
+  if (resolved.hash !== job.work.profile || (job.work.profileDetails && resolved.details !== job.work.profileDetails)) changed()
+  return resolved
+}
+
+export function planModel(settings: Settings, job: Job) {
+  if (job.status !== 'needs_confirmation') return
+  try {
+    const { model, value } = plannedProfile(settings, job)
+    return { name: model.model, origin: serviceOrigin(model.baseUrl), thinking: value.thinking }
+  } catch (error) { if (!(error instanceof AgentProblem)) throw error }
 }
 
 const ocrPrompt = '请按原页阅读顺序逐字转写全部正文和脚注，保留原字、标点、分段。只返回纯文本，段落之间留一空行。不要补充或解释。'

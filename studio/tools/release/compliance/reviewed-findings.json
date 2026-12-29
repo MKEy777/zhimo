@@ -1,5 +1,12 @@
 [
   {
+    "rule": "credential-url",
+    "path": "tests/commission.test.ts",
+    "sha256": "5754f0df83a6ab3cd4dc50becf475377dd61597062d4ba1cdf280f845434a367",
+    "lines": [665],
+    "reason": "Synthetic example.test URL used to verify that the commission plan exposes only the service origin."
+  },
+  {
     "rule": "authorization-header",
     "path": "tests/p5-backup.test.ts",
     "sha256": "4349f1c5182f4cba406b958be6607b2cd93a0a2f5dad4bca396a6368f6037b4f",

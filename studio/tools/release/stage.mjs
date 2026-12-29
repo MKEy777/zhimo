@@ -38,6 +38,7 @@ execFileSync(process.execPath,['tools/release/launcher.mjs',join(portable,'知�
 for (const name of ['dist','build','skills','package.json']) await cp(name,join(program,name),{recursive:true})
 for (const name of ['使用说明.html','隐私说明.html']) await cp(join('docs/release',name),join(portable,name))
 await cp('LICENSE',join(portable,'LICENSE'))
+await cp('CHANGELOG.md',join(portable,'更新记录.md'))
 await mkdir(join(portable,'扩展'))
 await writeFile(join(portable,'扩展','安装说明.txt'),'可将匹配版本的可选 qmd 文件夹解压到这里。安装后应存在 扩展/qmd/manifest.json。详见使用说明。\r\n')
 const packages = await serverPackages(sourceRoot,program)

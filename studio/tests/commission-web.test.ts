@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
+import { createServer as createHttpServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -11,7 +14,7 @@ import Fastify from 'fastify'
 import { createServer } from 'vite'
 import { registerReader } from '../server/reader.js'
 import { sampleBundle } from '../server/sample.js'
-import type { Commission, CommissionAction, Material, MaterialPreview } from '../shared/commission.js'
+import { serviceOrigin, type Commission, type CommissionAction, type Material, type MaterialPreview } from '../shared/commission.js'
 import { defaultAgentPreferences, type ModelProfile, type OcrConfig, type OcrInfo } from '../shared/types.js'
 
 const studio = fileURLToPath(new URL('../', import.meta.url))
@@ -32,6 +35,12 @@ const synth = (name: string, body = '仅用于本地测试的简短材料。') =
   ({ name, mimeType: 'application/octet-stream', buffer: Buffer.from(body) })
 let browser: Browser
 
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>(done => { resolve = done })
+  return { promise, resolve }
+}
+
 before(async () => {
   try { browser = await chromium.launch({ channel: 'chrome', headless: true }) }
   catch { browser = await chromium.launch({ headless: true }) }
@@ -46,11 +55,14 @@ async function fixture({ feature = true, dropStream = false }: { feature?: boole
   const sampleId = sample.group.id
   const reader = registerReader(app, db, [sample])
   const jobs = new Map<string, Commission>()
+  const created = new Map<string, string>()
+  const uploaded = new Set<string>()
   const operations = new Map<string, Action[]>()
   const calls: { method: string; url: string }[] = []
   const creation: unknown[] = []
   const uploads: { name: string; body: string; replace?: string }[] = []
   const connections = new Set<NodeJS.WritableStream>()
+  let library = 'fixture:original'
   let ocr: OcrInfo = { mode: 'off', sharedModel: '', custom: { baseUrl: '', model: '', hasKey: false } }
   let bookCounter = 0
   let listing = 0
@@ -81,6 +93,10 @@ async function fixture({ feature = true, dropStream = false }: { feature?: boole
     return changeJob(id, { status: 'published', stage: 'publish', detail: '读本已发布。', completed: 3, total: 3 })
   }
   app.addHook('onRequest', async (request, reply) => {
+    reply.header('X-Zhimo-Library', library)
+    if (request.headers['x-zhimo-library'] && request.headers['x-zhimo-library'] !== library) {
+      return reply.code(409).send({ error: '资料库已切换。' })
+    }
     calls.push({ method: request.method, url: request.url })
     if (request.headers['x-zhimo'] !== 'studio') return reply.code(403).send({ error: '缺少请求头' })
   })
@@ -107,9 +123,12 @@ async function fixture({ feature = true, dropStream = false }: { feature?: boole
       connections.add(reply.raw)
       reply.raw.once('close', () => connections.delete(reply.raw))
     })
-    app.post<{ Body: { title?: string; question?: string } }>('/api/commissions', async ({ body }) => {
+    app.post<{ Body: { title?: string; question?: string; mode?: Commission['mode']; selection?: Commission['selection']; operationId: string } }>('/api/commissions', async ({ body }) => {
       creation.push(body)
-      const task = draft(crypto.randomUUID(), body.title, body.question)
+      const previous = created.get(body.operationId)
+      if (previous) return jobs.get(previous)
+      const task = { ...draft(crypto.randomUUID(), body.title, body.question), mode: body.mode, selection: body.selection, draftRevision: 0 }
+      created.set(body.operationId, task.id)
       jobs.set(task.id, task)
       broadcast()
       return task
@@ -120,8 +139,11 @@ async function fixture({ feature = true, dropStream = false }: { feature?: boole
       const { id } = request.params
       const name = decodeURIComponent(String(request.headers['x-file-name']))
       const replace = request.query.replace
-      uploads.push({ name, body: request.body.toString(), replace })
       const task = jobs.get(id)!
+      const operation = `${id}:${request.headers['x-zhimo-operation']}`
+      if (uploaded.has(operation)) return task
+      uploaded.add(operation)
+      uploads.push({ name, body: request.body.toString(), replace })
       const pdf = name.endsWith('.pdf')
       const broken = name === '损坏.txt'
       const book: Material = {
@@ -142,14 +164,19 @@ async function fixture({ feature = true, dropStream = false }: { feature?: boole
         blocks: [{ text: '测试预览的原文。', page: query.page ? Number(query.page) : undefined }],
       }))
     app.get('/api/groups/:id/sources/:bookId/pages/:page', async (_, reply) => reply.type('image/png').send(pixel))
-    app.post<{ Params: { id: string }; Body: Action }>('/api/commissions/:id/actions', async ({ params: { id }, body }) => {
+    app.post<{ Params: { id: string }; Body: Action }>('/api/commissions/:id/actions', async ({ params: { id }, body }, reply) => {
       const task = jobs.get(id)!
-      assert.equal(body.revision, task.revision)
       assert.match(body.operationId, /^[\da-f-]{36}$/)
       const logged = operations.get(id) ?? []
-      assert.ok(logged.every(previous => previous.operationId !== body.operationId))
+      if (logged.some(previous => previous.operationId === body.operationId)) return task
+      if (body.action === 'updateDraft' && (body.revision < (task.draftRevision ?? 0) || body.revision > task.revision)) {
+        return reply.code(409).send({ error: '另一处已更新草稿，请载入最新草稿。当前修改仍可保留。' })
+      }
+      if (body.action !== 'updateDraft') assert.equal(body.revision, task.revision)
       operations.set(id, [...logged, body])
       switch (body.action) {
+        case 'updateDraft': return changeJob(id, { title: body.title, question: body.question, mode: body.mode,
+          selection: body.selection, draftRevision: task.revision + 1 })
         case 'decide': {
           const book = task.materials.find(item => item.id === body.bookId)!
           book.issues.find(issue => issue.id === body.issueId)!.decision = body.decision
@@ -159,7 +186,9 @@ async function fixture({ feature = true, dropStream = false }: { feature?: boole
         }
         case 'retryBook': return changeJob(id, { detail: '已重试单书。' })
         case 'outline': return changeJob(id, { status: 'needs_confirmation', stage: 'outline', question: body.question,
-          selection: body.selection, outline: { ...publication, question: body.question }, outlineVersion: 'v1', estimatedMinutes: [2, 4] })
+          selection: body.selection, outline: { ...publication, question: body.question }, outlineVersion: 'v1', estimatedMinutes: [2, 4],
+          planModel: { name: model.model, origin: serviceOrigin(model.baseUrl), thinking: body.selection?.thinking ?? 'off' },
+          ocrSummary: { processed: 1, reused: 0 } })
         case 'revise': return changeJob(id, { outline: { ...publication, question: body.question ?? task.question, title: '修订后的计划' }, outlineVersion: 'v2' })
         case 'confirm':
           assert.equal(body.outlineVersion, task.outlineVersion)
@@ -189,11 +218,14 @@ async function fixture({ feature = true, dropStream = false }: { feature?: boole
     app.post('/api/sample/restore', async () => { reader.install(sampleBundle()); return { ok: true } })
   }
   const backend = await app.listen({ port: 0, host: '127.0.0.1' })
+  const frontend = createHttpServer()
   const vite = await createServer({ root: studio, configFile: false, plugins: [react()], cacheDir: join(dir, 'vite'),
     optimizeDeps: { include: ['@assistant-ui/react', '@xyflow/react', '@dagrejs/dagre', 'streamdown/core', 'diff'] },
-    server: { host: '127.0.0.1', port: 0, proxy: { '/api': { target: backend } }, hmr: false, watch: null } })
-  await vite.listen()
-  const address = vite.httpServer?.address()
+    server: { middlewareMode: true, proxy: { '/api': { target: backend } }, hmr: { server: frontend }, watch: null } })
+  frontend.on('request', vite.middlewares)
+  frontend.listen(0, '127.0.0.1')
+  await once(frontend, 'listening')
+  const address = frontend.address()
   assert.ok(address && typeof address !== 'string')
   const base = `http://127.0.0.1:${address.port}`
   const context = await browser.newContext({ viewport: { width: 1280, height: 840 } })
@@ -204,9 +236,11 @@ async function fixture({ feature = true, dropStream = false }: { feature?: boole
   page.on('pageerror', error => errors.push(error.message))
   page.on('response', response => { if (response.url().includes('/api/') && !response.ok()) errors.push(`${response.status()} ${response.url()}`) })
   return { page, base, sample, sampleId, jobs, operations, calls, creation, uploads, errors, changeJob, publish, listing: () => listing,
+    selectLibrary: (next: string) => { library = next },
     close: async () => {
       await context.close()
       for (const connection of connections) connection.end()
+      await new Promise<void>((resolve, reject) => frontend.close(error => error ? reject(error) : resolve()))
       await vite.close()
       await app.close()
       db.close()
@@ -231,7 +265,6 @@ test('从书架导入、预览、处理原著、修改研究要点、一次确�
     })
     await page.locator('.shelf-screen').dispatchEvent('drop', { dataTransfer: transfer })
     await transfer.dispose()
-    await button(page, '创建书组').click()
     const task = dialog(page, '编书委托')
     const scan = task.locator('.commission-materials > li').filter({ hasText: '扫描件.pdf' })
     const duplicate = task.locator('.commission-materials > li').filter({ hasText: '重复.txt' })
@@ -274,7 +307,10 @@ test('从书架导入、预览、处理原著、修改研究要点、一次确�
     await task.getByLabel('想读懂什么？（可选）').fill(publication.question)
     await button(page, '拟定研究计划').click()
     const plan = task.getByRole('region', { name: '研究计划' })
-    await expect(plan).toContainText('预计 2–4 分钟')
+    await expect(plan).toContainText('预计时间')
+    await expect(plan).toContainText('2–4 分钟')
+    await expect(plan).toContainText(model.model)
+    await expect(plan).toContainText('http://127.0.0.1:1')
     await expect(plan.locator('ol li')).toHaveCount(3)
     await expect(plan.getByLabel('研究主题')).toHaveValue(publication.question)
     const id = [...run.jobs.keys()][0]
@@ -366,12 +402,248 @@ test('新浏览器发现现有委托、断线轮询、管理成品及隔离 Agen
     await button(page, '展开 Agent 工作台').click()
     const work = page.getByLabel('Agent 工作台', { exact: true })
     await work.getByRole('button', { name: '另开委托' }).click()
-    await button(page, '创建书组').click()
     await expect(task).toContainText('独立材料.txt')
-    assert.deepEqual(run.creation, [{ question: '两本原著如何互相印证？', mode: 'light' }])
+    assert.equal(run.creation.length, 1)
+    const { question, mode, operationId } = run.creation[0] as { question: string; mode: string; operationId: string }
+    assert.equal(question, '两本原著如何互相印证？')
+    assert.equal(mode, 'light')
+    assert.match(operationId, /^[\da-f-]{36}$/)
     assert.equal(run.calls.some(call => call.url.endsWith('/agent')), false)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
     assert.deepEqual(run.errors, [])
+  } finally { await run.close() }
+})
+
+async function dropIntoDraft(page: Page, name: string) {
+  const dataTransfer = await page.evaluateHandle(filename => {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File(['拖入的合成材料'], filename, { type: 'text/plain' }))
+    return transfer
+  }, name)
+  try { await page.locator('.commission-body').dispatchEvent('drop', { dataTransfer }) }
+  finally { await dataTransfer.dispose() }
+}
+
+test('创建草稿期间继续拖入的书稿按序上传，主动离开后保留该委托的两份重选提示', { timeout: 60_000 }, async () => {
+  const run = await fixture()
+  const { page, base } = run
+  let held = deferred()
+  try {
+    await page.route('**/api/commissions', async route => {
+      if (route.request().method() !== 'POST') return route.continue()
+      await held.promise
+      return route.continue()
+    })
+    await page.goto(base)
+    for (const leave of [false, true]) {
+      held = deferred()
+      await button(page, '新建书组').click()
+      const draft = dialog(page, '新建书组')
+      const names = leave ? ['丙.txt', '丁.txt'] : ['甲.txt', '乙.txt']
+      await draft.getByLabel('选择原著文件').setInputFiles(synth(names[0]))
+      await expect(draft.getByText(/正在准备本地草稿/)).toBeVisible()
+      await dropIntoDraft(page, names[1])
+      await expect(draft.locator('.research-queue li')).toHaveText(names)
+      if (leave) {
+        await page.keyboard.press('Escape')
+        await button(page, '离开并稍后重选').click()
+        await expect(draft).toHaveCount(0)
+        held.resolve()
+        await expect.poll(() => page.evaluate(() => Object.keys(localStorage)
+          .filter(key => key.startsWith('zhimo:commission:upload:'))
+          .map(key => JSON.parse(JSON.parse(localStorage.getItem(key)!).fileKey)[0]).sort())).toEqual(names.slice().sort())
+      } else {
+        held.resolve()
+        await expect(dialog(page, '编书委托').locator('.commission-materials > li')).toHaveCount(2)
+        await page.keyboard.press('Escape')
+        await expect(dialog(page, '编书委托')).toHaveCount(0)
+      }
+    }
+    assert.equal(run.creation.length, 2)
+    assert.deepEqual(run.uploads.map(item => item.name), ['甲.txt', '乙.txt'])
+  } finally { held.resolve(); await run.close() }
+})
+
+test('选择文件即导入，丢失回执按原操作重试，关页保存并提示中断和旧页冲突', { timeout: 90_000 }, async () => {
+  const run = await fixture()
+  const { page, base } = run
+  const uploadIds: string[] = []
+  const saveIds: string[] = []
+  const heldUpload = deferred()
+  const uploadStarted = deferred()
+  let lostCreation = true
+  const firstReceipt = deferred()
+  let lostUpload = true
+  let lostSave = true
+  try {
+    await page.route('**/api/commissions', async route => {
+      if (route.request().method() !== 'POST' || !lostCreation) return route.continue()
+      lostCreation = false
+      assert.equal((await route.fetch()).status(), 200)
+      await firstReceipt.promise
+      return route.fulfill({ status: 503, json: { error: '测试中断创建回执' } })
+    })
+    await page.route('**/api/commissions/*/books', async route => {
+      const name = decodeURIComponent(route.request().headers()['x-file-name'])
+      if (name === '中断后重选.txt') {
+        uploadStarted.resolve()
+        await heldUpload.promise
+        return route.abort()
+      }
+      if (name !== '甲.txt') return route.continue()
+      uploadIds.push(route.request().headers()['x-zhimo-operation'])
+      if (!lostUpload) return route.continue()
+      lostUpload = false
+      assert.equal((await route.fetch()).status(), 200)
+      return route.fulfill({ status: 503, json: { error: '测试中断上传回执' } })
+    })
+    await page.route('**/api/commissions/*/actions', async route => {
+      const command = route.request().postDataJSON() as Action
+      if (command.action !== 'updateDraft') return route.continue()
+      if (command.title === '本页保留的修改') {
+        const task = [...run.jobs.values()][0]
+        run.changeJob(task.id, { title: '另一页已保存的名称', draftRevision: task.revision + 1 })
+        return route.continue()
+      }
+      saveIds.push(command.operationId)
+      if (!lostSave) return route.continue()
+      lostSave = false
+      assert.equal((await route.fetch()).status(), 200)
+      return route.fulfill({ status: 503, json: { error: '测试中断保存回执' } })
+    })
+    await page.goto(base)
+    await button(page, '新建书组').click()
+    const newJob = dialog(page, '新建书组')
+    await newJob.getByLabel('想读懂什么？（可选）').fill('未放入文件的输入')
+    await page.keyboard.press('Escape')
+    await expect(newJob).toHaveCount(0)
+    assert.equal(run.creation.length, 0)
+
+    await button(page, '新建书组').click()
+    await newJob.getByLabel('选择原著文件').setInputFiles(synth('甲.txt'))
+    await expect(newJob.getByText(/正在准备本地草稿/)).toBeVisible()
+    await dropIntoDraft(page, '乙.txt')
+    await expect(newJob.locator('.research-queue li')).toHaveText(['甲.txt', '乙.txt'])
+    firstReceipt.resolve()
+    await expect(newJob.getByRole('alert')).toContainText('测试中断创建回执')
+    await button(page, '重试上传（2）').click()
+    const task = dialog(page, '编书委托')
+    await expect(task.getByRole('alert')).toContainText('测试中断上传回执')
+    await button(page, '重试上传（2）').click()
+    await expect(task.locator('.commission-materials > li')).toHaveCount(2)
+    const createIds = run.creation.map(body => (body as { operationId: string }).operationId)
+    assert.equal(createIds.length, 2)
+    assert.equal(new Set(createIds).size, 1)
+    assert.equal(run.jobs.size, 1)
+    assert.equal(uploadIds.length, 2)
+    assert.equal(uploadIds[0], uploadIds[1])
+    assert.deepEqual(run.uploads.map(item => item.name), ['甲.txt', '乙.txt'])
+
+    await task.getByLabel('书组名称').fill('关窗即保存')
+    await page.keyboard.press('Escape')
+    await expect(task.getByRole('alert')).toContainText('测试中断保存回执')
+    await expect(task.getByLabel('书组名称')).toHaveValue('关窗即保存')
+    await page.keyboard.press('Escape')
+    await expect(task).toHaveCount(0)
+    assert.equal(saveIds.length, 2)
+    assert.equal(saveIds[0], saveIds[1])
+
+    async function reopen(title: string) {
+      await button(page, '编书委托 · 1').click()
+      await task.getByRole('listitem').filter({ hasText: title }).getByRole('button', { name: '查看委托' }).click()
+    }
+    await reopen('关窗即保存')
+    await task.getByLabel('书组名称').fill('本页保留的修改')
+    await expect(task.getByRole('alert')).toContainText('另一处已更新草稿')
+    await expect(task.getByLabel('书组名称')).toHaveValue('本页保留的修改')
+    await button(page, '放弃本页修改并载入最新草稿').click()
+    await expect(task.getByLabel('书组名称')).toHaveValue('另一页已保存的名称')
+
+    await task.getByLabel('选择原著文件').setInputFiles(synth('中断后重选.txt'))
+    await uploadStarted.promise
+    await task.getByLabel('选择原著文件').setInputFiles(synth('排在后面.txt'))
+    await expect(task.locator('.research-queue')).toContainText('排在后面.txt')
+    await page.keyboard.press('Escape')
+    await expect(dialog(page, '仍有文件未上传')).toContainText('请重新选择剩余书稿')
+    await button(page, '离开并稍后重选').click()
+    await expect(task).toHaveCount(0)
+    heldUpload.resolve()
+    await reopen('另一页已保存的名称')
+    await expect(task.getByRole('alert')).toContainText('重新选择缺少的文件')
+    await expect(task.locator('.commission-materials > li')).toHaveCount(2)
+  } finally {
+    firstReceipt.resolve()
+    heldUpload.resolve()
+    await run.close()
+  }
+})
+
+test('恢复同编号委托后，旧库未保存的草稿和待上传记录只在原库重现', { timeout: 60_000 }, async () => {
+  const run = await fixture()
+  const { page, base } = run
+  const task = dialog(page, '编书委托')
+  const id = crypto.randomUUID()
+  run.jobs.set(id, draft(id, '原有委托'))
+  async function openJob() {
+    await page.goto(base)
+    await button(page, '编书委托 · 1').click()
+    await button(page, '查看委托').click()
+  }
+  try {
+    await page.route('**/api/commissions/*/books', route => route.abort())
+    await page.route('**/api/commissions/*/actions', route =>
+      route.fulfill({ status: 503, json: { error: '模拟草稿断线' } }))
+    await openJob()
+    await task.getByLabel('选择原著文件').setInputFiles(synth('尚未导入.txt'))
+    await expect(button(page, '重试上传（1）')).toBeVisible()
+    await task.getByLabel('书组名称').fill('原库离线输入')
+    await expect(task).toContainText('模拟草稿断线')
+    run.selectLibrary('fixture:restored')
+    await openJob()
+    assert.equal(run.jobs.get(id)?.title, '原有委托')
+    await expect(task.getByLabel('书组名称')).toHaveValue('原有委托')
+    await expect(task).not.toContainText('重新选择缺少的文件')
+    await page.unroute('**/api/commissions/*/actions')
+    run.selectLibrary('fixture:original')
+    await openJob()
+    await expect(task.getByLabel('书组名称')).toHaveValue('原库离线输入')
+    await expect(task).toContainText('重新选择缺少的文件')
+    await expect.poll(() => run.jobs.get(id)?.title).toBe('原库离线输入')
+  } finally { await run.close() }
+})
+
+test('取消尚有未保存修改的委托后，关闭和重开不再尝试保存', { timeout: 60_000 }, async () => {
+  const run = await fixture()
+  const { page, base } = run
+  const task = dialog(page, '编书委托')
+  const id = randomUUID()
+  run.jobs.set(id, { ...draft(id, '准备中的委托'), status: 'preparing' })
+  let saves = 0
+  const openJob = async (label = '编书委托 · 1') => {
+    await button(page, label).click()
+    await button(page, '查看委托').click()
+  }
+  try {
+    await page.route('**/api/commissions/' + id + '/actions', route => {
+      if (route.request().postDataJSON().action !== 'updateDraft') return route.continue()
+      saves++
+      return route.fulfill({ status: 409, json: { error: '请先返回材料编辑。' } })
+    })
+    await page.goto(base)
+    await openJob()
+    await task.getByLabel('书组名称').fill('取消前的本页修改')
+    await expect(task.getByRole('alert')).toContainText('草稿保存失败')
+    await button(page, '取消委托').click()
+    await button(page, '确认取消').click()
+    await expect(task.getByText('已取消', { exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(task).toBeHidden()
+    await openJob('编书委托')
+    await expect(task.getByText('已取消', { exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(task).toBeHidden()
+    assert.equal(saves, 1)
+    assert.equal(run.jobs.get(id)?.title, '准备中的委托')
   } finally { await run.close() }
 })
 

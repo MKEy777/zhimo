@@ -1,22 +1,22 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ArrowUpRight, BookOpen, GitBranch, Network } from 'lucide-react'
 import type { ReadingTarget } from '../../shared/location'
 import type { ReportGraph } from '../../shared/workbench'
 import { messageOf } from '../api'
 import { Dialog, Trouble } from '../ui'
 import { fetchReportGraph } from './api'
+import { ArtifactGraphCanvas } from './deferred-graph'
 import './workbench.css'
-
-const ArtifactGraphCanvas = lazy(() => import('./graph-canvas'))
 
 export interface ReportGraphViewProps {
   groupId: string
+  heading?: string
   onVisit: (target: ReadingTarget) => void
   onSource: (id: string) => void
   onClose: () => void
 }
 
-export function ReportGraphView({ groupId, onVisit, onSource, onClose }: ReportGraphViewProps) {
+export function ReportGraphView({ groupId, heading = '报告主干图', onVisit, onSource, onClose }: ReportGraphViewProps) {
   const [loaded, setLoaded] = useState<{ groupId: string; graph: ReportGraph }>()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -85,11 +85,11 @@ export function ReportGraphView({ groupId, onVisit, onSource, onClose }: ReportG
 
   return (
     <Dialog
-      title={graph?.title ? `报告主干图 · ${graph.title}` : '报告主干图'}
+      title={graph?.title ? `${heading} · ${graph.title}` : heading}
       className="concept-dialog wb-report-graph-dialog"
       onClose={onClose}
     >
-      {loading && <p className="dialog-empty" role="status">正在生成报告主干图…</p>}
+      {loading && <p className="dialog-empty" role="status">正在生成{heading}…</p>}
       {error && (
         <div className="wb-dialog-pad">
           <Trouble retry={() => setAttempt(n => n + 1)}>{error}</Trouble>
@@ -128,14 +128,8 @@ export function ReportGraphView({ groupId, onVisit, onSource, onClose }: ReportG
 
           <div className="index-body wb-rg-body">
             <div className="wb-rg-stage">
-              <Suspense fallback={<p className="dialog-empty" role="status">正在排布主干图…</p>}>
-                <ArtifactGraphCanvas
-                  graph={filteredGraph}
-                  selectedId={activeNode?.id}
-                  onSelect={setSelectedId}
-                  ariaLabel="报告主干图画布"
-                />
-              </Suspense>
+              <ArtifactGraphCanvas graph={filteredGraph} selectedId={activeNode?.id} onSelect={setSelectedId}
+                ariaLabel={heading + '画布'} />
             </div>
             <section className="index-detail wb-rg-detail" aria-label="主干图节点详情">
               {activeNode ? (
@@ -147,9 +141,9 @@ export function ReportGraphView({ groupId, onVisit, onSource, onClose }: ReportG
                       : activeNode.citationId
                         ? '原著证据'
                         : activeNode.id.startsWith('chapter:')
-                          ? '报告章节'
+                          ? '章节'
                           : activeNode.id === 'report-root'
-                            ? '报告主题'
+                            ? '主题'
                             : '正文论点'}
                   </span>
                   <h3>{activeNode.label}</h3>

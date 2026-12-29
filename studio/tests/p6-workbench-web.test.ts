@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
+import { createServer as createHttpServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -201,8 +203,10 @@ function harnessPlugin(): Plugin {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         if (req.url === '/__p6-wb-harness.html') {
-          res.setHeader('Content-Type', 'text/html; charset=utf-8')
-          res.end(harnessHtml)
+          void server.transformIndexHtml(req.url, harnessHtml).then(html => {
+            res.setHeader('Content-Type', 'text/html; charset=utf-8')
+            res.end(html)
+          }, next)
           return
         }
         next()
@@ -619,19 +623,22 @@ test('P6 工作台全链路：上下文/地图/偏好、富展示与安全渲染
   })
 
   const backend = await app.listen({ host: '127.0.0.1', port: 0 })
+  const frontend = createHttpServer()
   const vite = await createServer({
     root: studio,
     configFile: false,
     plugins: [harnessPlugin(), react()],
     cacheDir: join(temp, 'vite-cache'),
     optimizeDeps: { include: ['@assistant-ui/react', '@xyflow/react', '@dagrejs/dagre', 'streamdown/core', 'diff', 'dompurify', 'katex'] },
-    server: { host: '127.0.0.1', port: 0, hmr: false, watch: null, proxy: { '/api': { target: backend } } },
+    server: { middlewareMode: true, hmr: { server: frontend }, watch: null, proxy: { '/api': { target: backend } } },
   })
 
+  frontend.on('request', vite.middlewares)
   let browser
   try {
-    await vite.listen()
-    const address = vite.httpServer?.address()
+    frontend.listen(0, '127.0.0.1')
+    await once(frontend, 'listening')
+    const address = frontend.address()
     assert.ok(address && typeof address !== 'string')
     const base = `http://127.0.0.1:${address.port}`
 
@@ -940,6 +947,7 @@ test('P6 工作台全链路：上下文/地图/偏好、富展示与安全渲染
     assert.deepEqual(pageErrors, [], `页面报错: ${pageErrors.join('; ')}`)
   } finally {
     await browser?.close()
+    await new Promise<void>(resolve => frontend.close(() => resolve()))
     await vite.close()
     await app.close()
     await rm(temp, { recursive: true, force: true })

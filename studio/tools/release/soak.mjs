@@ -9,6 +9,7 @@ import { browserFor, checkNodeProxy, guard, inside, stage, startApp } from './so
 import { durationMinutes, plan, summarize } from './soak/metrics.mjs'
 import { memoryCurve, sampleResources, sampleTimeline } from './soak/resources.mjs'
 import { exercise, groupsFor, reader, verifyRestart } from './soak/workload.mjs'
+import { digest } from './archive.mjs'
 
 const studio = fileURLToPath(new URL('../../', import.meta.url))
 const runtime = join(studio, '.runtime', 'p7', 'soak')
@@ -85,6 +86,7 @@ export async function runSoak({ candidate, legacy, minutes, out }, signal) {
   try {
     signal.throwIfAborted()
     const target = await stage({ candidate, studio, scratch, legacy })
+    if (fullRun) info.portableInventorySha256 = await digest(join(target.program, 'licenses', 'FILE-INVENTORY.json'))
     phase = 'network-probe'
     network = await guard(scratch, observe)
     info.proxyProbe = await checkNodeProxy(target.node, network, networkEvents)

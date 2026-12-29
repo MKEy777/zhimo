@@ -1,20 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import {
-  closeSync,
   existsSync,
-  fsyncSync,
   lstatSync,
   mkdirSync,
-  openSync,
   readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
 } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type { BrowserSettingsSnapshot } from '../../shared/backup.js'
 import { browserSettingsSchema, writeReadingPreferences } from '../system/reading-preferences.js'
+import { writeAtomicJson } from './atomic.js'
+
+export { writeAtomicJson } from './atomic.js'
 
 export const STATE_FILENAME = '.zhimo-library-state.json'
 const ROOT_ID_FILENAME = '.zhimo-library-root.json'
@@ -42,6 +39,8 @@ export interface LibrarySwitchState {
   activeLibraryId?: string
   switchedAt?: string
   pendingAttempts?: number
+  /** A failed rescue trial must not try opening the known-bad library again. */
+  recoveryTrial?: boolean
   lastFailure?: LibraryFailureRecord
   pendingBrowserSettings?: BrowserSettingsSnapshot | null
   previousBrowserSettings?: BrowserSettingsSnapshot | null
@@ -60,6 +59,7 @@ export interface BootstrapResult {
   activeLibraryId?: string
   rolledBack: boolean
   confirmHealthy(db?: DatabaseSync): void
+  retryAfterPortConflict?(): void
   failBoot(error: unknown): boolean
 }
 
@@ -123,50 +123,6 @@ export function getOrCreateLibraryRootId(defaultDir: string): string {
   const id = randomUUID()
   writeAtomicJson(file, { id })
   return id
-}
-
-function sleepSync(ms: number) {
-  const buffer = new SharedArrayBuffer(4)
-  const view = new Int32Array(buffer)
-  Atomics.wait(view, 0, 0, ms)
-}
-
-/** Write JSON via temp file + fsync + atomic rename so interruptions never leave a partial pointer file. */
-export function writeAtomicJson(filePath: string, payload: unknown): void {
-  const dir = dirname(resolve(filePath))
-  mkdirSync(dir, { recursive: true })
-  const tmpPath = join(dir, `.tmp-${process.pid}-${randomUUID()}.json`)
-  const content = JSON.stringify(payload, null, 2) + '\n'
-  let fd: number | undefined
-  try {
-    fd = openSync(tmpPath, 'wx')
-    writeFileSync(fd, content, 'utf8')
-    fsyncSync(fd)
-    closeSync(fd)
-    fd = undefined
-    let lastError: unknown
-    for (let attempt = 0; attempt < 6; attempt++) {
-      try {
-        renameSync(tmpPath, filePath)
-        return
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code
-        if ((code === 'EPERM' || code === 'EBUSY') && attempt < 5) {
-          lastError = error
-          sleepSync(35 * (attempt + 1))
-          continue
-        }
-        throw error
-      }
-    }
-    throw lastError
-  } catch (error) {
-    if (fd !== undefined) {
-      try { closeSync(fd) } catch { /* ignore */ }
-    }
-    try { rmSync(tmpPath, { force: true }) } catch { /* ignore */ }
-    throw error
-  }
 }
 
 export function sanitizeBootReason(error: unknown): string {
@@ -258,6 +214,7 @@ export function readSwitchState(defaultDir: string): LibrarySwitchState | null {
     previousDir,
     originalDir: root,
     status: obj.status,
+    ...(obj.recoveryTrial === true && obj.status === 'pending' ? { recoveryTrial: true } : {}),
     activeLibraryId: libraryIdFromDir(root, activeDir),
     switchedAt: typeof obj.switchedAt === 'string' ? obj.switchedAt : undefined,
     pendingAttempts: typeof obj.pendingAttempts === 'number' && Number.isInteger(obj.pendingAttempts) && obj.pendingAttempts >= 0
@@ -321,6 +278,7 @@ export function stageSwitch(
     targetDir: string
     libraryId: string
     currentDir: string
+    recoveryTrial?: boolean
     pendingBrowserSettings?: BrowserSettingsSnapshot | null
     previousBrowserSettings?: BrowserSettingsSnapshot | null
   },
@@ -346,6 +304,7 @@ export function stageSwitch(
     previousDir: samePath(previous, target) ? root : previous,
     originalDir: root,
     status: 'pending',
+    ...(options.recoveryTrial ? { recoveryTrial: true } : {}),
     activeLibraryId: options.libraryId,
     switchedAt: new Date().toISOString(),
     pendingAttempts: 0,
@@ -434,6 +393,7 @@ export function resolveBootstrap(options: BootstrapOptions): BootstrapResult {
         ? '新资料库缺少数据库文件，已自动回退到原资料库。'
         : '新资料库上次启动未通过健康检查，已自动回退到原资料库。'
       const rolled = rollbackPendingSwitch(defaultDir, reason)
+      if (state.recoveryTrial) throw recoveryFailed()
       return {
         dataDir: rolled?.activeDir ?? defaultDir,
         defaultDir,
@@ -452,31 +412,46 @@ export function resolveBootstrap(options: BootstrapOptions): BootstrapResult {
     })
 
     let settled = false
+    const currentTrial = () => {
+      const latest = readSwitchState(defaultDir)
+      if (latest?.status !== 'pending' || !samePath(latest.activeDir, state.activeDir) ||
+          latest.switchedAt !== state.switchedAt || latest.pendingAttempts !== attempts + 1) {
+        throw new Error('资料库切换状态已变化，请重新打开知墨。')
+      }
+      return latest
+    }
     return {
       dataDir: state.activeDir,
       defaultDir,
       customDir: false,
       activeLibraryId: state.activeLibraryId,
       rolledBack: false,
+      retryAfterPortConflict() {
+        if (settled) return
+        // Only a confirmed bind conflict after shutdown may release the attempt.
+        writeSwitchState(defaultDir, { ...currentTrial(), pendingAttempts: attempts })
+        settled = true
+      },
       confirmHealthy(db) {
         if (settled) return
-        const latest = readSwitchState(defaultDir)
-        if (latest && latest.status === 'pending' && samePath(latest.activeDir, state.activeDir)) {
-          if (db && latest.pendingBrowserSettings) writeReadingPreferences(db, latest.pendingBrowserSettings)
-          writeSwitchState(defaultDir, {
-            ...latest,
-            status: 'stable',
-            pendingAttempts: 0,
-            lastFailure: undefined,
-            pendingBrowserSettings: db ? null : latest.pendingBrowserSettings,
-          })
-        }
+        const latest = currentTrial()
+        if (db && latest.pendingBrowserSettings) writeReadingPreferences(db, latest.pendingBrowserSettings)
+        writeSwitchState(defaultDir, {
+          ...latest,
+          status: 'stable',
+          recoveryTrial: undefined,
+          pendingAttempts: 0,
+          lastFailure: undefined,
+          pendingBrowserSettings: db ? null : latest.pendingBrowserSettings,
+        })
         settled = true
       },
       failBoot(error: unknown) {
         if (settled) return false
+        currentTrial()
         settled = true
         rollbackPendingSwitch(defaultDir, sanitizeBootReason(error))
+        if (state.recoveryTrial) throw recoveryFailed()
         return true
       },
     }
@@ -529,4 +504,8 @@ export function resolveBootstrap(options: BootstrapOptions): BootstrapResult {
     },
     failBoot() { return false },
   }
+}
+
+function recoveryFailed() {
+  return Object.assign(new Error('恢复库未能启动，已保留原库。请重新选择备份。'), { code: 'ZHIMO_RECOVERY_FAILED' })
 }

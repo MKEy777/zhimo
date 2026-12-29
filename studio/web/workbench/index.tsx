@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowUpRight, BookOpen, Check, Copy, Download, FileSpreadsheet } from 'lucide-react'
 import { tableDataToCSV, tableDataToMarkdown } from 'streamdown/core'
 import { safeSliceText } from '../../shared/annotations'
@@ -18,10 +18,11 @@ import { ActionList } from './action-bar'
 import { IllustrationView } from './illustration'
 import { copyText, downloadCsv, renderKatexSafe } from './sanitize'
 import { ArtifactSaveBar } from './save-bar'
+import { deferredComponent } from '../deferred-component'
+import { ArtifactGraphCanvas } from './deferred-graph'
 import './workbench.css'
 
-const MermaidView = lazy(() => import('./mermaid-view'))
-const ArtifactGraphCanvas = lazy(() => import('./graph-canvas'))
+const MermaidView = deferredComponent(() => import('./mermaid-view'), '流程图')
 
 export { ActionList } from './action-bar'
 export { ArtifactSaveBar } from './save-bar'
@@ -209,14 +210,8 @@ function GraphArtifact({
   return (
     <div className="wb-graph-artifact">
       <div className="wb-graph-stage">
-        <Suspense fallback={<p className="subtle" role="status">正在排布图示节点…</p>}>
-          <ArtifactGraphCanvas
-            graph={graph}
-            selectedId={selectedNode?.id}
-            onSelect={setSelectedId}
-            ariaLabel={title || '概念与论证图'}
-          />
-        </Suspense>
+        <ArtifactGraphCanvas graph={graph} selectedId={selectedNode?.id} onSelect={setSelectedId}
+          ariaLabel={title || '概念与论证图'} />
       </div>
       {selectedNode && (
         <div className="wb-graph-inspector" role="region" aria-label="所选节点">
@@ -288,9 +283,7 @@ export function ArtifactView({
         {content.kind === 'markdown' && <Markdown content={content.text} rich />}
         {content.kind === 'math' && <MathArtifact text={content.text} />}
         {content.kind === 'mermaid' && (
-          <Suspense fallback={<p className="subtle" role="status">正在加载流程图组件…</p>}>
-            <MermaidView code={content.text} title={artifact.title} />
-          </Suspense>
+          <MermaidView code={content.text} title={artifact.title} />
         )}
         {content.kind === 'table' && (
           <TableArtifact title={artifact.title} columns={content.columns} rows={content.rows} />

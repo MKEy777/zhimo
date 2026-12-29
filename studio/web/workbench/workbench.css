@@ -350,6 +350,17 @@
   height: min(700px, calc(100dvh - 28px));
 }
 
+.wb-report-graph-dialog .dialog-bar h2 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-report-graph-dialog .dialog-bar button {
+  flex: none;
+}
+
 .wb-dialog-pad {
   padding: 14px;
 }

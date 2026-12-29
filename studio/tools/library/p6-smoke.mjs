@@ -13,8 +13,10 @@ import { fileURLToPath } from 'node:url'
 import { chromium, expect } from '@playwright/test'
 import { modelSettings } from '../../build/server/agent/model.js'
 import { threadHistory } from '../../build/server/agent/history.js'
+import { liveModel } from './live-model.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
+const program = process.env.ZHIMO_TEST_PROGRAM || root
 const dir = await mkdtemp(join(tmpdir(), 'zhimo-p6-'))
 const data = join(dir, '.local')
 const live = process.argv.includes('--live')
@@ -24,18 +26,20 @@ let origin, server, browser
 const browserIssues = []
 
 function configureSample() {
-  const source = new DatabaseSync(join(root, '.local/studio.sqlite3'), { readOnly: true })
+  const { selected, keyId, ciphertext } = liveModel()
   const db = new DatabaseSync(join(data, 'studio.sqlite3'))
   try {
     const settings = modelSettings(db)
-    const chosen = source.prepare('SELECT * FROM agent_model WHERE singleton=1').get()
-    if (!chosen) throw Error('当前资料库尚未配置主模型。')
-    const encrypted = source.prepare('SELECT ciphertext FROM agent_credential WHERE endpoint=?').get(chosen.endpoint)
-    db.prepare('INSERT OR REPLACE INTO agent_model VALUES(1,?,?,?)').run(chosen.base_url, chosen.model, chosen.endpoint)
-    if (encrypted) db.prepare('INSERT OR REPLACE INTO agent_credential VALUES(?,?)').run(chosen.endpoint, encrypted.ciphertext)
+    if (selected.id) {
+      db.prepare('INSERT INTO agent_model_profile VALUES(?,?,?,?,?)')
+        .run(selected.id, selected.base_url, selected.model, selected.endpoint, selected.options)
+      db.prepare('INSERT INTO agent_default_profile VALUES(1,?)').run(selected.id)
+    } else {
+      db.prepare('INSERT INTO agent_model VALUES(1,?,?,?)').run(selected.base_url, selected.model, selected.endpoint)
+    }
+    if (ciphertext) db.prepare('INSERT INTO agent_credential VALUES(?,?)').run(keyId, ciphertext)
     console.log('Public sample only, provider model', settings.info().model)
   } finally {
-    source.close()
     db.close()
   }
 }
@@ -58,9 +62,10 @@ async function start() {
   const { port } = probe.address()
   await new Promise(resolve => probe.close(resolve))
   origin = 'http://127.0.0.1:' + port
-  server = spawn(process.execPath, [join(root, 'build/server/main.js')], {
+  const runtime = process.env.ZHIMO_TEST_PROGRAM ? join(program, 'runtime/node.exe') : process.execPath
+  server = spawn(runtime, [join(program, 'build/server/main.js')], {
     cwd: dir, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'],
-    env: { ...process.env, ZHIMO_DATA_DIR: undefined, ZHIMO_PORT: String(port) },
+    env: { ...process.env, ZHIMO_DATA_DIR: undefined, ZHIMO_PORTABLE_ROOT: undefined, ZHIMO_PORT: String(port) },
   })
   await once(server.stdout, 'data', { signal: AbortSignal.timeout(20000) })
   assert.equal((await api(group)).workbench, true)
@@ -340,6 +345,7 @@ async function modelExercise() {
     const response = await call(group + '/agent', { question, threadId, requestId: randomUUID(), intent: 'ask', ...options })
     const events = (await response.text()).split('\n\n').filter(line => line.startsWith('data: ')).map(line => JSON.parse(line.slice(6)))
     const last = events.at(-1)
+    if (last?.error && /HTTP 402|计费|额度不足/.test(last.error)) throw Error('模型服务拒绝计费，本轮测试已停止。')
     assert.equal(events[0]?.type, 'start')
     threadId = events[0].threadId
     const message = last?.message
@@ -391,17 +397,48 @@ async function modelExercise() {
   assert.deepEqual(failures, [])
 }
 
+// Compare durable content only. Pending previews may expire during restart.
+async function snapshot() {
+  const threads = (await local('threads')).map(({ id, messages }) => ({
+    id, messages: messages.map(({ id, text, artifacts, citations }) => ({ id, text, artifacts, citations })),
+  }))
+  const { chapters, concepts } = await api(group)
+  const { items } = await local('annotations')
+  assert.ok(threads.some(t => t.messages.length) && items.length)
+  return { threads, chapters, cards: concepts.filter(c => c.personal), notes: items,
+    preferences: await local('preferences') }
+}
+
+async function reopenWithoutCredentials() {
+  const before = await snapshot()
+  if (live) {
+    // This loopback service is bound to the disposable sample above.
+    const { profiles, defaultId } = await api('models')
+    assert.equal(profiles.length, 1)
+    const { hasKey, ...profile } = profiles[0]
+    assert.equal(profile.id, defaultId)
+    if (hasKey) await api('models', { ...profile, makeDefault: true, removeKey: true }, 'PUT')
+  }
+  await stop()
+  await start()
+  assert.equal((await api('model')).hasKey, false)
+  assert.deepEqual(await snapshot(), before)
+  console.log(live ? 'Live history and saved work reopened without credentials' :
+    'Offline history and saved work reopened without credentials')
+}
+
 try {
   await mkdir(data)
   if (live) configureSample()
   else {
     seedConversation()
-    await cp(join(root, 'dist'), join(dir, 'dist'), { recursive: true })
+    await cp(join(program, 'dist'), join(dir, 'dist'), { recursive: true })
     if (process.env.ZHIMO_WEB_LIBRARY) await cp(join(process.env.ZHIMO_WEB_LIBRARY, 'legacy.json'), join(data, 'legacy.json'))
   }
   await start()
   if (live) await modelExercise()
   else await offline()
+  await reopenWithoutCredentials()
 } finally {
   await browser?.close()
   await stop()

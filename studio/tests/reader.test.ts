@@ -71,6 +71,43 @@ test('applying a single revision survives reloading and undo restores the source
   await second.close()
 })
 
+test('冷启动只在锚点仍有效时还原阅读视窗偏移，兼容旧数据和损坏字段', async t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const url = '/api/groups/learning'
+  const sample = sampleBundle()
+  const block = sample.group.chapters[0].blocks[0]
+  const base = { chapterId: 'borrow', blockId: block.id, offset: 2, percent: 12 }
+  const initial = Fastify()
+  registerReader(initial, db, [sample])
+  const payload = { ...base, relativeTop: -48.5 }
+  try {
+    const response = await initial.inject({ method: 'PUT', url: url + '/progress', payload })
+    assert.equal(response.statusCode, 200)
+    assert.deepEqual(response.json(), payload)
+  } finally { await initial.close() }
+
+  async function reopen() {
+    const app = Fastify()
+    registerReader(app, db, [sampleBundle()])
+    try { return (await app.inject(url)).json() }
+    finally { await app.close() }
+  }
+  assert.deepEqual((await reopen()).progress, payload)
+  const save = db.prepare("UPDATE reading_position SET location = ? WHERE volume = 'learning'")
+  for (const location of [base, { ...base, relativeTop: '损坏' }]) {
+    save.run(JSON.stringify(location))
+    assert.deepEqual((await reopen()).progress, base)
+  }
+  for (const location of [{ ...payload, offset: block.text.length + 1 }, { ...payload, blockId: 'missing' }, null]) {
+    save.run(JSON.stringify(location))
+    const group = await reopen()
+    assert.equal(group.progressAdjusted, true)
+    assert.ok(!Object.hasOwn(group.progress, 'relativeTop'))
+    assert.equal(group.progress.offset, location?.blockId === block.id ? block.text.length : 0)
+  }
+})
+
 test('an edit keeps outer word anchors and may not replace a newly annotated source on reload', async t => {
   const db = new DatabaseSync(':memory:')
   t.after(() => db.close())

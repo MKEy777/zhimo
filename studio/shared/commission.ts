@@ -63,6 +63,21 @@ export interface Outline {
 }
 export type CommissionStage = 'inspect' | 'ocr' | 'outline' | 'evidence' | 'write' | 'link' | 'verify' | 'publish'
 export type CommissionStatus = 'draft' | 'preparing' | 'needs_material' | 'needs_confirmation' | 'running' | 'paused' | 'needs_review' | 'published' | 'cancelled'
+export interface CommissionDraft {
+  title: string
+  question: string
+  mode: ResearchMode
+  selection?: ModelSelection
+}
+
+/** An interface origin is enough to identify the service without exposing a private route. */
+export function serviceOrigin(address?: string) {
+  try {
+    const url = new URL(address ?? '')
+    if (url.protocol === 'https:' || url.protocol === 'http:') return url.origin
+  } catch { /* An invalid or unset address has no displayable origin. */ }
+}
+
 export interface Commission {
   id: string
   mode?: ResearchMode
@@ -72,6 +87,7 @@ export interface Commission {
   gaps?: string[]
   title: string
   revision: number
+  draftRevision?: number
   status: CommissionStatus
   stage: CommissionStage
   materials: Material[]
@@ -80,6 +96,9 @@ export interface Commission {
   outline?: Outline
   outlineVersion?: string
   estimatedMinutes?: [number, number]
+  planModel?: { name: string; origin?: string; thinking: ModelSelection['thinking'] }
+  planRevisions?: number
+  ocrSummary?: { processed: number; reused: number }
   detail: string
   error?: string
   usage: number
@@ -95,6 +114,7 @@ export interface Commission {
 }
 export type CommissionAction =
   | { action: 'rename'; title: string }
+  | ({ action: 'updateDraft' } & CommissionDraft)
   | { action: 'remove' | 'retryBook'; bookId: string }
   | { action: 'decide'; bookId: string; issueId: string; decision: 'ocr' | 'skip' | 'keep' }
   | { action: 'outline'; question: string; selection?: ModelSelection; mode?: ResearchMode }

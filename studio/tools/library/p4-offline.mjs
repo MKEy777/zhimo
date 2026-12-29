@@ -12,7 +12,9 @@ import { UnitExhausted } from '../../server/research/contract.ts'
 import { readBooks } from '../../server/research/index.ts'
 import { partition } from '../../server/research/passages.ts'
 
-const studio = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+// The release runner loads the implementation from the extracted source ZIP.
+// Old local work products stay outside that directory and are only read here.
+const studio = resolve(process.env.ZHIMO_OFFLINE_STUDIO || resolve(dirname(fileURLToPath(import.meta.url)), '../..'))
 const root = dirname(studio)
 const expectedBooks = Array.from({ length: 10 }, (_, i) => `b${String(i + 1).padStart(2, '0')}`)
 const expectedSources = expectedBooks.flatMap(id => id === 'b02' ? ['b02-1', 'b02-2', 'b02-3'] : [id])

@@ -102,6 +102,8 @@ export function SearchPanel({ group, visible, revision, onClose, onVisit }: Sear
   const searchAbortRef = useRef<AbortController | null>(null)
   const facetsAbortRef = useRef<AbortController | null>(null)
   const searchSeqRef = useRef(0)
+  const resumeSearchRef = useRef(false)
+  const scrollFrame = useRef(0)
   const prevGroupIdRef = useRef(group.id)
   const prevRevisionRef = useRef(revision)
 
@@ -127,6 +129,8 @@ export function SearchPanel({ group, visible, revision, onClose, onVisit }: Sear
 
   const cancelSearch = useCallback(() => {
     clearTimeout(debounceTimerRef.current)
+    debounceTimerRef.current = undefined
+    cancelAnimationFrame(scrollFrame.current)
     searchAbortRef.current?.abort()
     searchAbortRef.current = null
     searchSeqRef.current++
@@ -202,7 +206,7 @@ export function SearchPanel({ group, visible, revision, onClose, onVisit }: Sear
           if (resultsRef.current) resultsRef.current.scrollTop = 0
         } else if (resultsRef.current) {
           const targetTop = savedScrollRef.current
-          requestAnimationFrame(() => {
+          scrollFrame.current = requestAnimationFrame(() => {
             if (resultsRef.current) {
               const maxScroll = Math.max(0, resultsRef.current.scrollHeight - resultsRef.current.clientHeight)
               const clamped = Math.min(targetTop, maxScroll)
@@ -224,6 +228,7 @@ export function SearchPanel({ group, visible, revision, onClose, onVisit }: Sear
         }
         setError(failure instanceof Error ? failure.message : '检索失败，请重试。')
       } finally {
+        if (searchAbortRef.current === controller) searchAbortRef.current = null
         if (seq === searchSeqRef.current && !controller.signal.aborted) {
           setLoading(false)
         }
@@ -237,6 +242,7 @@ export function SearchPanel({ group, visible, revision, onClose, onVisit }: Sear
     if (prevGroupIdRef.current === group.id) return
     prevGroupIdRef.current = group.id
     prevRevisionRef.current = revision
+    resumeSearchRef.current = false
     cancelSearch()
     facetsAbortRef.current?.abort()
     setInputText('')
@@ -258,32 +264,35 @@ export function SearchPanel({ group, visible, revision, onClose, onVisit }: Sear
     savedScrollRef.current = 0
     lastFocusKeyRef.current = null
     if (resultsRef.current) resultsRef.current.scrollTop = 0
-    void loadFacets(group.id)
-  }, [group, revision, cancelSearch, loadFacets])
+  }, [group, revision, cancelSearch])
 
-  // Initial facets load + refresh whenever visible opens for first time.
   useEffect(() => {
+    if (!visible) return
     void loadFacets(group.id)
+    return () => facetsAbortRef.current?.abort()
+  }, [group.id, visible, revision, loadFacets])
+
+  useEffect(() => {
+    if (!visible) return
     return () => {
-      clearTimeout(debounceTimerRef.current)
-      searchAbortRef.current?.abort()
-      facetsAbortRef.current?.abort()
+      resumeSearchRef.current = Boolean(debounceTimerRef.current || searchAbortRef.current)
+      cancelSearch()
     }
-  }, [group.id, loadFacets])
+  }, [group.id, visible, cancelSearch])
 
   // Refresh facets and active query whenever parent bumps `revision` (rewrite, undo, note edit/delete/private).
   useEffect(() => {
-    if (prevRevisionRef.current === revision) return
+    if (!visible || (prevRevisionRef.current === revision && !resumeSearchRef.current)) return
     prevRevisionRef.current = revision
+    resumeSearchRef.current = false
     const state = queryStateRef.current
-    void loadFacets(state.groupId)
     const activeQuery = state.inputText.trim() || state.submittedQuery.trim()
     if (activeQuery) {
       void executeSearch(activeQuery, state.scope, state.filters, state.ignoreCase, state.zhVariant, {
         preserveScroll: true,
       })
     }
-  }, [revision, loadFacets, executeSearch])
+  }, [revision, visible, executeSearch])
 
   // Snapshot live scrollTop before React commits display:none when transitioning visible true -> false.
   if (wasVisibleRef.current && !visible && resultsRef.current && resultsRef.current.clientHeight > 0) {
@@ -483,6 +492,7 @@ export function SearchPanel({ group, visible, revision, onClose, onVisit }: Sear
       }
       setError(failure instanceof Error ? failure.message : '加载更多结果失败，请重试。')
     } finally {
+      if (searchAbortRef.current === controller) searchAbortRef.current = null
       if (seq === searchSeqRef.current && !controller.signal.aborted) {
         setLoadingMore(false)
       }

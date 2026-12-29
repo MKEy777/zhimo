@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, BookOpen, ChevronRight, List, Network, Search, X } from 'lucide-react'
 import type { Citation, Concept, ReaderGroup } from '../shared/types'
@@ -8,9 +8,10 @@ import { localConcepts, relationships, topicConcepts } from './graph-scope'
 import type { SourcePage } from '../shared/types'
 import { SourceImage } from './source-image'
 import { Dialog, Trouble } from './ui'
+import { deferredComponent } from './deferred-component'
 
-const ConceptGraph = lazy(() => import('./graph'))
-const SavedArtifact = lazy(() => import('./workbench/saved-artifact').then(module => ({ default: module.SavedArtifact })))
+const ConceptGraph = deferredComponent(() => import('./graph'), '概念关系图')
+const SavedArtifact = deferredComponent(async () => ({ default: (await import('./workbench/saved-artifact')).SavedArtifact }), '词卡附件')
 
 export type OpenCitation = (id: string) => void
 export type ConceptPlace = { chapterId: string; blockId: string }
@@ -33,9 +34,7 @@ function ConceptText({ concept, group, onSource, onLocate, onOpen, onNote }: {
     {concept.personal && <div className="concept-book">个人补充</div>}
     {book && <div className="concept-book">《{book.title}》{book.author && ` · ${book.author}`}</div>}
     <p>{concept.definition}</p>
-    {concept.artifactId && <Suspense fallback={<p role="status">正在打开词卡附件…</p>}>
-      <SavedArtifact groupId={group.id} id={concept.artifactId} onSource={onSource} />
-    </Suspense>}
+    {concept.artifactId && <SavedArtifact groupId={group.id} id={concept.artifactId} onSource={onSource} />}
     {concept.example && <p className="concept-note"><strong>例子</strong>{concept.example}</p>}
     {concept.distinction && <p className="concept-note"><strong>辨析</strong>{concept.distinction}</p>}
     {concept.citations.length > 0 && <div className="concept-refs"><h4>查原文</h4><CitationLinks ids={concept.citations} group={group} onSource={onSource} /></div>}
@@ -238,9 +237,7 @@ export function ConceptIndex({ group, initial, onClose, onSource, onJump, places
               <span>{item.title}</span><small>{books.get(item.bookId)?.title}</small><ChevronRight size={15} />
             </button>)}
           </div>
-        </div> : <Suspense fallback={<p role="status">正在打开关系图…</p>}>
-          <ConceptGraph concepts={graph.concepts} links={graph.links} selected={selected} onSelect={select} onEdge={setEdgeId} />
-        </Suspense>}
+        </div> : <ConceptGraph concepts={graph.concepts} links={graph.links} selected={selected} onSelect={select} onEdge={setEdgeId} />}
         <section className="index-detail" aria-label={edge ? '关系依据' : '所选概念'}>
           {tab === 'graph' && !graph.links.length && <p className="subtle">当前范围没有关系。</p>}
           {tab === 'graph' && graph.links.length > 0 && !graph.links.some(l => concepts.get(l.source)?.bookId !== concepts.get(l.target)?.bookId)

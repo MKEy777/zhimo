@@ -91,6 +91,8 @@ export async function gitleaksScan(target) {
       File, StartLine, EndLine, StartColumn, EndColumn, RuleID,
     }))
   } finally {
-    await rm(session, { recursive: true, force: true })
+    // Windows may hold the executable briefly after exit. Only retry cleanup
+    // inside this scan's private directory. The scanner result stays unchanged.
+    await rm(session, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 })
   }
 }

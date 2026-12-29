@@ -7,11 +7,17 @@ import { registerRewrites, replayRewrites } from './rewrites/index.js'
 
 const address = z.object({chapterId: z.string(), blockId: z.string()})
 const position = address.extend({offset: z.number().int().nonnegative(), percent: z.number().min(0).max(100),
+  relativeTop: z.number().optional().catch(undefined),
   sampledAt: z.number().int().nonnegative().optional()})
 const replacement = z.string().min(1).max(20000).regex(/^[^\r\n\u2028\u2029]+$/).refine(value => Boolean(value.trim()))
 const revision = address.extend({original: z.string(), replacement})
 const revert = revision.pick({chapterId: true, blockId: true, original: true})
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
+
+export function parseSavedReadingPosition(value: string) {
+  try { return position.safeParse(JSON.parse(value)).data ?? null }
+  catch { return null }
+}
 
 function editable(block: Paragraph) {
   return block.kind === 'p' && !block.annotated && !block.citations.length &&
@@ -55,8 +61,7 @@ export function registerReader(app: FastifyInstance, db: DatabaseSync, bundles: 
   function savedPosition(id: string) {
     const row = progress.get(id)
     if (!row) return
-    try { return position.safeParse(JSON.parse(String(row.location))).data ?? null }
-    catch { return null }
+    return parseSavedReadingPosition(String(row.location))
   }
   function install(bundle: ReadingBundle) {
     const initial = bundle.group
@@ -88,7 +93,8 @@ export function registerReader(app: FastifyInstance, db: DatabaseSync, bundles: 
     if (!match || pos.offset > match.text.length) group.progressAdjusted = true
     if (chapter && block) group.progress = { chapterId: chapter.id, blockId: block.id,
       offset: match ? Math.min(block.text.length, pos.offset) : 0,
-      percent: match ? pos.percent : 0 }
+      percent: match ? pos.percent : 0,
+      ...(match && pos.offset <= match.text.length && pos.relativeTop !== undefined ? { relativeTop: pos.relativeTop } : {}) }
   }
   function remove(id: string) {
     if (!library.delete(id)) return

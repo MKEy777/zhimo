@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   ArrowLeft,
@@ -40,6 +40,7 @@ import {
 } from '../../shared/annotations'
 import { messageOf } from '../api'
 import { Markdown } from '../markdown'
+import { deferredComponent } from '../deferred-component'
 import {
   AnnotationConflictError,
   createAnnotationApi,
@@ -63,7 +64,7 @@ import {
 import { ConflictPanel, ExportPanel, ReattachPanel, type ConflictState } from './panels'
 import './annotations.css'
 
-const SavedArtifact = lazy(() => import('../workbench/saved-artifact').then(module => ({ default: module.SavedArtifact })))
+const SavedArtifact = deferredComponent(async () => ({ default: (await import('../workbench/saved-artifact')).SavedArtifact }), '笔记附件')
 
 function anchorList(record: AnnotationRecord) {
   return record.anchors ?? (record.anchor ? [record.anchor] : [])
@@ -153,7 +154,7 @@ function statusBadgeText(status: AnchorStatus): string {
   return ''
 }
 
-export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, onChanged, onAttach, onSource }: NotebookProps) {
+export function Notebook({ group, visible, onClose, onVisit, intent, highlight, onHighlightDone, onMarks, onChanged, onAttach, onSource }: NotebookProps) {
   const [scope, setScope] = useState<AnnotationScope>('normal')
   const [subview, setSubview] = useState<Subview>('list')
   const [items, setItems] = useState<AnnotationRecord[]>([])
@@ -223,6 +224,8 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
   const lastMarksSigRef = useRef<string>('')
   const lastMarksGroupRef = useRef<string>('')
   const lastSerialRef = useRef<number | undefined>(undefined)
+  const highlightOp = useRef<string>(undefined)
+  const [highlightFailure, setHighlightFailure] = useState('')
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const saveChainRef = useRef<Promise<void>>(Promise.resolve())
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -230,6 +233,9 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
   const composingRef = useRef(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const loadGenRef = useRef(0)
+  const listRequest = useRef<AbortController>(null)
+  const hitsRequest = useRef<AbortController>(null)
+  const titleRef = useRef<HTMLHeadingElement>(null)
 
   const showToast = useCallback(
     (kind: 'info' | 'error', text: string, actionLabel?: string, onAction?: () => void) => {
@@ -260,13 +266,16 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
   }, [])
 
   const loadScope = useCallback(
-    async (targetGroupId: string, targetScope: AnnotationScope, targetSort: AnnotationSort = sort) => {
+    async (targetGroupId: string, targetScope: AnnotationScope, targetSort: AnnotationSort) => {
+      listRequest.current?.abort()
+      const controller = new AbortController()
+      listRequest.current = controller
       const gen = ++loadGenRef.current
       setLoading(true)
       setListError('')
       try {
-        const res = await fetchAnnotations(targetGroupId, { scope: targetScope, sort: targetSort })
-        if (gen !== loadGenRef.current || groupRef.current.id !== targetGroupId) return
+        const res = await fetchAnnotations(targetGroupId, { scope: targetScope, sort: targetSort }, controller.signal)
+        if (controller.signal.aborted || gen !== loadGenRef.current || groupRef.current.id !== targetGroupId) return
         setItems(res.items)
         emitMarks(targetGroupId, res.marks)
         const current = activeDraftRef.current
@@ -280,13 +289,13 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
           }
         }
       } catch (failure) {
-        if (gen !== loadGenRef.current || groupRef.current.id !== targetGroupId) return
+        if (controller.signal.aborted || gen !== loadGenRef.current || groupRef.current.id !== targetGroupId) return
         setListError(messageOf(failure))
       } finally {
-        if (gen === loadGenRef.current) setLoading(false)
+        if (!controller.signal.aborted && gen === loadGenRef.current) setLoading(false)
       }
     },
-    [emitMarks, sort],
+    [emitMarks],
   )
 
   // Reset & load when group changes
@@ -319,33 +328,26 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
     setStatusFilter('all')
     lastMarksSigRef.current = ''
     lastMarksGroupRef.current = ''
-    void loadScope(group.id, 'normal', sort)
-  }, [group.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [group.id])
 
-  // Re-verify annotations/marks when reader chapters change (e.g., paragraph replace/undo)
-  const chaptersRef = useRef(group.chapters)
   useEffect(() => {
-    if (chaptersRef.current === group.chapters) return
-    chaptersRef.current = group.chapters
-    void loadScope(group.id, scopeRef.current, sort)
-  }, [group.chapters, group.id, loadScope, sort])
+    if (!visible) return
+    void loadScope(group.id, scope, sort)
+    return () => listRequest.current?.abort()
+  }, [group.chapters, group.id, scope, sort, visible, loadScope])
 
-  // Reload when scope or sort changes
-  const prevScopeSortRef = useRef<{ groupId: string; scope: AnnotationScope; sort: AnnotationSort }>({
-    groupId: group.id,
-    scope,
-    sort,
-  })
   useEffect(() => {
-    const prev = prevScopeSortRef.current
-    if (prev.groupId === group.id && prev.scope === scope && prev.sort === sort) return
-    prevScopeSortRef.current = { groupId: group.id, scope, sort }
     setSelectedIds([])
     setConfirmDeleteId(null)
     setConfirmEmptyTrash(false)
     setTagFilter('')
-    void loadScope(group.id, scope, sort)
-  }, [group.id, scope, sort, loadScope])
+  }, [group.id, scope, sort])
+
+  useEffect(() => {
+    if (!visible) return
+    titleRef.current?.focus({ preventScroll: true })
+    return () => hitsRequest.current?.abort()
+  }, [group.id, visible])
 
   useEffect(() => {
     return () => {
@@ -646,10 +648,11 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
   )
 
   const runQuickHighlight = useCallback(
-    async (target: NoteTarget, opId: string, targets?: NoteTarget[]) => {
+    async (target: NoteTarget, opId: string, targets?: NoteTarget[], done?: (id: string) => void) => {
       const targetGroupId = groupRef.current.id
       if (target.kind !== 'reader' && target.kind !== 'source') {
         showToast('error', '当前选区无法直接划线，请改用“记笔记”。')
+        done?.(opId)
         return
       }
       try {
@@ -662,6 +665,7 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
         })
         if (groupRef.current.id !== targetGroupId) return
         applyRecordMutationToList(res.item, res.marks, targetGroupId)
+        done?.(opId)
         if (res.deduplicated) {
           showToast('info', '该选区已有黄色划线')
         } else {
@@ -682,6 +686,10 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
         }
       } catch (failure) {
         if (groupRef.current.id !== targetGroupId) return
+        if (done) {
+          setHighlightFailure('划线保存失败。' + messageOf(failure))
+          return
+        }
         showToast('error', `划线保存失败：${messageOf(failure)}`, '重试', () => {
           void runQuickHighlight(target, opId, targets)
         })
@@ -689,6 +697,14 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
     },
     [applyRecordMutationToList, emitMarks, showToast],
   )
+
+  // Only the head of the reader queue is active. A failed write is retried
+  // with the same operation ID, even if the server had persisted it already.
+  useEffect(() => {
+    if (!highlight || highlight.opId === highlightOp.current || highlightFailure) return
+    highlightOp.current = highlight.opId
+    void runQuickHighlight(highlight.target, highlight.opId, highlight.targets, onHighlightDone)
+  }, [highlight, highlightFailure, onHighlightDone, runQuickHighlight])
 
   const openByIds = useCallback(
     async (ids: string[]) => {
@@ -699,14 +715,17 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
         return
       }
       const targetGroupId = groupRef.current.id
+      hitsRequest.current?.abort()
+      const controller = new AbortController()
+      hitsRequest.current = controller
       setHitError('')
       setHitIds(cleanIds)
       try {
         // A mark or old receipt may refer to a note just moved to private or trash in another tab.
         const { items } = await fetchAnnotations(targetGroupId, {
           scope: 'normal', ids: cleanIds.length <= 64 ? cleanIds : undefined,
-        })
-        if (groupRef.current.id !== targetGroupId) return
+        }, controller.signal)
+        if (controller.signal.aborted || groupRef.current.id !== targetGroupId) return
         const byId = new Map(items.map(item => [item.id, item]))
         const resolved = cleanIds.flatMap(id => {
           const item = byId.get(id)
@@ -726,7 +745,7 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
         setHitItems(resolved)
         setSubview('hits')
       } catch (failure) {
-        if (groupRef.current.id !== targetGroupId) return
+        if (controller.signal.aborted || groupRef.current.id !== targetGroupId) return
         setHitError(messageOf(failure))
         setSubview('hits')
       }
@@ -1320,7 +1339,21 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
     )
   }
 
-  const toastNode = toast ? (
+  const toastNode = highlight && highlightFailure ? (
+    <div className="ann-toast-wrap">
+      <div className="ann-toast ann-toast-error" role="alert">
+        <span>{highlightFailure}</span>
+        <button type="button" className="ann-btn ann-btn-outline" onClick={() => {
+          highlightOp.current = undefined
+          setHighlightFailure('')
+        }}>重试</button>
+        <button type="button" className="ann-btn ann-btn-outline" onClick={() => {
+          onHighlightDone?.(highlight.opId)
+          setHighlightFailure('')
+        }}>跳过这条</button>
+      </div>
+    </div>
+  ) : toast ? (
     <div className="ann-toast-wrap">
       <div
         className={`ann-toast${toast.kind === 'error' ? ' ann-toast-error' : ''}`}
@@ -1368,7 +1401,7 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
         <header className="ann-header">
           <div className="ann-header-title">
             <BookMarked size={16} />
-            <h2>笔记与划线</h2>
+            <h2 ref={titleRef} tabIndex={-1}>笔记与划线</h2>
           </div>
           <div className="ann-header-actions">
             <button
@@ -1754,9 +1787,8 @@ export function Notebook({ group, visible, onClose, onVisit, intent, onMarks, on
                       </button>
                     </div>
                   </div>
-                  {activeRecord?.artifactIds?.map(id => <Suspense key={id} fallback={<p role="status">正在打开笔记附件…</p>}>
-                    <SavedArtifact groupId={group.id} id={id} onVisit={onVisit} onSource={onSource} />
-                  </Suspense>)}
+                  {visible && activeRecord?.artifactIds?.map(id =>
+                    <SavedArtifact key={id} groupId={group.id} id={id} onVisit={onVisit} onSource={onSource} />)}
                   {previewMode ? (
                     <div className="ann-preview-box">
                       {activeDraft.body.trim() ? (

@@ -178,7 +178,9 @@ export class Runner {
   }
 
   interrupt(id: string) {
-    this.active.get(id)?.controller.abort()
+    const active = this.active.get(id)
+    active?.controller.abort()
+    return active?.done
   }
 
   async stop() {
@@ -224,6 +226,7 @@ export class Runner {
     if (work.ocrProfile !== ocrIdentity(this.settings)) conflict('OCR 配置已改变，请返回材料重新委托。')
     const key = this.store.pageKey(job, book.id, page)
     let blocks = this.store.cached(job, key)
+    const reused = Boolean(blocks)
     if (!blocks) {
       const image = await renderPage(bookPath(this.directory, job, book.id), page, signal)
       const active = await this.settings.activeOcr(signal)
@@ -235,6 +238,10 @@ export class Runner {
     }
     signal.throwIfAborted()
     book.recognized.push(page)
+    if (job.ocrSummary) {
+      job.ocrSummary.processed++
+      if (reused) job.ocrSummary.reused++
+    }
     job.completed++
     job.detail = `《${book.title}》第 ${page} 页已识别。`
     this.store.record(job, { stage: 'ocr', bookId: book.id }, { page, blocks }, () => this.store.putPage(job, key, blocks))

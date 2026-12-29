@@ -1,6 +1,7 @@
 import type { DragEvent } from 'react'
 import type { ResearchMode } from '../shared/research'
 import type { ModelSelection } from '../shared/types'
+import { commissionStorageKey } from './library'
 
 export const ACCEPT_BOOKS = '.pdf,.epub,.html,.htm,.md,.markdown,.txt'
 export type CommissionSeed = {
@@ -8,6 +9,43 @@ export type CommissionSeed = {
   fromGroupId?: string; fromGroupTitle?: string
   mode?: ResearchMode
   onCreated?: () => void
+}
+
+export type UploadIntent = { operationId: string; fileKey: string; replace?: string }
+export type QueuedFile = UploadIntent & { file: File }
+
+export function interruptedUploads(id: string): UploadIntent[] {
+  try {
+    const prefix = commissionStorageKey('upload', id)
+    if (!prefix) return []
+    return Object.keys(localStorage).filter(key => key.startsWith(prefix)).flatMap(key => {
+      const value = JSON.parse(localStorage.getItem(key) ?? 'null') as UploadIntent | null
+      return value ? [value] : []
+    })
+  } catch { return [] }
+}
+
+export function rememberUpload(id: string, { operationId, fileKey, replace }: UploadIntent) {
+  const prefix = commissionStorageKey('upload', id)
+  if (!prefix) return
+  try { localStorage.setItem(prefix + operationId, JSON.stringify({ operationId, fileKey, replace })) }
+  catch { /* The in-memory upload queue can still retry. */ }
+}
+
+export function forgetUpload(id: string, { operationId }: UploadIntent) {
+  const prefix = commissionStorageKey('upload', id)
+  if (!prefix) return
+  try { localStorage.removeItem(prefix + operationId) }
+  catch { /* Nothing to clear if browser storage is unavailable. */ }
+}
+
+export function queueFiles(files: File[], replace?: string, pending: UploadIntent[] = []): QueuedFile[] {
+  return files.map(file => {
+    const fileKey = JSON.stringify([file.name, file.size, file.lastModified])
+    const previous = pending.findIndex(item => item.fileKey === fileKey && item.replace === replace)
+    const operationId = previous < 0 ? crypto.randomUUID() : pending.splice(previous, 1)[0].operationId
+    return { file, operationId, fileKey, replace }
+  })
 }
 
 const currentBook = '(?:(?:当前)?这(?:本|部)(?:读本|书|原著)?|这(?:套|组|几本)(?:书|原著)?|(?:当前|本)(?:读本|书组|原著|书))'

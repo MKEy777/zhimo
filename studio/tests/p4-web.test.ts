@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
+import { createServer as createHttpServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -91,13 +93,16 @@ test('当前书研究识别与普通问答隔离，主稿归属改动保持要�
 
 test('P4 窄屏深度委托、仅一次确认、进度与草稿核验', { timeout: 80_000 }, async () => {
   const temp = await mkdtemp(join(tmpdir(), 'zhimo-p4-web-'))
+  const frontend = createHttpServer()
   const vite = await createServer({ root: studio, configFile: false, plugins: [react()], cacheDir: join(temp, 'vite'),
     optimizeDeps: { include: ['@assistant-ui/react', '@xyflow/react', '@dagrejs/dagre', 'streamdown/core', 'diff'] },
-    server: { host: '127.0.0.1', port: 0, hmr: false, watch: null } })
+    server: { middlewareMode: true, hmr: { server: frontend }, watch: null } })
+  frontend.on('request', vite.middlewares)
   let browser
   try {
-    await vite.listen()
-    const address = vite.httpServer?.address()
+    frontend.listen(0, '127.0.0.1')
+    await once(frontend, 'listening')
+    const address = frontend.address()
     assert.ok(address && typeof address !== 'string')
     const base = `http://127.0.0.1:${address.port}`
     try { browser = await chromium.launch({ channel: 'chrome', headless: true }) }
@@ -105,10 +110,13 @@ test('P4 窄屏深度委托、仅一次确认、进度与草稿核验', { timeou
     const page = await browser.newPage({ viewport: { width: 390, height: 780 } })
     page.setDefaultTimeout(10_000)
     let task: Commission | undefined
+    let finalDraft = false
+    const jobs = new Map<string, Commission>()
     let recorded = tasks
     const historyReads: number[] = []
     let groups = [fixtureReader, { ...fixtureReader, id: 'report', format: 'report' as const, title: '已有报告', concepts: [] }]
-    const create: { question?: string; title?: string; mode?: ResearchMode; fromGroupId?: string }[] = []
+    const create: { question?: string; title?: string; mode?: ResearchMode; fromGroupId?: string; operationId: string;
+      selection?: Commission['selection'] }[] = []
     const actions: (CommissionAction & { revision: number })[] = []
     const questions: AgentRequest[] = []
     const proposalQuestion = '基于全部原著比较译法和证据'
@@ -120,6 +128,7 @@ test('P4 窄屏深度委托、仅一次确认、进度与草稿核验', { timeou
     function change(fields: Partial<Commission>) {
       assert.ok(task)
       task = { ...task, ...fields, revision: task.revision + 1 }
+      jobs.set(task.id, task)
       return task
     }
     await page.route('**/*', async route => {
@@ -153,19 +162,20 @@ test('P4 窄屏深度委托、仅一次确认、进度与草稿核验', { timeou
         return sse([{ type: 'start', threadId: 'test-session' },
           { type: 'done', message: questions.length === 1 ? { id: 'answer', role: 'assistant', text: '本地测试回复。' } : proposal }])
       }
-      if (path === '/api/commissions/events') return sse([task ? [task] : []])
-      if (path === '/api/commissions' && method === 'GET') return json(task ? [task] : [])
+      if (path === '/api/commissions/events') return sse([[...jobs.values()]])
+      if (path === '/api/commissions' && method === 'GET') return json([...jobs.values()])
       if (path === '/api/commissions' && method === 'POST') {
         const input = request.postDataJSON() as typeof create[number]
         create.push(input)
         task = {
-          id: 'deep', mode: input.mode, format: input.mode === 'deep' ? 'reader' : 'report',
-          title: input.title ?? '', question: input.question ?? '', materials: input.fromGroupId ? materials : [],
-          status: 'draft', stage: 'inspect', revision: 0, detail: '', completed: materials.length, total: materials.length, usage: 0,
+          id: finalDraft ? 'deep' : `draft-${create.length}`, mode: input.mode, format: input.mode === 'deep' ? 'reader' : 'report',
+          title: input.title ?? '原有书组', question: input.question ?? '', selection: input.selection, materials: input.fromGroupId ? materials : [],
+          status: 'draft', stage: 'inspect', revision: 0, draftRevision: 0, detail: '', completed: materials.length, total: materials.length, usage: 0,
         }
+        jobs.set(task.id, task)
         return json(task)
       }
-      if (path === '/api/commissions/deep') return json(task)
+      if (path === `/api/commissions/${task?.id}`) return json(task)
       if (path === '/api/commissions/deep/tasks') {
         assert.equal(searchParams.get('view'), 'summary')
         const limit = Number(searchParams.get('limit'))
@@ -180,13 +190,19 @@ test('P4 窄屏深度委托、仅一次确认、进度与草稿核验', { timeou
         const earlier = Array.from({ length: 21 }, (_, i) => ({ ...activity[0], message: '历史活动第' + (i + 1) + '条', at: activity[0].at - i - 1 }))
         return json([...activity, ...earlier].slice(0, Number(searchParams.get('limit'))))
       }
-      if (path === '/api/commissions/deep/actions') {
+      if (path === `/api/commissions/${task?.id}/actions`) {
         const action = request.postDataJSON() as typeof actions[number]
         actions.push(action)
-        if (action.revision !== task?.revision) return route.fulfill({ status: 409, json: { error: '版本已更新。' } })
+        if (!task || (action.action === 'updateDraft'
+          ? action.revision < (task.draftRevision ?? 0) || action.revision > task.revision
+          : action.revision !== task.revision)) return route.fulfill({ status: 409, json: { error: '版本已更新。' } })
         switch (action.action) {
+          case 'updateDraft': return json(change({ title: action.title, question: action.question, mode: action.mode, selection: action.selection,
+            draftRevision: task.revision + 1 }))
           case 'outline': return json(change({ status: 'needs_confirmation', stage: 'outline', outline: { ...plan, question: action.question },
             outlineVersion: 'v1', selection: action.selection, estimatedMinutes: [10, 20], skill: deepSkill,
+            planModel: { name: model.model, origin: 'http://127.0.0.1:1', thinking: action.selection?.thinking ?? 'off' },
+            ocrSummary: { processed: 1, reused: 1 },
             completed: 4, total: 4, detail: '请确认研究主题和要点。' }))
           case 'updatePlan':
             assert.equal(action.outlineVersion, task?.outlineVersion)
@@ -217,11 +233,12 @@ test('P4 窄屏深度委托、仅一次确认、进度与草稿核验', { timeou
     await expect(modeCards.locator('label > span > span')).toHaveCount(2)
     assert.equal(calls.includes('GET /api/skills'), false)
     await page.keyboard.press('Escape')
-    await button('用《原有书组》的原著新建委托').click()
-    await expect(newJob).toContainText('全部原著')
-    await expect(newJob.getByRole('radio', { name: '轻量研究' })).toBeChecked()
-    await page.keyboard.press('Escape')
     assert.equal(create.length, 0)
+    await button('用《原有书组》的原著新建委托').click()
+    await expect(commission).toContainText('主著下卷.pdf')
+    await expect(commission.getByRole('radio', { name: '轻量研究' })).toBeChecked()
+    await page.keyboard.press('Escape')
+    assert.equal(create.length, 1)
     await page.getByRole('link', { name: '打开《原有书组》' }).click()
     await button('打开精读 Agent').click()
     const side = page.getByLabel('精读 Agent', { exact: true })
@@ -231,48 +248,53 @@ test('P4 窄屏深度委托、仅一次确认、进度与草稿核验', { timeou
     await expect(side).toContainText('本地测试回复。')
     assert.equal(questions.length, 1)
     assert.equal(questions[0].research, true)
-    assert.equal(create.length, 0)
+    assert.equal(create.length, 1)
     await composer.fill('把这本书全文通读一遍')
     await composer.press('Enter')
-    await expect(newJob.getByRole('radio', { name: '深度精读' })).toBeChecked()
+    await expect(commission.getByRole('radio', { name: '深度精读' })).toBeChecked()
     await page.keyboard.press('Escape')
     await composer.fill('请帮我研究这本书')
     await composer.press('Enter')
-    await expect(newJob).toContainText('原有书组')
-    await expect(newJob.getByRole('group', { name: '研究方式' })).toContainText('复读重点段落')
-    await newJob.getByRole('radio', { name: '轻量研究' }).focus()
+    await expect(commission).toContainText('原有书组')
+    await expect(commission.getByRole('group', { name: '研究方式' })).toContainText('复读重点段落')
+    await commission.getByRole('radio', { name: '轻量研究' }).focus()
     await page.keyboard.press('ArrowRight')
-    await expect(newJob.getByRole('radio', { name: '深度精读' })).toBeChecked()
+    await expect(commission.getByRole('radio', { name: '深度精读' })).toBeChecked()
     await page.keyboard.press('Escape')
+    await expect(commission).toBeHidden()
     await composer.fill('能否比较几种译法，最好有全书对照？')
     await composer.press('Enter')
     const propose = button('用这组原著拟定重度研究计划')
     await expect(propose).toBeVisible()
     assert.equal(questions[1].research, true)
     await expect(newJob).toBeHidden()
-    assert.equal(create.length, 0)
+    assert.equal(create.length, 3)
     await propose.click()
-    await expect(newJob.getByRole('radio', { name: '深度精读' })).toBeChecked()
-    await expect(newJob.getByLabel('想读懂什么？（可选）')).toHaveValue(proposalQuestion)
+    await expect(commission.getByRole('radio', { name: '深度精读' })).toBeChecked()
+    await expect(commission.getByLabel('想读懂什么？（可选）')).toHaveValue(proposalQuestion)
     await page.keyboard.press('Escape')
     await button('新会话').click()
     await button('历史会话').click()
     await side.getByRole('button', { name: /^比较译法/ }).click()
     await expect(propose).toBeVisible()
+    finalDraft = true
     await propose.click()
-    await expect(newJob.getByLabel('想读懂什么？（可选）')).toHaveValue(proposalQuestion)
-    await newJob.getByLabel('想读懂什么？（可选）').fill('如何比较两部主著？')
-    await button('创建书组').click()
+    await expect(commission.getByLabel('想读懂什么？（可选）')).toHaveValue(proposalQuestion)
+    await commission.getByLabel('想读懂什么？（可选）').fill('如何比较两部主著？')
     await expect(commission).toContainText('主著下卷.pdf')
-    assert.deepEqual(create, [{ fromGroupId: 'original', mode: 'deep', question: '如何比较两部主著？' }])
+    assert.equal(create.at(-1)?.fromGroupId, 'original')
+    assert.equal(create.at(-1)?.mode, 'deep')
+    assert.equal(create.at(-1)?.question, proposalQuestion)
+    assert.equal(new Set(create.map(item => item.operationId)).size, 5)
     assert.equal(calls.some(call => call === 'POST /api/commissions/deep/books'), false)
     await expect(commission.getByRole('progressbar', { name: '原著检查进度' })).toHaveAttribute('value', '4')
     change({ status: 'preparing', stage: 'ocr', completed: 1, total: 4, skill: deepSkill })
     await expect(commission.getByRole('progressbar', { name: '原页识别进度' })).toHaveAttribute('value', '1')
     change({ status: 'draft', stage: 'inspect', completed: 4, total: 4, skill: undefined })
     await button('拟定研究计划').click()
-    await expect(card).toContainText('预计 10–20 分钟')
-    await expect(card).toContainText('本地测试模型 · 思考关闭')
+    await expect(card).toContainText('10–20 分钟')
+    await expect(card).toContainText('fixture')
+    await expect(card).toContainText('OCR 缓存复用')
     await expect(card).toContainText('主稿：主著上卷.pdf、主著下卷.pdf')
     await expect(card).toContainText('附属材料：导读.pdf')
     await expect(commission.getByRole('progressbar')).toHaveCount(0)
@@ -283,7 +305,7 @@ test('P4 窄屏深度委托、仅一次确认、进度与草稿核验', { timeou
       await expect(button('开始研究')).toBeInViewport()
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
     }
-    assert.deepEqual(actions.map(action => action.action), ['outline'])
+    assert.deepEqual(actions.filter(action => action.action !== 'updateDraft').map(action => action.action), ['outline'])
     await card.getByLabel('研究主题').fill('这一处编辑将过期')
     change({ outline: { ...plan, title: '另一窗口已更新' }, outlineVersion: 'v2' })
     await expect(card.getByRole('alert')).toContainText('另一处已更新计划')
@@ -344,7 +366,7 @@ test('P4 窄屏深度委托、仅一次确认、进度与草稿核验', { timeou
     await expect(commission).toContainText('从已保存的进度继续')
     await button('恢复委托').click()
     await expect(button('暂停')).toBeEnabled()
-    assert.deepEqual(actions.map(action => action.action), ['outline', 'updatePlan', 'confirm', 'pause', 'resume'])
+    assert.deepEqual(actions.filter(action => action.action !== 'updateDraft').map(action => action.action), ['outline', 'updatePlan', 'confirm', 'pause', 'resume'])
     const deepGroup = structuredClone(fixtureReader)
     deepGroup.topics = [{ question: '本节的依据还在吗？', chapterId: 'ch00', section: '导读',
       headingId: 'intro-head', argumentIds: [], hasGaps: true }]
@@ -402,6 +424,7 @@ test('P4 窄屏深度委托、仅一次确认、进度与草稿核验', { timeou
     assert.deepEqual(errors, [])
   } finally {
     await browser?.close()
+    await new Promise<void>(resolve => frontend.close(() => resolve()))
     await vite.close()
     await rm(temp, { recursive: true, force: true })
   }

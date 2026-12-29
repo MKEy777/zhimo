@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Commission, CommissionAction } from '../shared/commission'
-import type { ResearchActivity, ResearchCoverage, ResearchMode, ResearchTask, ResearchTaskSummary } from '../shared/research'
+import type { Commission, CommissionAction, CommissionDraft } from '../shared/commission'
+import type { ResearchActivity, ResearchCoverage, ResearchTask, ResearchTaskSummary } from '../shared/research'
 import { api, change, request } from './api'
 
 const path = '/api/commissions'
 export const commissionApi = (id: string) => `${path}/${encodeURIComponent(id)}`
 
-export function createCommission(question: string, title: string, mode: ResearchMode, fromGroupId?: string) {
-  return change<Commission>(path, 'POST', { title: title.trim() || undefined, question: question.trim() || undefined, mode, fromGroupId })
+export function createCommission(draft: CommissionDraft, operationId: string, fromGroupId?: string) {
+  return change<Commission>(path, 'POST', { ...draft, title: draft.title.trim() || undefined, question: draft.question.trim(), fromGroupId, operationId })
 }
 
 export async function researchTasks(id: string, limit: number, signal?: AbortSignal): Promise<ResearchTaskSummary> {
@@ -24,16 +24,17 @@ export const researchCoverage = (id: string, signal?: AbortSignal) => api<Resear
 export const researchActivity = (id: string, limit: number, signal?: AbortSignal) =>
   api<ResearchActivity[]>(`${commissionApi(id)}/activity?limit=${limit}`, { signal })
 
-export function sendCommissionAction(commission: Commission, action: CommissionAction) {
+export function sendCommissionAction(commission: Pick<Commission, 'id' | 'revision'>, action: CommissionAction,
+  operationId: string = crypto.randomUUID(), options?: RequestInit) {
   return change<Commission | { ok: true }>(`${commissionApi(commission.id)}/actions`, 'POST',
-    { ...action, revision: commission.revision, operationId: crypto.randomUUID() })
+    { ...action, revision: commission.revision, operationId }, options)
 }
 
-export function uploadManuscript(id: string, file: File, replace?: string) {
+export function uploadManuscript(id: string, file: File, operationId: string, replace?: string, signal?: AbortSignal) {
   const location = `${commissionApi(id)}/books${replace ? `?replace=${encodeURIComponent(replace)}` : ''}`
   return api<Commission>(location, {
-    method: 'POST', body: file,
-    headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) },
+    method: 'POST', body: file, signal,
+    headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name), 'X-Zhimo-Operation': operationId },
   })
 }
 

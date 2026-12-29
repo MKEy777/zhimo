@@ -7,16 +7,19 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { ModuleKind, ScriptTarget, transpileModule } from 'typescript'
 
 const studio = fileURLToPath(new URL('../', import.meta.url))
 const sandbox = join(studio, '.runtime', 'p7', 'launcher')
 const onWindows = process.platform === 'win32' && process.arch === 'x64'
+const frozen = process.env.ZHIMO_TEST_FROZEN_APP
 const children = new Map<ChildProcess, Promise<number | null>>()
 const env = {
   ...process.env,
   ZHIMO_DATA_DIR: join(sandbox, '不可读取 测试目录'),
   ZHIMO_PORT: '1',
   ZHIMO_INSTANCE_ID: 'foreign-instance',
+  ZHIMO_RECOVERY_PIPE: 'foreign-pipe',
   ZHIMO_PORTABLE_ROOT: join(sandbox, '错误根目录'),
   NODE_OPTIONS: '--not-a-real-option',
   NODE_PATH: join(sandbox, '不可读取 模块目录'),
@@ -25,7 +28,7 @@ const env = {
 const entry = `
 const { createServer } = require('node:http')
 const { randomUUID } = require('node:crypto')
-const { appendFileSync, existsSync, readFileSync } = require('node:fs')
+const { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } = require('node:fs')
 const { spawn } = require('node:child_process')
 const { join } = require('node:path')
 const root = process.env.ZHIMO_PORTABLE_ROOT
@@ -36,19 +39,49 @@ const log = (file, event) => appendFileSync(where(file), JSON.stringify(event) +
 const instanceId = process.env.ZHIMO_INSTANCE_ID
 const bootId = randomUUID()
 const port = Number(process.env.ZHIMO_PORT)
-const dangerousSettings = ['ZHIMO_DATA_DIR', 'NODE_OPTIONS', 'NODE_PATH'].filter(name => name in process.env)
+const dangerousSettings = ['ZHIMO_DATA_DIR', 'ZHIMO_RECOVERY_PIPE', 'NODE_OPTIONS', 'NODE_PATH'].filter(name => name in process.env)
+const marker = join(data, '.zhimo-startup.json')
+const switchPath = join(data, '.zhimo-library-state.json')
+const phase = (phase, reason) => {
+  writeFileSync(marker + '.tmp', JSON.stringify({ instanceId, bootId, phase, reason }))
+  renameSync(marker + '.tmp', marker)
+}
 log('boots.jsonl', { root, cwd: process.cwd(), instanceId, bootId, port, pid: process.pid, dangerousSettings })
 console.log('PRIVATE_KEY_CREDENTIAL_PATH_CONTENT')
 console.error('PRIVATE_KEY_CREDENTIAL_PATH_CONTENT')
 if (flag('pending-failure') && JSON.parse(readFileSync(join(data, '.zhimo-library-state.json'), 'utf8')).status === 'pending') process.exit(3)
 if (flag('wrong-id')) setTimeout(() => process.exit(4), 800)
+if (flag('startup-failure')) {
+  phase('failed', readFileSync(where('startup-failure'), 'utf8'))
+  if (flag('rollback-recovery')) writeFileSync(switchPath, JSON.stringify({ status: 'rolled_back' }))
+  process.exit(1)
+}
+if (flag('port-conflict-once') && !flag('first-port-conflict')) {
+  writeFileSync(where('first-port-conflict'), '')
+  phase('failed', 'port')
+  process.exit(75)
+}
+if (flag('startup-progress')) {
+  phase('database')
+  setTimeout(() => phase('service'), 250)
+  setTimeout(() => {
+    if (flag('confirm-library')) {
+      const state = JSON.parse(readFileSync(switchPath, 'utf8'))
+      writeFileSync(switchPath, JSON.stringify({ ...state, status: 'stable', recoveryTrial: false, pendingAttempts: 0 }))
+    }
+    phase('ready')
+  }, 1300)
+}
+if (flag('wrong-library')) setTimeout(() => process.exit(1), 1800)
 
 const server = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json')
   if (req.url === '/api/health') {
+    if (flag('library-header')) res.setHeader('X-Zhimo-Library', readFileSync(where('library-header'), 'utf8'))
     return res.end(JSON.stringify({
       app: 'zhimo-studio', version: 1, appVersion: '1.0.0-fixture',
       instanceId: flag('wrong-id') ? 'foreign-instance' : instanceId, bootId, busy: true,
+      maintenance: false, writing: false, research: true, processing: false, agent: false,
     }))
   }
   if (req.method === 'POST' && req.url === '/api/quit') {
@@ -102,9 +135,15 @@ before(async () => {
   await mkdir(sandbox, { recursive: true })
   work = await mkdtemp(join(sandbox, '入口测试-'))
   executable = join(work, '编译 安装', '知墨.exe')
-  await run(process.execPath, [join(studio, 'tools', 'release', 'launcher.mjs'), executable])
   node = join(work, 'fixture-node.exe')
-  await copyFile(process.execPath, node)
+  if (frozen) {
+    await mkdir(join(work, '编译 安装'))
+    await copyFile(join(frozen, '知墨.exe'), executable)
+    await copyFile(join(frozen, '程序', 'runtime', 'node.exe'), node)
+  } else {
+    await run(process.execPath, [join(studio, 'tools', 'release', 'launcher.mjs'), executable])
+    await copyFile(process.execPath, node)
+  }
 })
 
 after(async () => {
@@ -387,4 +426,153 @@ test('异常退出清理切库后继进程，原目录和迁移副本均可重�
   await exits(next, 1, t.signal)
   await assert.rejects(access(movedFixture.marker), { code: 'ENOENT' })
   assert.match(await readFile(join(movedFixture.data, 'launcher.log'), 'utf8'), /service-ended/)
+})
+
+test('忽略其他实例的启动标记，只在阶段就绪与健康检查均通过后发布实例', { skip: !onWindows, timeout: 18000 }, async t => {
+  const stale = await fixture('其他实例的旧标记')
+  await mkdir(stale.data)
+  await writeFile(join(stale.data, '.zhimo-startup.json'), JSON.stringify({
+    instanceId: 'foreign-instance', bootId: 'a444f920-1430-4dcd-8f34-87687b8dcda3', phase: 'failed', reason: 'recovery',
+  }))
+  const unrelated = launch(stale.exe, '--no-browser')
+  await instance(stale)
+  await stop(stale, unrelated, t.signal)
+  assert.doesNotMatch(await readFile(join(stale.data, 'launcher.log'), 'utf8'), /phase-failed|startup-failed/)
+
+  const current = await fixture('当前冷启动阶段')
+  await writeFile(join(current.program, 'startup-progress'), '')
+  const primary = launch(current.exe, '--no-browser')
+  const [boot] = await until(async () => {
+    try { return await rows<Boot>(join(current.program, 'boots.jsonl')) }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+  }, '未启动测试服务')
+  await until(() => health(boot.port), '测试服务未响应')
+  await assert.rejects(access(current.marker), { code: 'ENOENT' })
+  await instance(current, primary)
+  assert.match(await readFile(join(current.data, 'launcher.log'), 'utf8'), /phase-database[\s\S]*phase-service[\s\S]*phase-ready/)
+  await stop(current, primary, t.signal)
+})
+
+test('恢复试启动失败后拒绝重开损坏原库，未知标记原因按脱敏代码记录', { skip: !onWindows, timeout: 15000 }, async t => {
+  const pending = await fixture('恢复试启动失败')
+  await mkdir(pending.data)
+  await writeFile(join(pending.data, '.zhimo-library-state.json'), JSON.stringify({
+    status: 'pending', recoveryTrial: true, activeLibraryId: 'lib-recovery-f36acef6-65af-4d8f-a781-c1eedd1c29ab',
+  }))
+  await writeFile(join(pending.program, 'startup-failure'), 'recovery')
+  await writeFile(join(pending.program, 'rollback-recovery'), '')
+  await exits(launch(pending.exe, '--no-browser'), 1, t.signal)
+  assert.equal((await rows(join(pending.program, 'boots.jsonl'))).length, 1)
+  await assert.rejects(access(pending.marker), { code: 'ENOENT' })
+  await assert.rejects(access(join(pending.program, 'rollbacks.jsonl')), { code: 'ENOENT' })
+  assert.match(await readFile(join(pending.data, 'launcher.log'), 'utf8'), /startup-failed-recovery/)
+
+  const badReason = await fixture('未知启动标记')
+  await writeFile(join(badReason.program, 'startup-failure'), 'PRIVATE_PATH_ORIGINAL_TEXT')
+  await exits(launch(badReason.exe, '--no-browser'), 1, t.signal)
+  const log = await readFile(join(badReason.data, 'launcher.log'), 'utf8')
+  assert.match(log, /startup-failed-unknown/)
+  assert.doesNotMatch(log, /PRIVATE_PATH_ORIGINAL_TEXT|未知启动标记/)
+})
+
+test('恢复库健康检查核对资料库后缀，失败时回退待切库状态', { skip: !onWindows, timeout: 18000 }, async t => {
+  const library = 'lib-recovery-f36acef6-65af-4d8f-a781-c1eedd1c29ab'
+  for (const outcome of ['confirmed', 'wrong-library', 'pending']) {
+    const portable = await fixture('恢复库核验-' + outcome)
+    await mkdir(portable.data)
+    await writeFile(join(portable.data, '.zhimo-library-state.json'), JSON.stringify({
+      status: 'pending', recoveryTrial: true, activeLibraryId: library,
+    }))
+    await writeFile(join(portable.program, 'startup-progress'), '')
+    await writeFile(join(portable.program, 'library-header'), outcome === 'wrong-library' ? 'root:original' : 'root:' + library)
+    if (outcome === 'confirmed') await writeFile(join(portable.program, 'confirm-library'), '')
+    else await writeFile(join(portable.program, 'wrong-library'), '')
+    const owner = launch(portable.exe, '--no-browser')
+    if (outcome === 'confirmed') {
+      await instance(portable, owner)
+      assert.match(await readFile(join(portable.data, 'launcher.log'), 'utf8'), /recovery-ready/)
+      await stop(portable, owner, t.signal)
+    } else {
+      await exits(owner, 1, t.signal)
+      await assert.rejects(access(portable.marker), { code: 'ENOENT' })
+      assert.equal((await rows(join(portable.program, 'boots.jsonl'))).length, 1)
+      assert.equal((await rows(join(portable.program, 'rollbacks.jsonl'))).length, 1)
+      assert.doesNotMatch(await readFile(join(portable.data, 'launcher.log'), 'utf8'), /recovery-ready/)
+    }
+  }
+})
+
+test('Windows 启动器在恢复库端口冲突后换端口，核对同一目标再发布实例', { skip: !onWindows, timeout: 18000 }, async t => {
+  const library = 'lib-recovery-f36acef6-65af-4d8f-a781-c1eedd1c29ab'
+  const portable = await fixture('恢复库端口冲突')
+  await mkdir(portable.data)
+  await writeFile(join(portable.data, '.zhimo-library-state.json'), JSON.stringify({
+    status: 'pending', recoveryTrial: true, activeLibraryId: library, pendingAttempts: 0,
+  }))
+  for (const [name, value] of [
+    ['startup-progress', ''], ['library-header', 'root:' + library],
+    ['confirm-library', ''], ['port-conflict-once', ''],
+  ]) await writeFile(join(portable.program, name), value)
+  const owner = launch(portable.exe, '--no-browser')
+  const { state } = await instance(portable, owner)
+  const [first, second, ...more] = await rows<Boot>(join(portable.program, 'boots.jsonl'))
+  assert.ok(first && second)
+  assert.notEqual(first.port, second.port)
+  assert.equal(second.port, state.port)
+  assert.equal(more.length, 0)
+  await assert.rejects(access(join(portable.program, 'rollbacks.jsonl')), { code: 'ENOENT' })
+  const log = await readFile(join(portable.data, 'launcher.log'), 'utf8')
+  assert.match(log, /startup-failed-port[\s\S]*recovery-ready/)
+  await stop(portable, owner, t.signal)
+})
+
+async function withStartupWrapper(portable: Fixture) {
+  const { program } = portable
+  await writeFile(join(program, 'package.json'), JSON.stringify({ name: 'zhimo-studio', version: '1.0.0-fixture' }))
+  const target = join(program, 'build', 'server')
+  await mkdir(join(target, 'system'))
+  for (const name of ['system/startup', 'backup/atomic']) {
+    const relative = name + '.js'
+    const dest = join(target, relative)
+    if (frozen) await copyFile(join(frozen, '程序', 'build', 'server', relative), dest)
+    else {
+      const source = await readFile(join(studio, 'server', name + '.ts'), 'utf8')
+      const js = transpileModule(source, { compilerOptions: { module: ModuleKind.ESNext, target: ScriptTarget.ES2022 } })
+      await writeFile(dest, js.outputText)
+    }
+  }
+  await mkdir(join(program, 'dist', 'assets'))
+  await writeFile(join(program, 'dist', 'index.html'),
+    '<script type="module" crossorigin src="/assets/entry.js"></script><link rel="stylesheet" href="/assets/entry.css">' +
+    '<link href="/assets/preload.js" rel="modulepreload">')
+  for (const name of ['entry.js', 'entry.css', 'preload.js']) await writeFile(join(program, 'dist', 'assets', name), '')
+  const canvas = join(program, 'node_modules', '@napi-rs', 'canvas-win32-x64-msvc')
+  await mkdir(canvas, { recursive: true })
+  for (const name of ['skia.win32-x64-msvc.node', 'icudtl.dat']) await writeFile(join(canvas, name), '')
+  return canvas
+}
+
+test('独立 Windows EXE 识别入口脚本、样式、预加载模块及原生缺件，脱敏服务导入错误', {
+  skip: !onWindows, timeout: 30000,
+}, async t => {
+  for (const kind of ['entry.js', 'entry.css', 'preload.js', 'native-missing', 'server-component']) {
+    const portable = await fixture('缺件-' + kind)
+    const canvas = await withStartupWrapper(portable)
+    if (kind === 'native-missing') await rm(join(canvas, 'skia.win32-x64-msvc.node'))
+    else if (kind === 'server-component') await writeFile(join(portable.program, 'build', 'server', 'main.js'),
+      "import './PRIVATE_PATH_ORIGINAL_TEXT.js'\n")
+    else await rm(join(portable.program, 'dist', 'assets', kind))
+    await exits(launch(portable.exe, '--no-browser'), 1, t.signal)
+    await assert.rejects(access(portable.marker), { code: 'ENOENT' })
+    const reason = kind.includes('.') ? 'frontend' : kind
+    const log = await readFile(join(portable.data, 'launcher.log'), 'utf8')
+    assert.match(log, new RegExp('startup-failed-' + reason))
+    assert.doesNotMatch(log, /PRIVATE_PATH_ORIGINAL_TEXT|缺件-|entry\.(js|css)|preload\.js|skia\.win32/)
+  }
+
+  const valid = await fixture('正常组件启动')
+  await withStartupWrapper(valid)
+  const owner = launch(valid.exe, '--no-browser')
+  await instance(valid, owner)
+  await stop(valid, owner, t.signal)
 })

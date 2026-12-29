@@ -38,6 +38,8 @@ export interface NotebookProps extends ReaderPanelProps {
   onAttach?(noteId: string): void
   onSource?(id: string): void
   intent?: { action: 'open' | 'note' | 'highlight' | 'list'; target?: NoteTarget; targets?: NoteTarget[]; ids?: string[]; serial: number }
+  highlight?: { opId: string; target: NoteTarget; targets?: NoteTarget[] }
+  onHighlightDone?(opId: string): void
   onMarks(marks: ReaderMark[]): void
   onChanged(): void
 }

@@ -17,6 +17,12 @@ export function identifyLibrary(response: Response) {
 
 export function libraryId() { return identity.library }
 
+// A restored library can contain the same commission IDs as the original.
+// Wait for a library identity before persisting or replaying browser-side state.
+export function commissionStorageKey(kind: 'draft' | 'upload', id: string) {
+  if (identity.library) return `zhimo:commission:${kind}:${encodeURIComponent(identity.library)}:${encodeURIComponent(id)}:`
+}
+
 export function bindLibrary(headers: Headers) {
   if (identity.library) headers.set('X-Zhimo-Library', identity.library)
   if (identity.instance) headers.set('X-Zhimo-Instance', identity.instance)

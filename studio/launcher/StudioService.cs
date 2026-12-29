@@ -12,24 +12,21 @@ using System.Web.Script.Serialization;
 
 namespace Zhimo.Launcher
 {
-    internal sealed class LauncherProblem : Exception
-    {
-        internal LauncherProblem(string message) : base(message) {}
-    }
-
     internal sealed class StudioService : IDisposable
     {
         private const int DefaultPort = 18769;
+        private const int PortConflictExit = 75;
         private const string Entry = @"build\server\main.js";
+        private const string PortableEntry = @"build\server\system\startup.js";
         private const string BackupCli = @"build\server\backup\cli.js";
         private const string RecoveryReason = "新资料库启动健康检查未通过，已自动回退到原资料库。";
         private readonly string root, program, node;
-        private readonly string instance = Guid.NewGuid().ToString("D");
+        private string instance;
         private readonly List<string> events = new List<string>();
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 524288, RecursionLimit = 32 };
         private Windows.Job job;
         private int port;
-        private string version, bootId;
+        private string version, bootId, startupEntry;
 
         internal StudioService(string root, string data)
         {
@@ -49,12 +46,20 @@ namespace Zhimo.Launcher
 
         internal void Record(string code)
         {
-            if (events.Count == 128) events.RemoveAt(0);
-            events.Add(DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) + " " + code);
-            try { WriteAtomic(Path.Combine(Data, "launcher.log"), String.Join(Environment.NewLine, events) + Environment.NewLine); }
-            catch (IOException) {}
-            catch (UnauthorizedAccessException) {}
-            catch (Win32Exception) {}
+            lock (events)
+            {
+                if (events.Count == 128) events.RemoveAt(0);
+                events.Add(DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) + " " + code);
+                try { WriteAtomic(Path.Combine(Data, "launcher.log"), DiagnosticText()); }
+                catch (IOException) {}
+                catch (UnauthorizedAccessException) {}
+                catch (Win32Exception) {}
+            }
+        }
+
+        internal string DiagnosticText()
+        {
+            lock (events) return String.Join(Environment.NewLine, events) + Environment.NewLine;
         }
 
         private static void WriteAtomic(string path, string content)
@@ -68,15 +73,31 @@ namespace Zhimo.Launcher
             finally { File.Delete(temporary); }
         }
 
-        internal void Start()
+        internal void Start(IProgress<string> progress, string expectedLibrary = null)
         {
+            if (HasProcesses) throw new LauncherProblem("本机服务仍在运行。请先从托盘退出知墨。");
+            Report(progress, "正在检查程序组件和资料目录…");
             ValidatePackage();
-            var trial = SwitchStatus() == "pending";
-            for (var attempt = 0; attempt < 3; attempt++)
+            var state = SwitchState();
+            var trial = JsonField.Text(state, "status") == "pending";
+            var recoveryTrial = expectedLibrary != null || (trial && JsonField.Flag(state, "recoveryTrial"));
+            if (recoveryTrial && expectedLibrary == null)
             {
-                port = ChoosePort();
+                expectedLibrary = JsonField.Text(state, "activeLibraryId");
+                if (String.IsNullOrEmpty(expectedLibrary)) throw LauncherProblem.Startup("recovery");
+            }
+            var time = Stopwatch.StartNew();
+            var reason = "unknown";
+            var preferDefaultPort = true;
+            for (var attempt = 0; attempt < 3 && time.ElapsedMilliseconds < 30000; attempt++)
+            {
+                Report(progress, "正在检查本机服务端口…");
+                port = ChoosePort(preferDefaultPort);
+                instance = Guid.NewGuid().ToString("D");
                 Record(port == DefaultPort ? "starting" : "port-fallback");
-                if (StartOnce())
+                Report(progress, "正在启动本机服务…");
+                reason = StartOnce(progress, expectedLibrary, time);
+                if (reason == null)
                 {
                     try
                     {
@@ -87,42 +108,67 @@ namespace Zhimo.Launcher
                     {
                         if (!(error is IOException || error is UnauthorizedAccessException || error is Win32Exception)) throw;
                         Record("instance-file-failed");
-                        // A metadata failure must not tear down a server that already passed its health check.
+                        bootId = null;
                         if (!Stop()) throw new LauncherProblem("无法写入运行标记，服务仍在运行。请检查资料目录权限和磁盘空间。");
                         throw new LauncherProblem("无法写入运行标记。请检查资料目录权限和磁盘空间。");
                     }
-                    Record("ready");
+                    Record(recoveryTrial ? "recovery-ready" : "ready");
                     return;
                 }
 
-                Record("startup-failed");
+                Record("startup-failed-" + reason);
+                var latest = SwitchState();
+                var status = JsonField.Text(latest, "status");
+                var untried = status == "pending" && (JsonField.Value(latest, "pendingAttempts") ?? 0).Equals(0);
+                var retryPort = reason == "port" && (!trial || untried);
+                if (retryPort || (!trial && reason == "unknown" && !CanBind(port)))
+                {
+                    preferDefaultPort = false;
+                    continue;
+                }
+                if (untried && (reason == "frontend" || reason == "server-component" || reason == "native-missing" || reason == "native"))
+                    throw LauncherProblem.Startup(reason);
+                if (recoveryTrial || reason == "recovery")
+                {
+                    // A hard stop can leave a pending trial. Clear it without opening either database.
+                    if (recoveryTrial && status == "pending") Rollback(RecoveryReason);
+                    throw LauncherProblem.Startup("recovery");
+                }
                 if (attempt == 2) break;
-                if (!CanBind(port)) continue;
 
-                var status = SwitchStatus();
                 if (!trial || (status != "pending" && status != "rolled_back")) break;
                 if (status == "pending") Rollback(RecoveryReason);
                 trial = false;
             }
-            throw new LauncherProblem("知墨服务启动失败。请确认程序文件完整，并检查资料目录中的 launcher.log。");
+            throw LauncherProblem.Startup(reason);
+        }
+
+        private static void Report(IProgress<string> progress, string message)
+        {
+            if (progress != null) progress.Report(message);
         }
 
         private void ValidatePackage()
         {
-            if (!File.Exists(node) || !File.Exists(Path.Combine(program, Entry)) || !File.Exists(Path.Combine(program, @"dist\index.html")))
-            {
-                Record("components-missing");
-                throw new LauncherProblem("知墨程序组件缺失。请完整解压发行包，再打开知墨.exe。");
-            }
+            RequireComponent(node, "内置 Node 运行时（runtime/node.exe）");
+            RequireComponent(Path.Combine(program, Entry), "本机服务入口（build/server/main.js）");
+            RequireComponent(Path.Combine(program, @"dist\index.html"), "阅读界面（dist/index.html）");
+            RequireComponent(Path.Combine(program, "package.json"), "版本信息（package.json）");
+            startupEntry = Entry;
             try
             {
                 object value;
                 var package = ReadJsonFile(Path.Combine(program, "package.json"));
                 version = package != null && package.TryGetValue("version", out value) ? value as string : null;
+                if (JsonField.Text(package, "name") == "zhimo-studio")
+                {
+                    RequireComponent(Path.Combine(program, PortableEntry), "启动诊断组件");
+                    startupEntry = PortableEntry;
+                }
             }
             catch (Exception error)
             {
-                if (!(error is IOException || error is UnauthorizedAccessException || error is ArgumentException || error is InvalidOperationException))
+                if (!(error is ArgumentException || error is InvalidOperationException))
                     throw;
                 version = null;
             }
@@ -133,6 +179,15 @@ namespace Zhimo.Launcher
             }
         }
 
+        private void RequireComponent(string file, string component)
+        {
+            try { if ((File.GetAttributes(file) & FileAttributes.Directory) == 0) return; }
+            catch (FileNotFoundException) {}
+            catch (DirectoryNotFoundException) {}
+            Record("components-missing");
+            throw new LauncherProblem("缺少知墨的" + component + "。请完整解压发行包，再打开知墨.exe。");
+        }
+
         private IDictionary<string, string> EnvironmentForNode()
         {
             return new Dictionary<string, string>
@@ -141,48 +196,88 @@ namespace Zhimo.Launcher
                 { "ZHIMO_PORTABLE_ROOT", root },
                 { "ZHIMO_INSTANCE_ID", instance },
                 { "ZHIMO_DATA_DIR", null },
+                { "ZHIMO_RECOVERY_PIPE", null },
                 { "NODE_OPTIONS", null },
                 { "NODE_PATH", null },
             };
         }
 
-        private bool StartOnce()
+        private string StartOnce(IProgress<string> progress, string expectedLibrary, Stopwatch time)
         {
             job = new Windows.Job();
-            using (job.Start(node, Windows.QuoteArgument(Entry), program, EnvironmentForNode()))
+            var reason = "unknown";
+            try
             {
-                var time = Stopwatch.StartNew();
-                while (HasProcesses && time.ElapsedMilliseconds < 30000)
+                using (var process = job.Start(node, Windows.QuoteArgument(startupEntry), program, EnvironmentForNode()))
                 {
-                    if (Ready()) return true;
-                    Thread.Sleep(120);
+                    string phase = null;
+                    while (HasProcesses && time.ElapsedMilliseconds < 30000)
+                    {
+                        var health = ReadHealth((int)Math.Max(1, Math.Min(650, 30000 - time.ElapsedMilliseconds)));
+                        var status = ReadStartup();
+                        if (status != null && status.Phase != phase)
+                        {
+                            phase = status.Phase;
+                            Record("phase-" + phase);
+                            Report(progress, status.Message);
+                        }
+                        if (health != null && time.ElapsedMilliseconds < 30000 &&
+                            (status == null || (status.Phase == "ready" && status.Boot == health.Boot)) &&
+                            (expectedLibrary == null || (status != null && health.MatchesLibrary(expectedLibrary) && ConfirmedLibrary(expectedLibrary))))
+                        {
+                            bootId = health.Boot;
+                            return null;
+                        }
+                        if (status != null && status.Phase == "failed") break;
+                        Thread.Sleep(120);
+                    }
+                    var last = ReadStartup();
+                    if (last != null && last.Phase == "failed") reason = last.Reason;
+                    else
+                    {
+                        var code = unchecked((uint)Windows.WaitForExit(process, 0));
+                        if (code == PortConflictExit) reason = "port";
+                        if (code == 0xc0000135 || code == 0xc0000139) reason = "native-missing";
+                        if (code == 0xc000007b || code == 0xc0000142) reason = "native";
+                    }
                 }
             }
+            catch
+            {
+                AbortStartup();
+                throw;
+            }
+            AbortStartup();
+            return reason;
+        }
+
+        private void AbortStartup()
+        {
             // Only the pre-health startup attempt can be forcibly stopped here.
             job.Terminate();
             var drain = Stopwatch.StartNew();
             while (HasProcesses && drain.ElapsedMilliseconds < 4000) Thread.Sleep(100);
             if (HasProcesses) throw new LauncherProblem("未能结束本次启动的服务。请重新打开知墨。");
             CloseJob();
-            return false;
         }
 
         internal bool Ready()
         {
-            var current = ReadBootId();
+            if (bootId == null) return false;
+            var current = ReadHealth();
             if (current == null) return false;
-            if (bootId != null && !String.Equals(bootId, current, StringComparison.Ordinal))
+            if (bootId != null && bootId != current.Boot)
                 Record("service-restarted");
-            bootId = current;
+            bootId = current.Boot;
             return true;
         }
 
-        private string ReadBootId()
+        internal ServiceHealth ReadHealth(int timeout = 650)
         {
             if (!HasProcesses || !job.OwnsLoopbackListener(port)) return null;
             try
             {
-                var request = Request("/api/health", 650);
+                var request = Request("/api/health", timeout);
                 using (var response = (HttpWebResponse)request.GetResponse())
                 using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
                 {
@@ -197,7 +292,7 @@ namespace Zhimo.Launcher
                         body.TryGetValue("busy", out value) && value is bool &&
                         body.TryGetValue("bootId", out value) && Guid.TryParseExact(value as string, "D", out id) &&
                         job.OwnsLoopbackListener(port))
-                        return id.ToString("D");
+                        return new ServiceHealth(id.ToString("D"), response.Headers["X-Zhimo-Library"], body);
                 }
             }
             catch (WebException error) { if (error.Response != null) error.Response.Dispose(); }
@@ -218,7 +313,7 @@ namespace Zhimo.Launcher
             return request;
         }
 
-        private bool Quit()
+        private bool Quit(ServiceHealth health, bool pause)
         {
             try
             {
@@ -226,8 +321,9 @@ namespace Zhimo.Launcher
                 request.Method = "POST";
                 request.Headers["X-Zhimo"] = "studio";
                 request.Headers["X-Zhimo-Instance"] = instance;
+                if (!String.IsNullOrEmpty(health.Library)) request.Headers["X-Zhimo-Library"] = health.Library;
                 request.ContentType = "application/json";
-                var content = Encoding.UTF8.GetBytes("{\"pause\":true}");
+                var content = Encoding.UTF8.GetBytes(pause ? "{\"pause\":true}" : "{\"pause\":false}");
                 request.ContentLength = content.Length;
                 using (var stream = request.GetRequestStream()) stream.Write(content, 0, content.Length);
                 using (var response = (HttpWebResponse)request.GetResponse())
@@ -238,19 +334,26 @@ namespace Zhimo.Launcher
             return false;
         }
 
-        internal bool Stop()
+        internal bool Stop(ServiceHealth approved = null)
         {
+            if (approved != null && approved.QuitBlocked != null) return false;
             string quittingBoot = null;
             var time = Stopwatch.StartNew();
             var deadline = 65000L;
             while (HasProcesses && time.ElapsedMilliseconds < deadline)
             {
-                var current = ReadBootId();
-                if (current != null && current != quittingBoot)
+                var current = ReadHealth();
+                if (current != null && current.Boot != quittingBoot)
                 {
-                    if (!Quit())
+                    if (approved != null && !approved.SameWork(current))
                     {
-                        if (HasProcesses && current == ReadBootId())
+                        Record("shutdown-work-changed");
+                        return false;
+                    }
+                    if (!Quit(current, approved == null || approved.PauseOnQuit))
+                    {
+                        var latest = ReadHealth();
+                        if (HasProcesses && (approved != null || (latest != null && latest.Boot == current.Boot)))
                         {
                             Record("shutdown-refused");
                             return false;
@@ -258,7 +361,7 @@ namespace Zhimo.Launcher
                     }
                     else
                     {
-                        quittingBoot = current;
+                        quittingBoot = current.Boot;
                         deadline = Math.Min(time.ElapsedMilliseconds + 15000, 80000);
                     }
                 }
@@ -273,6 +376,19 @@ namespace Zhimo.Launcher
             RemoveInstance(Data);
             Record("stopped");
             return true;
+        }
+
+        internal RecoverySession Recover(string file, CancellationToken cancellation)
+        {
+            if (HasProcesses) throw new LauncherProblem("请先退出正在运行的知墨，再从备份恢复。");
+            RequireComponent(node, "内置 Node 运行时（runtime/node.exe）");
+            RequireComponent(Path.Combine(program, @"build\server\backup\recovery.js"), "备份恢复组件（build/server/backup/recovery.js）");
+            return RecoverySession.Connect(file, cancellation, (recoveryJob, name) =>
+            {
+                var environment = EnvironmentForNode();
+                environment["ZHIMO_RECOVERY_PIPE"] = name;
+                return recoveryJob.Start(node, Windows.QuoteArgument(@"build\server\backup\recovery.js"), program, environment);
+            });
         }
 
         internal void Rollback(string reason = null)
@@ -298,14 +414,22 @@ namespace Zhimo.Launcher
             Record(reason == null ? "rolled-back" : "auto-rolled-back");
         }
 
-        private string SwitchStatus()
+        private StartupStatus ReadStartup()
         {
-            try
-            {
-                object status;
-                var state = ReadJsonFile(Path.Combine(Data, ".zhimo-library-state.json"));
-                return state != null && state.TryGetValue("status", out status) ? status as string : null;
-            }
+            return StartupStatus.Read(ReadOptionalJson(".zhimo-startup.json"), instance);
+        }
+
+        private Dictionary<string, object> SwitchState() { return ReadOptionalJson(".zhimo-library-state.json"); }
+
+        private bool ConfirmedLibrary(string expectedLibrary)
+        {
+            var state = SwitchState();
+            return JsonField.Text(state, "status") == "stable" && JsonField.Text(state, "activeLibraryId") == expectedLibrary;
+        }
+
+        private Dictionary<string, object> ReadOptionalJson(string name)
+        {
+            try { return ReadJsonFile(Path.Combine(Data, name)); }
             catch (IOException) { return null; }
             catch (UnauthorizedAccessException) { return null; }
             catch (ArgumentException) { return null; }
@@ -332,11 +456,11 @@ namespace Zhimo.Launcher
             return contents.ToString();
         }
 
-        private static int ChoosePort()
+        private static int ChoosePort(bool preferDefault)
         {
-            var chosen = Bind(DefaultPort);
+            var chosen = preferDefault ? Bind(DefaultPort) : 0;
             if (chosen == 0) chosen = Bind(0);
-            if (chosen == 0) throw new LauncherProblem("找不到可用的本机端口。请稍后重新打开知墨。");
+            if (chosen == 0) throw LauncherProblem.Startup("port");
             return chosen;
         }
 

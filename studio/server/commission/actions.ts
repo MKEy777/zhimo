@@ -6,7 +6,7 @@ import { clearPending, hasPending } from '../runtime/index.js'
 import { loadResearchSkill, pinSkill, type SkillSnapshot } from '../skills.js'
 import { decide, editable, materialOf, updateInspection } from './materials.js'
 import { estimateMinutes, planInput, validatePlan } from './plan.js'
-import { ocrIdentity, profileOf, type Settings } from './model.js'
+import { ocrIdentity, plannedProfile, profileOf, type Settings } from './model.js'
 import { acceptGaps, beginWriting, halt, isActive, pendingPages } from './runner.js'
 import { conflict, includeBook, initialWork, type Job, type Store } from './store.js'
 
@@ -15,11 +15,13 @@ const key = z.string().min(1).max(160)
 const question = z.string().trim().max(3000)
 const mode = z.enum(['light', 'deep'])
 export const createInput = z.object({
-  title: title.optional(), question: question.optional(), mode: mode.optional(), fromGroupId: key.optional(),
+  title: title.optional(), question: question.optional(), mode: mode.optional(), fromGroupId: key.optional(), operationId: z.uuid().optional(),
+  selection: modelSelection.optional(),
 })
-const envelope = z.object({ revision: z.number().int().nonnegative(), operationId: key })
+const envelope = z.object({ revision: z.number().int().nonnegative(), operationId: key.refine(id => !id.startsWith('upload:')) })
 export const actionInput = z.discriminatedUnion('action', [
   envelope.extend({ action: z.literal('rename'), title }),
+  envelope.extend({ action: z.literal('updateDraft'), title, question, mode, selection: modelSelection.optional() }),
   envelope.extend({ action: z.enum(['remove', 'retryBook']), bookId: key }),
   envelope.extend({ action: z.literal('decide'), bookId: key, issueId: key, decision: z.enum(['ocr', 'keep', 'skip']) }),
   envelope.extend({ action: z.literal('outline'), question, selection: modelSelection.optional(), mode: mode.optional() }),
@@ -33,7 +35,7 @@ type Action = z.infer<typeof actionInput>
 function start(job: Job, command: Extract<Action, { action: 'outline' }>, store: Store, settings: Settings) {
   editable(job)
   if (job.status !== 'draft' || !job.materials.some(includeBook)) conflict('请先添加可用书稿并处理体检问题。')
-  const { value, hash } = profileOf(settings, command.selection)
+  const { value, hash, details } = profileOf(settings, command.selection ?? job.selection)
   job.selection = value
   job.question = command.question
   job.mode = command.mode ?? job.mode ?? 'light'
@@ -42,6 +44,9 @@ function start(job: Job, command: Extract<Action, { action: 'outline' }>, store:
   job.skill = snapshot.info
   job.work = initialWork()
   job.work.profile = hash
+  job.work.profileDetails = details
+  job.planRevisions = 0
+  job.ocrSummary = { processed: 0, reused: 0 }
   job.work.sourceFingerprint = store.fingerprint(job)
   for (const book of job.materials) book.recognized = []
   const pages = pendingPages(job)
@@ -61,14 +66,32 @@ function start(job: Job, command: Extract<Action, { action: 'outline' }>, store:
 
 export function changeJob(store: Store, settings: Settings, job: Job, input: Action) {
   if (job.status === 'published') conflict('读本已经发布，请从书架管理。')
-  if (job.revision !== input.revision) conflict()
+  if (input.action === 'updateDraft') {
+    // File inspection, upload and issue decisions may advance the job revision.
+    // A draft write still requires the original revision of the current inputs.
+    if (input.revision < (job.draftRevision ?? job.revision) || input.revision > job.revision) {
+      conflict('另一处已更新草稿，请载入最新草稿。当前修改仍可保留。')
+    }
+  } else if (job.revision !== input.revision) conflict()
   const priorWork = job.work.taskId
-  delete job.error
+  if (input.action !== 'updateDraft') delete job.error
   let snapshot: SkillSnapshot | undefined
   switch (input.action) {
     case 'rename':
       if (isActive(job)) conflict()
       job.title = input.title
+      job.draftRevision = job.revision + 1
+      delete job.draftOperation
+      break
+    case 'updateDraft':
+      editable(job)
+      job.title = input.title
+      job.question = input.question
+      job.mode = input.mode
+      job.format = input.mode === 'deep' ? 'reader' : 'report'
+      job.selection = input.selection
+      job.draftRevision = job.revision + 1
+      job.draftOperation = input.operationId
       break
     case 'remove':
     case 'retryBook':
@@ -90,7 +113,10 @@ export function changeJob(store: Store, settings: Settings, job: Job, input: Act
       break
     case 'revise':
       if (job.status !== 'needs_confirmation') conflict()
+      if ((job.planRevisions ?? 0) >= 2) conflict('本计划已按意见重拟两次，可以直接编辑或确认。')
       if (!input.feedback && (!input.question || input.question === job.outline?.question)) conflict('请填写新主题或修改意见。')
+      plannedProfile(settings, job)
+      job.planRevisions = (job.planRevisions ?? 0) + 1
       if (input.question) job.question = input.question
       job.work.feedback = input.feedback || '围绕新的研究主题重新安排研究要点和分工。'
       job.status = 'preparing'
@@ -110,6 +136,7 @@ export function changeJob(store: Store, settings: Settings, job: Job, input: Act
       if (job.status !== 'needs_confirmation' || !job.outline || job.outlineVersion !== input.outlineVersion ||
           store.fingerprint(job) !== job.work.sourceFingerprint) conflict('书稿或研究计划已更新，请重新核对。')
       validatePlan(job, job.outline)
+      plannedProfile(settings, job)
       beginWriting(job)
       break
     case 'pause':
@@ -142,10 +169,14 @@ export function changeJob(store: Store, settings: Settings, job: Job, input: Act
     case 'edit':
       if (isActive(job)) conflict('请先暂停当前任务。')
       job.work = initialWork()
+      job.draftRevision = job.revision + 1
+      delete job.draftOperation
       delete job.review
       delete job.outlineVersion
       delete job.estimatedMinutes
       delete job.outline
+      delete job.ocrSummary
+      delete job.planRevisions
       delete job.skill
       delete job.gaps
       delete job.incomplete
@@ -153,7 +184,7 @@ export function changeJob(store: Store, settings: Settings, job: Job, input: Act
       updateInspection(job)
       break
     case 'discard':
-      if (isActive(job)) conflict('请先停止正在执行的任务。')
+      if (isActive(job) && job.stage !== 'inspect') conflict('请先停止正在执行的任务。')
       store.db.prepare('DELETE FROM commission WHERE id=?').run(job.id)
       return
     default:

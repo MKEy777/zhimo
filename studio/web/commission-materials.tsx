@@ -29,8 +29,8 @@ export function needsOcr(commission: Commission) {
   return commission.materials.some(book => selectedOcrPages(book).size > 0)
 }
 
-export function MaterialList({ commission, editable, busy, onActions, onFiles, onOcr }: {
-  commission: Commission; editable: boolean; busy: boolean
+export function MaterialList({ commission, editable, busy, uploadDisabled = busy, onActions, onFiles, onOcr }: {
+  commission: Commission; editable: boolean; busy: boolean; uploadDisabled?: boolean
   onActions: (actions: CommissionAction[]) => void; onFiles: (files: File[], replace?: string) => void; onOcr: () => void
 }) {
   const picker = useRef<HTMLInputElement>(null)
@@ -49,8 +49,8 @@ export function MaterialList({ commission, editable, busy, onActions, onFiles, o
   const ocr = ({ book, issue }: Target) => book.format.toLowerCase() === 'pdf' && Boolean(issue.page) &&
     (issue.kind === 'ocr' || issue.kind === 'quality')
   return <section className="commission-section" aria-label="导入体检">
-    <div className="commission-section-head"><h3>导入体检</h3>{editable && <button type="button" className="outline" disabled={busy} onClick={() => chooseFiles()}><Upload size={15} />选择原著</button>}</div>
-    <input hidden type="file" aria-label="选择原著文件" accept={ACCEPT_BOOKS} ref={picker} onChange={event => {
+    <div className="commission-section-head"><h3>导入体检</h3>{editable && <button type="button" className="outline" disabled={uploadDisabled} onClick={() => chooseFiles()}><Upload size={15} />选择原著</button>}</div>
+    <input hidden type="file" aria-label="选择原著文件" accept={ACCEPT_BOOKS} multiple ref={picker} onChange={event => {
       const files = Array.from(event.currentTarget.files ?? [])
       event.currentTarget.value = ''
       if (files.length) onFiles(files, replace.current)

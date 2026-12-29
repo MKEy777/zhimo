@@ -16,7 +16,7 @@ import { reuseOriginals } from '../server/commission/reuse.js'
 import { registerReader } from '../server/reader.js'
 import { loadLegacy } from '../server/library/index.js'
 import { sampleBundle } from '../server/sample.js'
-import { selectedOcrPages, type Commission, type CommissionAction } from '../shared/commission.js'
+import { selectedOcrPages, serviceOrigin, type Commission, type CommissionAction } from '../shared/commission.js'
 import type { ResearchCoverage, ResearchTask, ResearchTaskSummary } from '../shared/research.js'
 import type { ReaderGroup } from '../shared/types.js'
 import { deepReply } from './support/p4-wire.js'
@@ -644,16 +644,60 @@ test('OCR is explicit, page-scoped and reused after restart or a revised commiss
   await api.action({ action: 'outline', question: '' }, ready.revision, randomUUID(), 409)
   assert.equal((await api.app().inject({ method: 'PUT', url: '/api/ocr', payload: { mode: 'shared', model: '' } })).statusCode, 200)
   await api.action({ action: 'outline', question: '' })
-  await api.wait('needs_confirmation')
+  assert.deepEqual((await api.wait('needs_confirmation')).ocrSummary, { processed: 1, reused: 0 })
   await api.restart()
   await api.action({ action: 'edit' })
   await api.action({ action: 'outline', question: '学习' })
   const second = await api.wait('needs_confirmation')
   assert.deepEqual(second.materials[0].recognized, [2])
+  assert.deepEqual(second.ocrSummary, { processed: 1, reused: 1 })
   assert.equal(api.calls.filter(input => input.ocr).length, 1)
   const preview = (await api.app().inject(api.url + '/books/' + book.id + '/preview?page=2')).json()
   assert.equal(preview.blocks[0].text, sentence)
   assert.equal(preview.blocks[0].ocr, true)
+})
+
+test('确认只投影模型名称和安全服务地址，同源路径变更同步拒绝，计划重拟最多两次', async t => {
+  const api = await fixture(t, answer)
+  const app = api.app()
+  const { baseUrl } = (await app.inject('/api/model')).json<{ baseUrl: string }>()
+  const route = baseUrl + '/synthetic-private-route'
+  assert.equal(serviceOrigin('https://fixture:fake-password@example.test/private/route?fake-key=value#fragment'), 'https://example.test')
+  assert.equal(serviceOrigin('file:///private/route'), undefined)
+  assert.equal((await app.inject({ method: 'PUT', url: '/api/model', payload: { baseUrl: route, model: 'local' } })).statusCode, 200)
+  await api.upload('师说.txt', Buffer.from(sentence))
+  await api.wait('draft')
+  await api.action({ action: 'outline', question: '怎样学会提问？' })
+  let plan = await api.wait('needs_confirmation')
+  assert.deepEqual(plan.planModel, { name: 'local', origin: new URL(baseUrl).origin, thinking: 'off' })
+  assert.deepEqual(plan.ocrSummary, { processed: 0, reused: 0 })
+  assert.ok(!JSON.stringify(plan).includes('synthetic-private-route'))
+  const db = new DatabaseSync(join(api.folder, 'studio.sqlite3'))
+  try {
+    const row = db.prepare('SELECT state FROM commission WHERE id=?').get(plan.id)
+    assert.ok(!String(row?.state).includes('synthetic-private-route'))
+    assert.equal(JSON.parse(String(row?.state)).planModel, undefined)
+  } finally { db.close() }
+
+  for (const feedback of ['请进一步核对用词。', '请补充出处。']) {
+    const version = plan.outlineVersion
+    await api.action({ action: 'revise', feedback })
+    plan = await api.wait('needs_confirmation')
+    assert.notEqual(plan.outlineVersion, version)
+  }
+  const numberOfCalls = api.calls.length
+  assert.equal(plan.planRevisions, 2)
+  await api.action({ action: 'revise', feedback: '第三次重拟。' }, plan.revision, randomUUID(), 409)
+  assert.equal((await app.inject({ method: 'PUT', url: '/api/model', payload: { baseUrl, model: 'local' } })).statusCode, 200)
+  const confirm = { action: 'confirm', outlineVersion: plan.outlineVersion! } as const
+  await api.action(confirm, plan.revision, randomUUID(), 409)
+  assert.equal(api.calls.length, numberOfCalls)
+  const stale = await api.get()
+  assert.equal(stale.status, 'needs_confirmation')
+  assert.equal(stale.revision, plan.revision)
+  assert.equal(stale.planModel, undefined)
+  assert.equal((await app.inject({ method: 'PUT', url: '/api/model', payload: { baseUrl: route, model: 'local' } })).statusCode, 200)
+  assert.equal((await api.get()).planModel?.name, 'local')
 })
 
 test('跳过实质页会标明缺口，复用后仍默认跳过该页且可以恢复，空白页不算缺口', async t => {

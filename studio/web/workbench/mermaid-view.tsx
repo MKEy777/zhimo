@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, Minus, Plus, RotateCcw } from 'lucide-react'
 import { copyText, renderSafeMermaid } from './sanitize'
 
@@ -14,6 +14,14 @@ export default function MermaidView({ code, isIncomplete = false, title }: Merma
   const [loading, setLoading] = useState(false)
   const [zoom, setZoom] = useState(1)
   const [copied, setCopied] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const mounted = useRef(false)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false; clearTimeout(copiedTimer.current) }
+  }, [])
 
   useEffect(() => {
     if (isIncomplete) return
@@ -37,13 +45,14 @@ export default function MermaidView({ code, isIncomplete = false, title }: Merma
         if (!cancelled) setLoading(false)
       })
     return () => { cancelled = true }
-  }, [code, isIncomplete])
+  }, [code, isIncomplete, attempt])
 
   async function handleCopy() {
     const ok = await copyText(code)
-    if (ok) {
+    if (ok && mounted.current) {
       setCopied(true)
-      setTimeout(() => setCopied(false), 1800)
+      clearTimeout(copiedTimer.current)
+      copiedTimer.current = setTimeout(() => setCopied(false), 1800)
     }
   }
 
@@ -97,6 +106,7 @@ export default function MermaidView({ code, isIncomplete = false, title }: Merma
       ) : error ? (
         <div className="wb-mermaid-fallback">
           <p className="trouble" role="alert">图示未能渲染：{error}</p>
+          <button type="button" className="quiet wb-mini-btn" onClick={() => setAttempt(value => value + 1)}>重试绘制</button>
           <pre className="wb-code-pre">{code}</pre>
         </div>
       ) : (

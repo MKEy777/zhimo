@@ -10,7 +10,7 @@ import { registerReader } from '../server/reader.js'
 import type { ReadingBundle, SourcePage } from '../shared/types.js'
 
 const runtime = fileURLToPath(new URL('../.runtime/library/', import.meta.url))
-const dataDir = fileURLToPath(new URL('../.local/', import.meta.url))
+const dataDir = process.env.ZHIMO_WEB_LIBRARY || fileURLToPath(new URL('../.local/', import.meta.url))
 const [legacy] = await loadLegacy(dataDir)
 
 test('读本的关系出处须覆盖两书，单侧、未知或越界的原文位置均不能发布', () => {

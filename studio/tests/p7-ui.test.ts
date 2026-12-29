@@ -12,7 +12,7 @@ import Fastify from 'fastify'
 import { createServer } from 'vite'
 import { registerReader } from '../server/reader.js'
 import { sampleBundle } from '../server/sample.js'
-import type { Commission, CommissionAction, Material } from '../shared/commission.js'
+import { serviceOrigin, type Commission, type CommissionAction, type Material } from '../shared/commission.js'
 import { defaultAgentPreferences, type ModelCatalog, type ModelConfig, type ModelProfile } from '../shared/types.js'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -118,15 +118,22 @@ before(async () => {
   })
   app.post<{ Params: { id: string }; Body: CommissionAction & { revision: number } }>('/api/commissions/:id/actions', async ({ params, body }) => {
     const task = state.jobs.get(params.id)!
-    assert.equal(body.revision, task.revision)
+    if (body.action === 'updateDraft') assert.ok(body.revision >= (task.draftRevision ?? 0) && body.revision <= task.revision)
+    else assert.equal(body.revision, task.revision)
     state.actions.push(body)
     task.revision++
-    if (body.action === 'outline') {
+    if (body.action === 'updateDraft') {
+      const { title, question, mode, selection } = body
+      Object.assign(task, { title, question, mode, selection, draftRevision: task.revision })
+    } else if (body.action === 'outline') {
       assert.equal(body.selection?.profileId, 'p7-model')
       assert.equal(body.mode, task.mode)
       task.status = 'needs_confirmation'
       task.stage = 'outline'
       task.selection = body.selection
+      const profile = state.catalog.profiles[0]
+      task.planModel = { name: profile.model, origin: serviceOrigin(profile.baseUrl), thinking: body.selection!.thinking }
+      task.ocrSummary = { processed: 0, reused: 0 }
       task.outline = {
         title: task.title, question: body.question,
         books: task.materials.map(book => ({ bookId: book.id, role: '主读', scope: 'excerpt' })),
@@ -154,14 +161,15 @@ before(async () => {
     return reply.header('Content-Disposition', 'attachment; filename="fixture.json"').send(diagnostics)
   })
   const backend = await app.listen({ port: 0, host: '127.0.0.1' })
+  const frontend = createHttpServer()
   const vite = await createServer({
     root, configFile: false, cacheDir: fixtureDir, plugins: [react()],
     optimizeDeps: { entries: ['index.html'], include: ['@xyflow/react', '@dagrejs/dagre',
       '@assistant-ui/react', '@floating-ui/dom', '@streamdown/math', '@streamdown/mermaid',
       'dompurify', 'katex', 'streamdown/core', 'diff'] },
-    server: { middlewareMode: true, hmr: false, watch: null, proxy: { '/api': backend } },
+    server: { middlewareMode: true, hmr: { server: frontend }, watch: null, proxy: { '/api': backend } },
   })
-  const frontend = createHttpServer(vite.middlewares)
+  frontend.on('request', vite.middlewares)
   frontend.listen(0, '127.0.0.1')
   await once(frontend, 'listening')
   const address = frontend.address()
@@ -216,10 +224,10 @@ test('P7 从示例或拖入原著走到一次确认，探测、保存及上传�
         await transfer.dispose()
         await page.getByRole('radio', { name: '深度精读' }).check()
       }
-      const start = dialog(page, '新建书组')
+      const task = dialog(page, '编书委托')
       const question = source === 'sample' ? '何时请教别人？' : '两篇如何对读？'
-      await start.getByLabel('想读懂什么？（可选）').fill(question)
-      await start.getByRole('button', { name: '配置主模型' }).click()
+      await task.getByLabel('想读懂什么？（可选）').fill(question)
+      await task.getByRole('button', { name: '配置主模型' }).click()
       const quick = dialog(page, '配置主模型')
       await expect(quick.locator('input')).toHaveCount(3)
       await quick.getByLabel('接口地址').fill('http://127.0.0.1:1/v1')
@@ -235,10 +243,8 @@ test('P7 从示例或拖入原著走到一次确认，探测、保存及上传�
         assert.equal(state.probe, 2)
       }
       await expect(quick).toHaveCount(0)
-      await expect(start.getByLabel('想读懂什么？（可选）')).toHaveValue(question)
-      await expect(start).toContainText(source === 'sample' ? '全部原著' : '第二份.txt')
-      await button(page, '创建书组').click()
-      const task = dialog(page, '编书委托')
+      await expect(task.getByLabel('想读懂什么？（可选）')).toHaveValue(question)
+      await expect(task).toContainText(source === 'sample' ? sample.group.books[0].title : '第二份.txt')
       if (source === 'drop') {
         await expect(task.getByRole('alert')).toContainText('导入服务暂时不可用')
         await expect(button(page, '拟定研究计划')).toBeDisabled()
@@ -248,13 +254,16 @@ test('P7 从示例或拖入原著走到一次确认，探测、保存及上传�
       }
       await expect(task.getByLabel('想读懂什么？（可选）')).toHaveValue(question)
       await expect(task).toContainText('短篇可能整篇发送')
+      assert.ok(state.actions.every(action => action.action === 'updateDraft'))
       await button(page, '拟定研究计划').click()
       const plan = task.getByRole('region', { name: '研究计划' })
       await expect(plan).toContainText(source === 'sample' ? '检索得到的原著片段' : '原著会分段发送')
-      assert.deepEqual(state.actions.map(action => action.action), ['outline'])
+      await expect(plan).toContainText('p7-fixture')
+      await expect(plan).toContainText('模型服务商可能对请求收费')
+      assert.deepEqual(state.actions.map(action => action.action).filter(action => action !== 'updateDraft'), ['outline'])
       await button(page, '开始研究').click()
       await expect(task).toContainText('研究中')
-      assert.deepEqual(state.actions.map(action => action.action), ['outline', 'confirm'])
+      assert.deepEqual(state.actions.map(action => action.action).filter(action => action !== 'updateDraft'), ['outline', 'confirm'])
       assert.equal(state.jobs.size, 1)
       await page.goto(base + '/?view=tasks')
       await expect(dialog(page, '编书委托')).toContainText('研究中')

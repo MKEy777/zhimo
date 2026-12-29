@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { Commission, Manuscript, Material, SourceBlock } from '../../shared/commission.js'
-import type { ReadingBundle } from '../../shared/types.js'
+import type { ModelSelection, ReadingBundle } from '../../shared/types.js'
 import type { ResearchMode } from '../../shared/research.js'
 import type { Evidence, SectionDraft } from '../composition/index.js'
 import { readGap } from '../composition/index.js'
@@ -14,6 +14,7 @@ export interface Work {
   taskId: string
   sourceFingerprint: string
   profile?: string
+  profileDetails?: string
   ocrProfile?: string
   pending?: string
   researchPending?: Record<string, string>
@@ -28,13 +29,13 @@ export interface Work {
   manual?: boolean
 }
 
-export type Job = Commission & { work: Work }
+export type Job = Commission & { work: Work; draftOperation?: string }
 
 export function initialWork(): Work {
   return { taskId: randomUUID(), sourceFingerprint: '', evidence: [], sections: [], gaps: [], attempts: 0 }
 }
 
-export function view({ work, ...visible }: Job): Commission {
+export function view({ work, draftOperation: _draftOperation, ...visible }: Job): Commission {
   if (visible.review && work.current) {
     const current = work.current
     const citations = new Map(work.evidence.flatMap(item => item.citations).map(cite => [cite.id, cite.label]))
@@ -85,6 +86,9 @@ export class Store {
         job TEXT NOT NULL REFERENCES commission(id) ON DELETE CASCADE,
         id TEXT NOT NULL, PRIMARY KEY (job,id)
       );
+      CREATE TABLE IF NOT EXISTS commission_creation (
+        operation TEXT PRIMARY KEY, job TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS publication (
         job TEXT PRIMARY KEY REFERENCES commission(id) ON DELETE CASCADE,
         version TEXT NOT NULL, bundle TEXT NOT NULL
@@ -107,9 +111,10 @@ export class Store {
     }
   }
 
-  create(title: string, question: string, mode: ResearchMode = 'light', id: string = randomUUID(), materials: Material[] = []) {
+  create(title: string, question: string, mode: ResearchMode = 'light', id: string = randomUUID(), materials: Material[] = [], selection?: ModelSelection) {
     const job: Job = {
-      id, mode, format: mode === 'deep' ? 'reader' : 'report', title, revision: 0, status: 'draft', stage: 'inspect', materials, question,
+      id, mode, format: mode === 'deep' ? 'reader' : 'report', title, revision: 0, draftRevision: 0,
+      status: 'draft', stage: 'inspect', materials, question, selection,
       detail: materials.length ? '已复制原稿，可以拟定研究计划。' : '添加书稿后将在本机检查。',
       usage: 0, completed: materials.length, total: materials.length, work: initialWork(),
     }
@@ -123,12 +128,23 @@ export class Store {
     return JSON.parse(String(row.state))
   }
 
+  created(operationId?: string) {
+    if (!operationId) return
+    const receipt = this.db.prepare('SELECT job FROM commission_creation WHERE operation=?').get(operationId)
+    if (receipt) return this.get(String(receipt.job))
+  }
+
+  recordCreation(jobId: string, operationId?: string) {
+    if (operationId) this.db.prepare('INSERT INTO commission_creation VALUES (?, ?)').run(operationId, jobId)
+  }
+
   list(): Job[] {
     return this.db.prepare('SELECT state FROM commission ORDER BY rowid DESC').all().map(row => JSON.parse(String(row.state)))
   }
 
   save(job: Job, changes?: () => void) {
     const revision = job.revision
+    job.draftRevision ??= revision
     this.transaction(() => {
       const result = this.db.prepare('UPDATE commission SET revision=?, state=? WHERE id=? AND revision=?')
         .run(revision + 1, JSON.stringify({ ...job, revision: revision + 1 }), job.id, revision)

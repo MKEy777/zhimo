@@ -1,0 +1,42 @@
+.commission-draft-name {
+  margin-block: 10px;
+}
+
+.commission-disclosure {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.commission-disclosure :is(h4, p) {
+  margin: 0;
+}
+
+.commission-plan-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
+  gap: 10px 16px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.commission-plan-facts dt {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.commission-plan-facts dd {
+  margin: 3px 0 0;
+}
+
+.commission-upload-queue {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}

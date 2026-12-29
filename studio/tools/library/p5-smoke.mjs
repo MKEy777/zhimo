@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium, expect } from '@playwright/test'
 
 const cwd = fileURLToPath(new URL('../../', import.meta.url))
+const program = process.env.ZHIMO_TEST_PROGRAM || cwd
 const dir = await mkdtemp(join(tmpdir(), 'zhimo-p5-'))
 const host = '127.0.0.1'
 const headers = { 'X-Zhimo': 'studio', 'Content-Type': 'application/json' }
@@ -40,8 +41,9 @@ async function start() {
   const port = probe.address().port
   await new Promise(resolve => probe.close(resolve))
   origin = 'http://' + host + ':' + port
-  server = spawn(process.execPath, ['--import', './observe.mjs', join(cwd, 'build/server/main.js')], { cwd: dir, windowsHide: true,
-    env: { ...process.env, ZHIMO_DATA_DIR: undefined, ZHIMO_PORT: String(port) }, stdio: ['ignore', 'pipe', 'inherit'] })
+  const runtime = process.env.ZHIMO_TEST_PROGRAM ? join(program, 'runtime/node.exe') : process.execPath
+  server = spawn(runtime, ['--import', './observe.mjs', join(program, 'build/server/main.js')], { cwd: dir, windowsHide: true,
+    env: { ...process.env, ZHIMO_DATA_DIR: undefined, ZHIMO_PORTABLE_ROOT: undefined, ZHIMO_PORT: String(port) }, stdio: ['ignore', 'pipe', 'inherit'] })
   const [line] = await once(server.stdout, 'data', { signal: AbortSignal.timeout(20000) })
   assert.ok(String(line).includes(origin))
   assert.equal((await api('health')).app, 'zhimo-studio')
@@ -400,7 +402,7 @@ try {
     import { appendFileSync } from 'node:fs'
     subscribe('net.client.socket', () => appendFileSync('connections.log', '1'))
   `)
-  await cp(join(cwd, 'dist'), join(dir, 'dist'), { recursive: true })
+  await cp(join(program, 'dist'), join(dir, 'dist'), { recursive: true })
   if (ten) {
     await mkdir(join(dir, '.local'))
     await copyFile(join(ten, 'legacy.json'), join(dir, '.local/legacy.json'))
