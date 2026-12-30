@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import Fastify from 'fastify'
 import { AgentProblem } from '../server/agent/problem.js'
-import { registerCodexProject } from '../server/agent/project-routes.js'
+import { registerAgent } from '../server/agent/index.js'
 import type { AgentHistoryTurn, AgentProvider } from '../server/agent/provider.js'
 import { planReadingTurn, type ReadingTurnRequest } from '../server/agent/reading-turn.js'
 import { projectTools } from '../server/agent/mcp/tools.js'
@@ -151,10 +151,8 @@ test('project sessions steer, stop, save one table note, and keep the draft', { 
   const root = await mkdtemp(join(baseDir, 'zhimo-p87-workbench-'))
   const app = Fastify()
   const db = new DatabaseSync(':memory:')
-  const search = createReadingSearchEngine()
   t.after(async () => {
     await app.close()
-    await search.close()
     db.close()
     assert.ok(dirname(root) === baseDir && basename(root).startsWith('zhimo-p87-workbench-'))
     await rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 })
@@ -166,6 +164,7 @@ test('project sessions steer, stop, save one table note, and keep the draft', { 
     VALUES (?, 'kept', 'note', 'SECRET-NOTE-BODY', 0, 1, 1, 1)`).run(bundle.group.id)
   const history: AgentHistoryTurn[] = []
   const steered: string[] = []
+  let offered: readonly string[] = []
   let opens = 0
   let mode: 'ok' | 'hold' | 'crash' = 'ok'
   let stop = false
@@ -185,6 +184,7 @@ test('project sessions steer, stop, save one table note, and keep the draft', { 
     async readHistory(_project, _id, read) { return read({ async readPage() { return { turns: [] } } }) },
     async open(options) {
       if (quota) throw new AgentProblem(402, '额度不足')
+      offered = options.gateway?.tools ?? []
       opens += 1
       const temporary = options.temporary === true
       return {
@@ -221,13 +221,7 @@ test('project sessions steer, stop, save one table note, and keep the draft', { 
       }
     },
   }
-  registerCodexProject(app, db, provider, {
-    root, library: {
-      db, dataDir: root, getBundle, lookup: () => true, workbench, preview: getBundle.preview,
-      searchEngine: search, mapCache: new GroupMapCache(),
-    },
-    groupTitle: () => bundle.group.title,
-  })
+  await registerAgent(app, { db, dataDir: root, getBundle, workbench, preview: getBundle.preview }, { provider, root })
   await app.listen({ host: '127.0.0.1', port: 0 })
   const address = app.server.address()
   if (!address || typeof address === 'string') throw new Error('测试服务没有端口')
@@ -325,6 +319,15 @@ test('project sessions steer, stop, save one table note, and keep the draft', { 
   assert.equal(savedAgain.statusCode, 200, savedAgain.body)
   assert.equal(opens, tableOpens)
   assert.equal(noteCount(), beforeNotes + 1)
+
+  assert.ok(!offered.includes('propose_rewrite'))
+  const rewrite = await post(url + '/send', {
+    requestId: randomUUID(), revision: rowOf(session).revision, text: '根据原著改写渡河这段', selection,
+    reading: { intent: 'rewrite', passage },
+  })
+  assert.equal(rewrite.statusCode, 200, rewrite.body)
+  assert.deepEqual(eventsOf(rewrite.body).at(-1), { type: 'done', status: 'completed' })
+  assert.ok(offered.includes('propose_rewrite'), 'the Studio entry point must forward the reader preview function')
 
   const another = await post('/api/agent/codex/project/' + workspace + '/sessions', { kind: 'reading', scope: bundle.group.id })
   assert.equal(another.statusCode, 200, another.body)

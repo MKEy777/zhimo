@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import type { FastifyReply } from 'fastify'
+import type { FastifyInstance, FastifyReply } from 'fastify'
 import { z } from 'zod'
 import { SessionManager } from '@earendil-works/pi-coding-agent'
 import type { AgentEvent, Message } from '../../shared/types.js'
-import type { RegisterAgent } from '../contract.js'
+import type { AgentContext } from '../contract.js'
+import type { AgentProvider } from './provider.js'
 import { GroupMapCache } from '../reading-agent/map.js'
 import { withTransaction } from '../annotations/schema.js'
 import { formatArtifactForConcept } from '../workbench/artifacts.js'
@@ -55,7 +56,8 @@ function clientSignal(reply: FastifyReply, shutdown: AbortSignal, timeout: numbe
   return { disconnected: disconnected.signal, signal: AbortSignal.any([disconnected.signal, shutdown, AbortSignal.timeout(timeout)]) }
 }
 
-export const registerAgent: RegisterAgent = async (app, { db, getBundle, listGroups, dataDir, activeThreads, workbench, preview }) => {
+export async function registerAgent(app: FastifyInstance, context: AgentContext, codex?: { provider: AgentProvider; root?: string }) {
+  const { db, getBundle, dataDir, activeThreads, workbench, preview } = context
   const active = activeThreads ?? new Set<string>()
   const settings = modelSettings(db)
   const preferences = agentPreferences(db)
@@ -63,10 +65,10 @@ export const registerAgent: RegisterAgent = async (app, { db, getBundle, listGro
   const activeRequests = new Set<string>()
   const mapCache = new GroupMapCache()
   const searchEngine = workbench && preview ? createReadingSearchEngine() : undefined
-  registerCodex(app, db, undefined, {
-    dataDir,
+  registerCodex(app, db, codex?.provider, {
+    dataDir, root: codex?.root,
     groupTitle: id => getBundle(id)?.group.title, activeThreads: active,
-    library: searchEngine && { db, dataDir, getBundle, listGroups, workbench, mapCache, searchEngine,
+    library: searchEngine && { ...context, mapCache, searchEngine,
       lookup: () => preferences.info().lookup },
   })
   const shutdown = new AbortController()
