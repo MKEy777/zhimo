@@ -232,6 +232,13 @@ export async function extract(ctx: CompositionContext, outline: Outline, bookId:
   const role = outline.books.find(item => item.bookId === bookId)?.role ?? ''
   const sections = outline.sections.flatMap(({ title, question, bookIds }, i) =>
     !bookIds?.length || bookIds.includes(bookId) ? [{ number: i + 1, title, question }] : [])
+  const maxPassages = Math.min(12, Math.max(3, Math.floor((ctx.maxTokens || 2048) / 160)))
+  const input = { book: { bookId: bookKey(ctx, bookId), title: book.title, author: book.author }, role,
+    question: outline.question, sections, maxPassages }
+  const room = Math.min(24_000, budget(ctx) - JSON.stringify(input).length - 1500)
+  // A single complete passage needs topic clues, but has no competing blocks to rank.
+  const onlyBlock = source.blocks.length === 1 ? source.blocks[0].text : undefined
+  const fitsWhole = onlyBlock && onlyBlock.length <= room && JSON.stringify(onlyBlock).length + 100 <= room
   const lanes: Omit<Lane, 'hits'>[] = sections.map(({ number, title, question }) => {
     const phrases = quotedTerms(`${title} ${question}`).slice(0, 3)
     return { section: number, phrases, queries: [...phrases, question, title] }
@@ -240,6 +247,10 @@ export async function extract(ctx: CompositionContext, outline: Outline, bookId:
   const searched = new Map<string, Promise<number[]>>()
   const ranked = await Promise.all(lanes.map(async lane => {
     const queries = [...new Set(lane.queries.map(query => query.trim()).filter(Boolean))]
+    if (fitsWhole) {
+      const hits = position(onlyBlock, queries) === undefined ? [] : [0]
+      return { ...lane, queries, hits }
+    }
     const hits = await Promise.all(queries.map(query => {
       let search = searched.get(query)
       if (!search) {
@@ -251,11 +262,7 @@ export async function extract(ctx: CompositionContext, outline: Outline, bookId:
     return { ...lane, queries, hits: [...new Set(interleave(hits))].filter(index =>
       Number.isSafeInteger(index) && Boolean(source.blocks[index]?.text.trim())) }
   }))
-  const maxPassages = Math.min(12, Math.max(3, Math.floor((ctx.maxTokens || 2048) / 160)))
-  const input = { book: { bookId: bookKey(ctx, bookId), title: book.title, author: book.author }, role,
-    question: outline.question, sections, maxPassages }
-  const { candidates, total } = evidenceCandidates(source.blocks, ranked,
-    Math.min(24_000, budget(ctx) - JSON.stringify(input).length - 1500), attempt)
+  const { candidates, total } = evidenceCandidates(source.blocks, ranked, room, attempt)
   if (!candidates.length) throw new Error('原著证据片段无法纳入模型上下文预算')
   const offered = new Map(candidates.map(row => [row.candidate, row]))
   const completeSource = coveredCharacters(candidates) === total
@@ -325,8 +332,9 @@ export async function compose(ctx: CompositionContext, outline: Outline, evidenc
   const preferred = [...books, ...ctx.books.map(book => book.id).filter(id => !books.includes(id))]
   const ranked = await Promise.all(preferred.map(async bookId => {
     const group = available.filter(citation => citation.bookId === bookId)
-    if (!group.length) return group
-    const hits = await ctx.search(bookId, `${subject.title} ${subject.question}`, 10)
+    if (group.length < 2) return group
+    const hits = group.some(citation => citation.block !== group[0].block)
+      ? await ctx.search(bookId, `${subject.title} ${subject.question}`, 10) : []
     const rank = (block: number) => hits.includes(block) ? hits.indexOf(block) : hits.length
     const pertinent = (citation: typeof group[number]) => Number(readings.get(citation.id)?.sections?.includes(section + 1) ?? false)
     return group.sort((a, b) => pertinent(b) - pertinent(a) || rank(a.block) - rank(b.block))

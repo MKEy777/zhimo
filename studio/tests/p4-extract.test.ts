@@ -31,6 +31,27 @@ function context(texts: string[], complete: CompositionContext['complete'], sear
   return ctx
 }
 
+test('单段短稿直接取证，同段多条引文按要点排序，均无需启动外部检索', async () => {
+  const text = direct + ' ' + boundary
+  const ctx = context([text], async (_system, raw) => {
+    const input = JSON.parse(raw)
+    if (input.candidates) {
+      assert.equal(input.completeSource, true)
+      assert.equal(input.candidates[0].quote, text)
+      assert.ok(input.candidates[0].topics.includes(3))
+      return JSON.stringify({ passages: [
+        { candidate: 0, quote: direct, sections: [1] },
+        { candidate: 0, quote: boundary, sections: [3] },
+      ] })
+    }
+    assert.deepEqual(input.passages.map((row: { ref: string }) => row.ref), ['b1-e2', 'b1-e1'])
+    return JSON.stringify({ paragraphs: [{ kind: 'analysis', text: 'Wait for the display.', refs: ['b1-e2'] }] })
+  }, async () => assert.fail('单段短稿不需要检索排序'))
+  const evidence = await extract(ctx, outline, primary.id)
+  assert.deepEqual(evidence.citations.map(cite => cite.offset), [0, text.indexOf(boundary)])
+  await compose(ctx, outline, [evidence], 2, [])
+})
+
 test('短稿整块交给研究员，保留原文、上下文与旧版一条证据格式', async () => {
   const first = 'A header records the date and weather.'
   const observation = '🧪 ' + 'Many notes precede the passage. '.repeat(35) + direct + '\nIt applies only during a cold start.'
