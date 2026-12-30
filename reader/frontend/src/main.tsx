@@ -368,7 +368,7 @@ function Workspace(){
     hidden?'auto-hidden':'',p.noMotion?'still':'',m.panel?'panel-open':'',m.panel==='compare'?'comparing':''].join(' ')} style={style}>
     {!m.focus && <Topbar/>}
     {m.lib.termCount===undefined && <div className="upgrade-notice" role="status">
-      旧版服务仍在运行。请先保存笔记，在设置中退出本地服务，再双击「启动知墨」启用独立概念。
+      旧版服务仍在运行。请先保存笔记，在设置中退出本地服务，再双击「启动旧书库.cmd」启用独立概念。
       <button onClick={()=>m.open('settings')}>打开设置</button>
     </div>}
     <div className="desk">

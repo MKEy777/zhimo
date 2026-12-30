@@ -1,6 +1,6 @@
 # 知墨 Studio
 
-知墨把一组原著编成带出处的研究报告或综合读本。点击正文的引文编号可以核对原句，按 Esc 回到刚才读到的位置。综合读本还有词卡和概念关系图。
+Studio 是知墨的主产品，把一组原著编成带出处的研究报告或综合读本。点击正文的引文编号可以核对原句，按 Esc 回到刚才读到的位置。综合读本还有词卡和概念关系图。
 
 ## Windows 便携版
 
@@ -17,7 +17,9 @@ npm.cmd ci --ignore-scripts
 npm.cmd run build
 ```
 
-运行 `npm.cmd start` 后打开[本机书架](http://127.0.0.1:18769/)，在终端按 Ctrl+C 退出。也可以在 Windows PowerShell 中运行 `.\launch.ps1`，然后用 `.\launch.ps1 -StopServer` 结束后台运行的服务。
+使用完整仓库时，在仓库根目录双击「启动知墨.cmd」打开书架，用「关闭知墨.cmd」结束后台服务。两个旧的「样板」脚本也会启动和关闭 Studio。
+
+在 Studio 目录中也可运行 `npm.cmd start` 后打开[本机书架](http://127.0.0.1:18769/)，在终端按 Ctrl+C 退出。或者在 Windows PowerShell 中运行 `.\launch.ps1`，然后用 `.\launch.ps1 -StopServer` 结束后台运行的服务。
 
 本项目以 MIT 许可证提供，详见 [LICENSE](LICENSE)。第三方资源遵循各自许可。请参阅[参与开发](CONTRIBUTING.md)和[问题报告](SECURITY.md)。
 

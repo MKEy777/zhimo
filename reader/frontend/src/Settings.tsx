@@ -146,7 +146,7 @@ function General() {
     <h3>本地运行状态</h3>
     {info && <div className="diagnostics">
       <p>书库收录 {info.articles} 份资料，{m.lib.claimCount} 条命题，{m.lib.anchorCount} 处引文。</p>
-      <p>独立概念 {m.lib.termCount || 0} 个 · {!m.lib.termCount?'请退出旧版服务并重新启动知墨':m.lib.lexiconProblems?.length ? m.lib.lexiconProblems.length+' 项待核实，请查看概念索引':'未发现词库定位异常'}</p>
+      <p>独立概念 {m.lib.termCount || 0} 个 · {!m.lib.termCount?'请退出旧版服务，再双击「启动旧书库.cmd」':m.lib.lexiconProblems?.length ? m.lib.lexiconProblems.length+' 项待核实，请查看概念索引':'未发现词库定位异常'}</p>
       <p>已校正 {info.corrected} 处引文位置，{info.alternatives} 处提供多个候选。</p>
       <p>QMD　{info.qmd?(info.dated?'索引早于部分文档，可按项目说明更新':'检索模型与索引可用'):'暂不可用，仍可精确查找'}</p>
       <p>本机学习记录　{info.folder}</p>
@@ -158,10 +158,10 @@ function General() {
       <button onClick={()=>setStopping(!stopping)}>退出本地服务</button>
     </div>
     {stopping && <div className="backup-confirm">
-      <p>确定关闭本机上的知墨服务？下次双击「启动知墨」即可继续阅读。</p>
+      <p>确定关闭知墨 Reader？下次双击「启动旧书库.cmd」即可继续阅读。</p>
       <div className="button-row"><button onClick={()=>setStopping(false)}>取消</button>
         <button className="primary" onClick={()=>{void saveAll().then(()=>send('/api/quit',{})).then(()=>{
-          document.body.replaceChildren(Object.assign(document.createElement('p'),{textContent:'知墨已退出。您可以关闭这个窗口。',className:'empty'}))
+          document.body.replaceChildren(Object.assign(document.createElement('p'),{textContent:'知墨 Reader 已退出。您可以关闭这个窗口。',className:'empty'}))
         }).catch(fail)}}>确认退出</button></div>
     </div>}
   </>

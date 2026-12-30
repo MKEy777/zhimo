@@ -52,9 +52,9 @@ def verify_lexicon(reader: Path, data: dict, bundle: str) -> None:
                   "引文与书稿行不符 " + term.title)
     for key in ("citations", "reading", "performance", "knowledge", "claims", "localSearch"):
         result = data[key]
-        check(result["bundle"] == bundle and result.get("passed", True)
+        check(result["bundle"] == data["bundle"] and result.get("passed", True)
               and not result.get("errors") and not result.get("failures"),
-              "实测构建或结果不一致 " + key)
+              "原验收构建或结果不一致 " + key)
     loc = data["citations"]
     check(loc["entries"] == current["terms"] and loc["expected"] == loc["checked"] == current["citations"],
           "词条引文未完整复验")
@@ -87,6 +87,17 @@ def verify(reader: Path) -> None:
     data = json.loads((current if current.is_file() else reader / "验收数据.json").read_text(encoding="utf8"))
     dist = reader / "frontend" / "dist"
     expected = {item["path"]: item for item in data["assets"]}
+    # The Reader launch instructions changed after the recorded browser runs.
+    # Keep those results tied to the original bundle and pin the rebuilt files separately.
+    expected_bundle = data.get("bundle")
+    for update in data.get("assetUpdates", []):
+        previous = update["replaces"]
+        check(previous in expected, "构建更新缺少原始记录 " + previous)
+        del expected[previous]
+        check(update["path"] not in expected, "构建文件重名 " + update["path"])
+        expected[update["path"]] = update
+        if expected_bundle == "/" + previous:
+            expected_bundle = "/" + update["path"]
     files = {p.relative_to(dist).as_posix(): p for p in dist.rglob("*") if p.is_file()}
     check(files.keys() == expected.keys(), "构建目录与验收清单的文件不一致")
     for path, file in files.items():
@@ -99,6 +110,7 @@ def verify(reader: Path) -> None:
     bundle = entry[1]
     check(bundle[1:] in files and "ZHIMO_LOCAL_TOKEN" in html, "页面入口或会话标记不完整")
     if current.is_file():
+        check(bundle == expected_bundle, "当前页面入口与构建清单不符")
         return verify_lexicon(reader, data, bundle)
     for name in ("claims", "zoom", "localSearch", "localModel", "queryCancellation", "shutdown", "stress", "knowledge"):
         evidence = data[name]

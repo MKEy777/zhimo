@@ -29,7 +29,7 @@ const browser=await chromium.launch({channel:'chrome',headless:true})
 const report={urls:[], errors:[]}
 let current
 function launch() {
-  const child=spawn('cmd.exe',['/d','/c','启动知墨.cmd'],{cwd:root,env,windowsHide:true,stdio:'ignore'})
+  const child=spawn('cmd.exe',['/d','/c','启动旧书库.cmd'],{cwd:root,env,windowsHide:true,stdio:'ignore'})
   child.on('exit',code=>{if (code) report.errors.push('entry script exit '+code)})
 }
 async function start(n) {
@@ -75,6 +75,7 @@ async function stop(){
 try {
   const cold=await start(2)
   report.coldMs=cold.elapsed
+  assert.match(await cold.page.title(), /^知墨 Reader/)
   report.bundle=await cold.page.locator('script[type=module]').first().getAttribute('src')
   report.browser=browser.version()
   report.first=await cold.page.locator('.central h1').first().textContent()

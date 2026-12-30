@@ -371,6 +371,26 @@
       "sha256": "4f8d3bde2bd98c716e90fb81bc04b9bdadf4cec8953bd83d2549c726eba9dff8"
     }
   ],
+  "assetUpdates": [
+    {
+      "replaces": "assets/Graph-Dz5OzfTY.js",
+      "path": "assets/Graph-JlJ-2V2d.js",
+      "bytes": 459857,
+      "sha256": "bb5b6fd0e60d4555c68ab4536cc454545ea0cec309b8a5fa0c40a307ae9a3b53"
+    },
+    {
+      "replaces": "assets/index-DFWpGrok.js",
+      "path": "assets/index-KOA8FZZ1.js",
+      "bytes": 488081,
+      "sha256": "363d5c924948ddfb9cd78485aad3a88b67b5d49d20ae33f03b2013d118d3b58b"
+    },
+    {
+      "replaces": "index.html",
+      "path": "index.html",
+      "bytes": 559,
+      "sha256": "2af7928c8e01ba3c0b464f2f0e1a4dcf187350d4e53ede002839f9897e79ef11"
+    }
+  ],
   "sourceUpdates": [
     {
       "path": "lexicon/b03.json",
@@ -381,6 +401,16 @@
       "path": "backend/catalog.py",
       "bytes": 26446,
       "sha256": "d66ce377f4f2964b351b5b68255c06d8539099fa230a33fe618a8395571045a8"
+    },
+    {
+      "path": "frontend/src/main.tsx",
+      "bytes": 21272,
+      "sha256": "df8bcc7133a7e2d650b5adc395510df940b1825890e65c8f35609cc992a0355c"
+    },
+    {
+      "path": "frontend/src/Settings.tsx",
+      "bytes": 11784,
+      "sha256": "32dad146c337d35db52594fd446eca3b5122250d8694ffafec69dffa933f8c2f"
     }
   ],
   "sources": [
