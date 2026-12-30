@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import { strict as assert } from 'node:assert'
 import { DatabaseSync } from 'node:sqlite'
+import { posix } from 'node:path'
 import Fastify from 'fastify'
 import yauzl from 'yauzl'
 import type { Entry } from 'yauzl'
@@ -312,4 +313,36 @@ test('缺少档案或参数不完整时拒绝访问', async t => {
   await expect('/api/groups/learning/research/export?kind=book&entryId=concept-help', 404, '找不到这条研究资料。')
   await expect('/api/groups/plain/research/export', 404, '这份阅读资料还没有研究档案。')
   await expect('/api/groups/missing/research/concept/concept-help', 404, '找不到这份阅读资料，请返回书架重试。')
+})
+
+test('P9.10 批量导出在 Windows 下文件名唯一，生僻字、目录和互链可往返', async t => {
+  const bundle = withArchive()
+  const archive = bundle.researchArchive!
+  // These IDs differ only after the filename cutoff. Other pairs differ by case.
+  const ids = ['Page', 'page', ...Array.from({ length: 512 }, (_, i) => '导出'.repeat(12) + i)]
+  archive.entries = ids.map((id, i) => ({
+    id, kind: 'overview', title: i < 2 ? id : '卷'.repeat(39) + '𠀀论',
+    bookIds: ['xun'], locations: [], related: [ids[(i + 1) % ids.length], ids[(i + ids.length - 1) % ids.length]],
+    sections: [{ title: '核对', lines: [{ text: '编号 ' + i + '。', citations: ['help'] }] }],
+  }))
+  const { app } = boot(t, [bundle])
+  const res = await app.inject('/api/groups/learning/research/export')
+  assert.equal(res.statusCode, 200)
+  const files = await readZip(res.rawPayload)
+  const paths = [...files.keys()].filter(path => path.startsWith('overview/') && path.endsWith('.md'))
+  assert.equal(paths.length, ids.length)
+  assert.equal(new Set(paths.map(path => path.toUpperCase())).size, paths.length)
+  const links = (path: string) => [...files.get(path)!.matchAll(/\]\(([^)]+\.md)\)/g)]
+    .map(match => posix.join(posix.dirname(path), match[1]))
+  const catalog = links('目录.md')
+  assert.deepEqual(new Set(catalog), new Set(paths))
+  for (const [i, path] of catalog.entries()) {
+    assert.ok(!path.includes('�'))
+    if (i >= 2) assert.ok(path.includes('𠀀'))
+    assert.ok(files.get(path)!.includes('编号 ' + i + '。'))
+    assert.deepEqual(links(path), [catalog[(i + 1) % ids.length], catalog[(i + ids.length - 1) % ids.length]])
+  }
+  const single = await app.inject('/api/groups/learning/research/export?kind=overview&entryId=' + encodeURIComponent(ids.at(-1)!))
+  assert.equal(single.statusCode, 200)
+  assert.ok(single.body.includes('编号 513。'))
 })

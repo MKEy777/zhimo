@@ -4,7 +4,7 @@ import type { Citation, ReadingBundle } from '../../shared/types.js'
 
 export const researchKinds = ['book', 'concept', 'topic', 'overview'] as const
 const quoteLimit = 80
-const reservedName = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
+const reservedName = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])$/i
 const notice = '本文件含已发布研究的论述、读本位置和短引文，不含个人笔记、阅读进度和改写。'
 
 type ArchiveEntry = ResearchArchive['entries'][number]
@@ -83,26 +83,28 @@ function exportable(entry: ArchiveEntry): entry is ArchiveEntry & { id: string, 
 }
 
 function assignPaths(entries: ArchiveEntry[]) {
+  // Keep the spelling in links, but reserve names as on a default Windows volume.
   const used = new Set<string>()
+  const nextSuffix = new Map<string, number>()
   const paths = new Map<string, string>()
   for (const entry of entries) {
     if (!exportable(entry) || paths.has(entry.id)) continue
     const stem = safeStem(entry.title, entry.id)
-    let name = stem
-    let n = 2
-    while (used.has(`${entry.kind}/${name}.md`)) {
-      name = `${stem}-${n}`
-      n += 1
-    }
-    const path = `${entry.kind}/${name}.md`
-    used.add(path)
+    const base = `${entry.kind}/${stem}`
+    const key = base.normalize('NFC').toUpperCase()
+    let n = nextSuffix.get(key) ?? 1
+    while (used.has(n === 1 ? key : `${key}-${n}`)) n++
+    nextSuffix.set(key, n + 1)
+    const suffix = n === 1 ? '' : '-' + n
+    used.add(key + suffix)
+    const path = base + suffix + '.md'
     paths.set(entry.id, path)
   }
   return paths
 }
 
 function keep(value: string, max: number) {
-  return [...value].filter(ch => /[\p{L}\p{N}_-]/u.test(ch)).join('').slice(0, max).replace(/^[-_]+|[-_]+$/g, '')
+  return [...value].filter(ch => /[\p{L}\p{N}_-]/u.test(ch)).slice(0, max).join('').replace(/^[-_]+|[-_]+$/g, '')
 }
 
 function safeStem(title: string, id: string) {
@@ -110,7 +112,8 @@ function safeStem(title: string, id: string) {
   const fromId = keep(id, 24)
   let stem = fromTitle || fromId || 'entry'
   if (fromId && fromTitle && !stem.endsWith(fromId)) stem = `${stem}-${fromId}`
-  stem = stem.slice(0, 72).replace(/[-_]+$/g, '')
+  // Leave room for the suffix and extension even with four-byte characters.
+  if (Buffer.byteLength(stem) > 240) stem = [...stem].slice(0, 60).join('').replace(/[-_]+$/g, '')
   if (reservedName.test(stem)) stem = `_${stem}`
   return stem || 'entry'
 }

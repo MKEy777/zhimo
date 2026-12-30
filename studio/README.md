@@ -6,7 +6,7 @@ Studio 是知墨的主产品，把一组原著编成带出处的研究报告或�
 
 将整个 ZIP 解压到有写入权限的本地目录，双击「知墨.exe」。托盘可以打开书架、委托和诊断，也可以退出。读本及设置保存到同目录的「资料」。升级或搬家前请备份并退出知墨，换机后重新填写模型密钥。详见[随包说明](docs/release/使用说明.html)、[隐私说明](docs/release/隐私说明.html)和[发行手册](docs/P7-发行手册.md)。
 
-基础包内置全文检索。需要 QMD 时可另行安装[相同版本的 CPU 扩展](extensions/qmd/README.md)。当前候选版为 [`1.2.0-rc.1`](CHANGELOG.md)。
+基础包内置全文检索。需要 QMD 时可另行安装[相同版本的 CPU 扩展](extensions/qmd/README.md)。当前候选版为 [`1.2.0-rc.2`](CHANGELOG.md)。
 
 ## 连接本机 Codex
 

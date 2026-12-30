@@ -280,6 +280,52 @@ test('TXT supports UTF-8, UTF-16, GB18030 and Big5 without changing characters',
   assert.equal((await inspectBook(big5, '文字.txt')).blocks[0].text, '知識與學習，文字能保存書籍的原意，也讓讀者查證出處。')
 })
 
+test('P9.10 32 页混排 PDF 交替出现正文、扫描、空白和乱码时保持原页号', async t => {
+  const contents = [
+    'BT /C 16 Tf 20 250 Td (ABCDEF) Tj ET',
+    'q 200 0 0 300 0 0 cm /Scan Do Q',
+    '1 1 1 rg 0 0 200 300 re f',
+    'BT /C 16 Tf 20 250 Td (GGGG) Tj ET',
+  ]
+  const file = await fixture(t, pdf(Array.from({ length: 32 }, (_, i) => ({ content: contents[i % 4] }))))
+  const result = await inspectBook(file, '混合排版.pdf')
+  assert.equal(result.pages, 32)
+  for (let page = 1; page <= 32; page += 4) {
+    assert.equal(result.blocks.find(block => block.page === page)?.text, '我们阅读書。')
+    for (const [i, kind] of ['ocr', 'blank', 'quality'].entries()) {
+      assert.ok(result.issues.some(issue => issue.page === page + i + 1 && issue.kind === kind))
+    }
+  }
+  assert.equal(new Set(result.issues.map(issue => issue.id)).size, result.issues.length)
+})
+
+test('P9.10 长 EPUB 的带空格路径、跨标签生僻字与组合音标保留不同原文位置', async t => {
+  const count = 240
+  const html = Array.from({ length: count }, (_, i) =>
+    `<p id="n${i}">${i}段<em>𠀀</em><span>e&#x301;</span>。</p>`).join('')
+  const items = epubEntries.map(entry => entry.text === chapter
+    ? { ...entry, text: chapter.replace('</body>', html + '</body>') } : entry)
+  const file = await fixture(t, zip(items))
+  const result = await inspectBook(file, '书名 [第 一卷] 𠀀.epub')
+  const paragraphs = result.blocks.filter(block => /^\d+段/u.test(block.text))
+  assert.equal(paragraphs.length, count)
+  assert.equal(new Set(paragraphs.map(p => p.cfi)).size, count)
+  for (const [i, block] of paragraphs.entries()) {
+    assert.equal(block.href, 'Book/第 一.xhtml')
+    assert.equal(block.text, i + '段𠀀e\u0301。')
+  }
+})
+
+test('P9.10 超长单段保留尾字，UTF-8 和 UTF-16 带 BOM 截断均明确拒绝', async t => {
+  const body = '原文𠀀'.repeat(65536) + '尾字'
+  const file = await fixture(t, body)
+  assert.equal((await inspectBook(file, '原稿 𠀀.txt')).blocks.map(b => b.text).join(''), body)
+  for (const codec of ['utf8', 'utf16le'] as const) {
+    const broken = await fixture(t, Buffer.from('\ufeff正文𠀀', codec).subarray(0, -1))
+    await assert.rejects(inspectBook(broken, '尾字截断.txt'), /编码|损坏/)
+  }
+})
+
 test('invalid files fail with readable Chinese errors without creating partial text documents', async (t) => {
   const fake = await fixture(t, Buffer.from([0x89, 0, 0xff, 0x72]))
   await assert.rejects(inspectBook(fake, '错.pdf'), /有效的 PDF/)

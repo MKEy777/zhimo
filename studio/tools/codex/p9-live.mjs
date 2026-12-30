@@ -6,8 +6,15 @@ import { resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { DatabaseSync } from 'node:sqlite'
+import { parseArgs } from 'node:util'
 
-const root = resolve('.runtime/p9/public-pair')
+// A named run gets a fresh library. Reusing its name resumes that library
+// instead of creating a second paid commission after an interruption.
+const { values } = parseArgs({ options: {
+  run: { type: 'string' }, outline: { type: 'boolean' }, resume: { type: 'boolean' },
+} })
+if (values.run !== undefined && !/^[a-z0-9][a-z0-9-]{0,39}$/i.test(values.run)) throw Error('Invalid run name')
+const root = resolve('.runtime/p9', values.run ? 'public-pair-' + values.run : 'public-pair')
 const instance = randomUUID()
 const port = 19897
 const choice = { model: 'gpt-6-luna', effort: 'low' }
@@ -63,9 +70,9 @@ try {
     if (job.status === 'draft') await action(job, 'outline', { question })
     else if (job.status === 'needs_confirmation') {
       assert.equal(job.outline.books.length, 2)
-      if (process.argv.includes('--outline')) break
+      if (values.outline) break
       await action(job, 'confirm', { outlineVersion: job.outlineVersion })
-    } else if (job.status === 'paused' && !resumed && process.argv.includes('--resume')) {
+    } else if (job.status === 'paused' && !resumed && values.resume) {
       resumed = true
       await action(job, 'resume')
     } else if (job.status === 'published') {

@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { fileURLToPath } from 'node:url'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -98,7 +101,7 @@ async function fixture(t: TestContext, respond: Respond) {
     await rm(folder, { recursive: true, force: true, maxRetries: 3 })
   })
   return {
-    job, ctx, baseUrl, calls, get store() { return connection.store }, get settings() { return connection.settings },
+    job, ctx, baseUrl, calls, folder, get store() { return connection.store }, get settings() { return connection.settings },
     get notifications() { return notifications },
     run(current = job, signal = new AbortController().signal) {
       return createResearchRun({ store: connection.store, job: current, settings: connection.settings,
@@ -1000,3 +1003,74 @@ test('resume cleanup preserves the revision and stored tasks of a published comm
   assert.deepEqual(listTasks(f.store, f.job), before)
   assert.equal(hasPending(f.store, f.job), true)
 })
+
+test('P9.10 模型接到请求后强制终止研究进程，连续重开只在明确恢复后重试一次',
+  { timeout: 30_000 }, async t => {
+    const received = gate()
+    const release = gate()
+    const f = await fixture(t, async (_, n) => {
+      if (n === 2) {
+        received.resolve()
+        await release.promise
+      }
+      return '已回答' + n
+    })
+    const completed = spec('saved')
+    const pending = spec('in-flight')
+    const execute = (ctx: CompositionContext) => ask(ctx)
+    assert.equal(await f.run().unit(completed, execute), '已回答1')
+    const helper = fileURLToPath(new URL('./support/in-flight.ts', import.meta.url))
+    const child = spawn(process.execPath, ['--import', 'tsx', helper, f.folder, f.job.id], {
+      windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'], timeout: 20_000,
+    })
+    let errors = ''
+    child.stderr.on('data', chunk => { errors += chunk })
+    const closed = once(child, 'close')
+    try {
+      await Promise.race([received.promise, closed.then(() => assert.fail('子进程提前退出 ' + errors))])
+    } finally {
+      child.kill('SIGKILL')
+      release.resolve()
+      await closed
+    }
+    for (let n = 0; n < 3; n++) {
+      const job = f.restart()
+      assert.ok(hasPending(f.store, job))
+      await assert.rejects(f.run(job).unit(pending, execute), /没有确认结果/)
+      assert.equal(job.usage, 10)
+      assert.equal(f.calls.length, 2)
+    }
+    const job = f.restart()
+    f.store.save(job, () => clearPending(f.store, job))
+    const run = f.run(job)
+    assert.equal(await run.unit(completed, execute), '已回答1')
+    assert.equal(await run.unit(pending, execute), '已回答3')
+    assert.equal(await f.run(f.restart()).unit(pending, execute), '已回答3')
+    assert.equal(f.calls.length, 3)
+    assert.equal(job.usage, 20)
+  })
+
+test('P9.10 限流、服务不可用、格式错误、响应截断连续出现，按请求区分重试和暂停',
+  { timeout: 30_000 }, async t => {
+    const replies: Reply[] = [429, 503, '格式错误', { partial: '只收到一半' }, '完整答复']
+    const f = await fixture(t, (_, n) => replies[n - 1] ?? '意外重发')
+    const task = spec('mixed-faults')
+    const execute = async (ctx: CompositionContext) => {
+      const text = await ask(ctx)
+      if (text !== '完整答复') throw new InvalidReply('结构不完整')
+      return text
+    }
+    await assert.rejects(f.run().unit(task, execute))
+    assert.equal(f.calls.length, 4)
+    assert.deepEqual(f.calls[0], f.calls[1])
+    assert.deepEqual(f.calls[0], f.calls[2])
+    const job = f.restart()
+    assert.ok(hasPending(f.store, job))
+    await assert.rejects(f.run(job).unit(task, execute), /没有确认结果/)
+    assert.equal(f.calls.length, 4)
+    f.store.save(job, () => clearPending(f.store, job))
+    assert.equal(await f.run(job).unit(task, execute), '完整答复')
+    assert.equal(job.usage, 20)
+    assert.equal(f.calls.length, 5)
+    assert.equal(hasPending(f.store, job), false)
+  })
