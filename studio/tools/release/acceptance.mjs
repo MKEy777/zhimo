@@ -163,7 +163,8 @@ export async function recordChecks({ root, build, previous, env = process.env, l
     }
   }
   async function offline() {
-    await run('regression', ['--import', 'tsx', '--test', '--test-concurrency=2', '--test-reporter=spec', 'tests/*.test.ts'])
+    await run('regression', ['--import', 'tsx', '--test', '--test-concurrency=2', '--test-reporter=spec', 'tests/*.test.ts'],
+      source, library ? { ZHIMO_OFFLINE_STUDIO: root } : {})
     await run('portable', ['tools/release/portable.mjs', '--root', app, '--qmd', extension])
     await run('onboarding', ['tools/release/onboarding.mjs', '--root', app])
     await run('replay', ['--import', 'tsx', 'tools/library/p4-smoke.mjs', '--interrupt', '--verify-library'])

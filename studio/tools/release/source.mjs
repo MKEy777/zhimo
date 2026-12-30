@@ -10,7 +10,7 @@ export function allowedSource(name) {
     /^(?:web|shared|server|tests)\/.+\.(?:tsx?|css)$/.test(name) ||
     /^skills\/.+\.md$/.test(name) ||
     /^tools\/codex\/[\w.-]+\.(?:mjs|ts)$/.test(name) ||
-    /^tools\/(?:library|release)\/.+\.(?:mjs|py|json|txt|md|ps1)$/.test(name) ||
+    /^tools\/(?:library|release)\/.+\.(?:mjs|d\.mts|py|json|txt|md|ps1)$/.test(name) ||
     /^launcher\/.+\.(?:cs|manifest|xml)$/.test(name) ||
     /^extensions\/qmd\/.+\.(?:mjs|js|json|md|txt)$/.test(name) ||
     /^public\/(?:ocr-test\.png|seal\.svg)$/.test(name) ||
