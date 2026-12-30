@@ -266,6 +266,30 @@ progress::-moz-progress-bar { background:var(--accent); }
 .settings-form .check-label + .subtle, .settings-form label + .subtle { margin-top:-7px; font-size:12px; }
 .settings-form input[type="checkbox"], .context-options input { accent-color:var(--accent); flex:none; width:15px; height:15px; margin:0; }
 .agent-choices { display:grid; gap:14px; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.codex-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.codex-settings .service-summary { margin-top:-9px; }
+.codex-settings .subtle { font-size:12px; line-height:1.65; }
+.codex-settings > fieldset { padding-bottom:14px; }
+.codex-settings > .success, .codex-settings > .trouble { margin-top:8px; }
+.codex-answer { white-space:pre-wrap; font:16px/1.8 var(--serif); border-left:2px solid var(--accent); padding:8px 14px; background:var(--surface); }
+.codex-answer p + p { margin-top:10px; }
+.codex-project-history { display:grid; gap:14px; max-height:240px; overflow:auto; overflow-wrap:anywhere; }
+.codex-project-history:not(:empty) { padding:12px; border-left:2px solid var(--accent); background:var(--surface); }
+.codex-project-history strong { font-size:12px; }
+.codex-project-history p { white-space:pre-wrap; }
+.codex-project form { display:grid; gap:8px; }
+.codex-project form .form-buttons { flex-wrap:wrap; }
+.codex-preferences, .codex-result { padding:12px; background:var(--surface); font-size:13px; overflow-wrap:anywhere; }
+.codex-preferences .subtle { margin:8px 0; }
+.codex-result summary { cursor:pointer; color:var(--accent); font-weight:600; }
+.shelf-research { display:grid; gap:6px; margin-bottom:20px; }
+.shelf-research .codex-result { border-left:3px solid var(--accent); font-size:14px; }
+.codex-result .commission-progress { padding-top:8px; line-height:1.65; }
+.codex-result .commission-progress ol { margin:0; padding-inline-start:24px; }
+.codex-result p { line-height:1.8; white-space:pre-wrap; margin-top:8px; }
+.codex-excerpt { margin-top:10px; border-top:1px solid var(--line); padding-top:8px; }
+.codex-excerpt p { font:15px/1.85 var(--serif); }
+.codex-excerpt mark { background:var(--mark); color:inherit; }
 .service-summary { font-size:13px; color:var(--accent); overflow-wrap:anywhere; }
 .ocr-probe { display:flex; align-items:center; gap:12px; }
 .ocr-probe img { border-radius:4px; border:1px solid var(--line); }

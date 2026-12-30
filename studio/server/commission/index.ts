@@ -5,6 +5,8 @@ import type { Readable } from 'node:stream'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { AgentProblem } from '../agent/problem.js'
+import { createCodexProvider } from '../agent/codex/index.js'
+import { prepareCodex, type ResearchHost } from './codex.js'
 import { modelSettings } from '../agent/model.js'
 import { readIllustration, renderPage } from '../ingest/index.js'
 import { loadLegacy } from '../library/index.js'
@@ -20,6 +22,7 @@ import { reuseOriginals } from './reuse.js'
 import { conflict, view, type Job, type Store } from './store.js'
 
 interface CommissionOptions {
+  codexHost?: ResearchHost
   store: Store
   directory: string
   reader: ReturnType<typeof registerReader>
@@ -52,7 +55,8 @@ function input<T>(schema: z.ZodType<T>, body: unknown) {
   return parsed.data
 }
 
-export async function registerCommissions(app: FastifyInstance, { store, directory, reader, personal }: CommissionOptions) {
+export async function registerCommissions(app: FastifyInstance, { store, directory, reader, personal,
+  codexHost = { provider: createCodexProvider() } }: CommissionOptions) {
   const { db } = store
   initRuntime(store)
   initSkills(db)
@@ -69,7 +73,7 @@ export async function registerCommissions(app: FastifyInstance, { store, directo
       else client.write(event)
     }
   }
-  const runner = new Runner(store, settings, directory, reader, notify)
+  const runner = new Runner(store, settings, directory, reader, notify, codexHost)
   function changed() {
     notify()
     runner.wake()
@@ -110,18 +114,18 @@ export async function registerCommissions(app: FastifyInstance, { store, directo
     listActivity(store, store.get(request.params.id), input(historyQuery, request.query).limit))
   app.get<{ Params: Scope }>(item + '/coverage', async request => getCoverage(store, store.get(request.params.id)))
   app.post(base, async request => {
-    const { title, question = '', mode = 'light', fromGroupId, selection, operationId: operation } = input(createInput, request.body)
+    const { title, question = '', mode = 'light', fromGroupId, selection, codex, operationId: operation } = input(createInput, request.body)
     const operationId = operation?.toLowerCase()
     const existing = store.created(operationId)
     if (existing) return visible(existing)
     const original = fromGroupId && reader(fromGroupId)
     if (fromGroupId && !original) throw new AgentProblem(404, '原书组已不在书架上。')
     const job = original
-      ? await reuseOriginals(store, directory, original, title || original.group.title, question, mode, operationId, selection)
+      ? await reuseOriginals(store, directory, original, title || original.group.title, question, mode, operationId, selection, codex)
       : store.transaction(() => {
         const previous = store.created(operationId)
         if (previous) return previous
-        const draft = store.create(title || '新读本', question, mode, undefined, [], selection)
+        const draft = store.create(title || '新读本', question, mode, undefined, [], selection, codex)
         store.recordCreation(draft.id, operationId)
         return draft
       })
@@ -206,7 +210,14 @@ export async function registerCommissions(app: FastifyInstance, { store, directo
       return visible(job)
     }
     const discardPath = command.action === 'discard' ? materialsPath(directory, job.id) : undefined
-    changeJob(store, settings, job, command)
+    let workspace: string | undefined
+    if (job.codex && (command.action === 'outline' || (job.skill &&
+        ['revise', 'confirm', 'resume', 'retryResearchBook', 'skipResearchBook'].includes(command.action)))) {
+      if (command.revision !== job.revision) conflict()
+      workspace = await prepareCodex(db, job, codexHost, command.action === 'outline', directory)
+      if (store.hasAction(job.id, command.operationId)) return visible(store.get(job.id))
+    }
+    changeJob(store, settings, job, command, workspace)
     const interrupted = command.action === 'pause' || command.action === 'cancel' || discardPath ? runner.interrupt(job.id) : undefined
     if (command.action === 'updateDraft') notify()
     else changed()

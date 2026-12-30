@@ -3,6 +3,7 @@ import type { PausedOnRestoreInfo } from '../../shared/backup.js'
 import type { Job } from '../commission/store.js'
 import { AgentProblem } from '../agent/problem.js'
 import { ensureAnnotationTables } from '../annotations/schema.js'
+import { PROJECT_SCHEMA_SQL } from '../agent/project-store.js'
 import { ensureRewriteTables } from '../rewrites/schema.js'
 import { ensureWorkbenchTables } from '../workbench/schema.js'
 
@@ -46,6 +47,14 @@ export const READING_PREFERENCES_MIGRATION: MigrationStep = {
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1), value TEXT NOT NULL
       );
     `)
+  },
+}
+
+export const CODEX_PROJECT_MIGRATION: MigrationStep = {
+  version: 6,
+  name: 'codex-project-records',
+  apply(db) {
+    db.exec(PROJECT_SCHEMA_SQL)
   },
 }
 
@@ -196,6 +205,7 @@ export const CORE_MIGRATIONS: MigrationStep[] = [
   },
   WORKBENCH_MIGRATION,
   READING_PREFERENCES_MIGRATION,
+  CODEX_PROJECT_MIGRATION,
 ]
 
 export function runMigrations(db: DatabaseSync, steps: MigrationStep[] = CORE_MIGRATIONS): MigrationReport {

@@ -24,6 +24,7 @@ import type { Message, ModelInfo, Passage, ReaderGroup, Thread } from '../shared
 import type { AppDestination, RewritePreview } from '../shared/workbench'
 import { configured } from './api'
 import { MAX_RANGE_CHARS, type AgentState, type Turn } from './agent-state'
+import { ReadingCommission } from './reading-commission'
 import { CitationLinks } from './concepts'
 import type { OpenCitation } from './concepts'
 import { Trouble } from './ui'
@@ -95,17 +96,24 @@ function currentUsage(state: AgentState) {
 function HistoryList({
   state,
   workspace,
+  group,
   onOpen,
+  onResearch,
 }: {
   state: AgentState
   workspace?: boolean
+  group?: ReaderGroup
   onOpen: (thread: Thread) => void
+  onResearch?: (mode: 'light' | 'deep') => void
 }) {
   useEffect(() => {
     if (workspace) void state.refreshHistory()
   }, [workspace])
   return (
     <div className={`history-list${workspace ? ' work-history' : ''}`}>
+      {workspace && group && (
+        <ReadingCommission groupId={group.id} onOpenSession={id => void state.openCommissionSession(id)} onResearch={onResearch} />
+      )}
       {workspace && (
         <div className="history-heading">
           <h3>会话</h3>
@@ -122,7 +130,7 @@ function HistoryList({
           onClick={() => onOpen(thread)}
         >
           <span>{thread.title || '未命名会话'}</span>
-          <small>{thread.messages.length} 条消息</small>
+          <small>{thread.engine === 'codex' ? 'Codex' : '原模型'} · {thread.messages.length} 条消息</small>
         </button>
       ))}
     </div>
@@ -165,7 +173,7 @@ export function AgentPanel({
 }: AgentProps) {
   const wbEnabled = Boolean(group.workbench)
   const selected = state.profile ?? model
-  const ready = configured(state.profile)
+  const ready = state.engine === 'codex' ? Boolean(state.codexReady && state.codexSelection) : configured(state.profile)
   const workspace = kind === 'work'
   const localInput = useRef<HTMLTextAreaElement>(null)
   const inputRef = composerRef || localInput
@@ -218,6 +226,8 @@ export function AgentPanel({
   const [pickerOpen, setPickerOpen] = useState(false)
   const [mobilePane, setMobilePane] = useState<'history' | 'chat' | 'canvas'>('chat')
   const [canvasWidth, setCanvasWidth] = useState<number>()
+  const [steerText, setSteerText] = useState('')
+  const [steering, setSteering] = useState(false)
 
   const reduced =
     state.omit.lookup ||
@@ -429,7 +439,17 @@ export function AgentPanel({
       {!workspace && state.historyOpen && <HistoryList state={state} onOpen={openThread} />}
 
       <div className="agent-layout" ref={layoutRef} style={layoutStyle}>
-        {workspace && <HistoryList state={state} workspace onOpen={openThread} />}
+        {workspace && (
+          <HistoryList
+            state={state}
+            workspace
+            group={group}
+            onOpen={openThread}
+            onResearch={onCommission ? mode => onCommission({
+              question: '', mode, fromGroupId: group.id, fromGroupTitle: group.title,
+            }) : undefined}
+          />
+        )}
         <div className="agent-conversation">
           <Transcript
             state={state}
@@ -443,10 +463,13 @@ export function AgentPanel({
                   </span>
                   <h3>{ready ? '一起读这本书' : '从读本里的问题开始'}</h3>
                   <p>
-                    {ready
-                      ? '可以直接问，也可以先从正文划选一段。'
-                      : '读本、概念与引文现在就能打开。使用问答或改写时，再配置你的主模型。'}
+                    {state.engine === 'codex'
+                      ? '这一对话使用本机 Codex。可以直接问，也可以先从正文划选一段。'
+                      : ready
+                        ? '可以直接问，也可以先从正文划选一段。'
+                        : '读本、概念与引文现在就能打开。使用问答或改写时，再配置你的主模型。'}
                   </p>
+                  {state.codexNotice && <p className="subtle">{state.codexNotice}</p>}
                 </div>
               )
             }
@@ -623,9 +646,11 @@ export function AgentPanel({
                     </button>
                   )}
 
-                  {turn.message.usage !== undefined && (
+                  {turn.message.usage !== undefined ? (
                     <small className="usage">{turn.message.usage.toLocaleString('zh-CN')} tokens</small>
-                  )}
+                  ) : turn.usageUnknown ? (
+                    <small className="usage">用量未知</small>
+                  ) : null}
                 </article>
               )
             }}
@@ -787,6 +812,29 @@ export function AgentPanel({
               }}
             />
 
+            {state.sending && state.engine === 'codex' && (
+              <div className="agent-steer">
+                <input
+                  value={steerText}
+                  placeholder="补充当前这一回合"
+                  aria-label="补充当前这一回合"
+                  disabled={!state.codexTurnId || steering}
+                  onChange={event => setSteerText(event.target.value)}
+                />
+                <button
+                  type="button"
+                  className="outline"
+                  disabled={!state.codexTurnId || steering || !steerText.trim()}
+                  onClick={() => {
+                    const extra = steerText.trim()
+                    if (!extra) return
+                    setSteering(true)
+                    void state.steer(extra).then(() => setSteerText('')).catch(() => undefined).finally(() => setSteering(false))
+                  }}
+                >{steering ? '发送中…' : '补充'}</button>
+              </div>
+            )}
+
             <div className="composer-foot">
               {onCommission && (
                 <button
@@ -800,7 +848,19 @@ export function AgentPanel({
                   <Paperclip size={16} />
                 </button>
               )}
-              {state.catalog?.profiles.length ? (
+              {state.engine === 'codex' && state.codexReady && (
+                <button type="button" className="quiet model-link" disabled={state.sending} onClick={() => void state.startApiSession()}>
+                  改用原来的模型服务
+                </button>
+              )}
+              {state.engine === 'api' && state.codexReady && (
+                <button type="button" className="quiet model-link" disabled={state.sending || state.compacting} onClick={() => void state.startCodexSession()}>
+                  改用 Codex
+                </button>
+              )}
+              {state.engine === 'codex' ? (
+                <span className="current-effort">{state.codexSelection?.model || 'Codex'}</span>
+              ) : state.catalog?.profiles.length ? (
                 <button
                   type="button"
                   className="quiet model-link select-session-model"

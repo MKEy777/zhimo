@@ -8,7 +8,7 @@ type DraftWrite = { values: CommissionDraft; revision: number; operationId: stri
 type PendingDraft = { values: CommissionDraft; revision: number; write?: DraftWrite }
 
 export function draftOf(task: Commission): CommissionDraft {
-  return { title: task.title, question: task.question, mode: task.mode ?? 'light', selection: task.selection }
+  return { title: task.title, question: task.question, mode: task.mode ?? 'light', selection: task.selection, codex: task.codex }
 }
 
 function normalized(draft: CommissionDraft): CommissionDraft {
@@ -16,6 +16,7 @@ function normalized(draft: CommissionDraft): CommissionDraft {
 }
 
 const same = (left: CommissionDraft, right: CommissionDraft) => left.title === right.title && left.question === right.question &&
+  left.codex?.model === right.codex?.model && left.codex?.effort === right.codex?.effort &&
   left.mode === right.mode && left.selection?.profileId === right.selection?.profileId && left.selection?.thinking === right.selection?.thinking
 
 export function matchesDraft(task: Commission, values: CommissionDraft) {

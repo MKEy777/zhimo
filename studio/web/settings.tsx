@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bot, Check, Moon, ScanText, Settings, Sparkles, Sun, Type } from 'lucide-react'
+import { Bot, Check, Moon, ScanText, Settings, Sparkles, SquareTerminal, Sun, Type } from 'lucide-react'
 import { defaultAgentPreferences, type AgentPreferences, type ModelCatalog, type ModelConfig, type ModelInfo, type OcrConfig, type OcrInfo } from '../shared/types'
 import { api, change, configured, messageOf } from './api'
 import { Dialog, Trouble } from './ui'
 import { ModelProfiles } from './model-profiles'
+import { CodexSettings } from './codex-settings'
 
 export interface Preferences { size: number; theme: 'paper' | 'white' | 'night' }
 
@@ -59,6 +60,7 @@ export function ReadingControls({ prefs, onPrefs }: ReadingProps) {
 
 const sections = [
   { id: 'model', title: '模型服务', Icon: Sparkles },
+  { id: 'codex', title: 'Codex', Icon: SquareTerminal },
   { id: 'ocr', title: 'OCR 识别', Icon: ScanText },
   { id: 'agent', title: 'Agent', Icon: Bot },
   { id: 'reading', title: '阅读与外观', Icon: Type },
@@ -72,6 +74,7 @@ export function SettingsDialog({ prefs, onPrefs, main, models, ocr, agent, onClo
   const selected = useRef(section)
   selected.current = section
   const states = {
+    codex: '本机登录与试读',
     model: models.value?.profiles.find(profile => profile.id === models.value?.defaultId)?.name || '未配置',
     ocr: ocr.value?.mode === 'custom' ? ocr.value.custom.model : ocr.value?.mode === 'shared' ? '复用模型服务' : '已关闭',
     agent: '回答与上下文',
@@ -98,6 +101,7 @@ export function SettingsDialog({ prefs, onPrefs, main, models, ocr, agent, onClo
         {models.value ? <ModelProfiles catalog={models.value} save={models.save} {...actions('model')}
           onSaved={() => { main.retry(); actions('model').onSaved() }} /> : <Loading {...models} />}
       </div>
+      {section === 'codex' && <div className="settings-content"><CodexSettings onNavigate={onClose} /></div>}
       <div className="settings-content" hidden={section !== 'ocr'}>
         {ocr.value ? <OcrForm main={main} models={models} ocr={ocr} {...actions('ocr')} /> : <Loading {...ocr} />}
       </div>

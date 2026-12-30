@@ -195,6 +195,7 @@ export interface Thread {
   compaction?: Compaction
   selection?: ModelSelection
   contextUsage?: ContextUsage
+  engine?: 'api' | 'codex'
 }
 export interface ContextUsage {
   tokens: number

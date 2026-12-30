@@ -17,9 +17,9 @@ const required = {
     '程序/runtime/node.exe', '程序/dist/index.html', '程序/build/server/main.js'],
   qmd: [...common, 'entry.mjs', 'sqlite.mjs', 'llama-offline.mjs', 'manifest.json', 'README.md'],
 }
-const sourceDirectories = /^(?:(?:web|shared|server|tests|skills|launcher)(?:\/.*)?|public|tools(?:\/(?:library|release)(?:\/.*)?)?|extensions(?:\/qmd(?:\/.*)?)?|docs(?:\/(?:licenses|release)(?:\/.*)?)?)$/
+const sourceDirectories = /^(?:(?:web|shared|server|tests|skills|launcher)(?:\/.*)?|public|tools(?:\/(?:codex|library|release)(?:\/.*)?)?|extensions(?:\/qmd(?:\/.*)?)?|docs(?:\/(?:licenses|release)(?:\/.*)?)?)$/
 const privateNames = /(?:^|\/)(?:\.(?:local|runtime|git|env(?:\.[^/]*)?|aws|ssh|npmrc|gitleaks(?:\.toml|ignore))|资料|credentials\.(?:json|ini|txt)|secrets\.(?:json|ini|txt)|auth\.json|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|config\.local\.[^/]+|thumbs\.db|desktop\.ini)(?:\/|$)/i
-const privateExtensions = /\.(?:sqlite[\w.-]*|db(?:-(?:wal|shm|journal))?|bak|zmbackup|pem|p12|pfx|ppk|key|log|gguf|epub|mobi|pdf|docx?|xlsx?)$/i
+const privateExtensions = /\.(?:sqlite[\w.-]*|db(?:-(?:wal|shm|journal))?|bak|zmbak|zmbackup|pem|p12|pfx|ppk|key|log|gguf|epub|mobi|pdf|docx?|xlsx?)$/i
 const licenseFile = /^(?:[\w@.+-]+\/)*(?:[\w@.+-]+\.(?:txt|json|md)|(?:[\w.-]+-)?(?:unlicense|licen[cs]e|copying|copyright|notice|third[-_ ]party[-_ ]notices?)(?:[_.-][\w.+-]+)?)$/i
 const vendorName = /^(?:node_modules\/(?:@[\w.-]+\/)?[\w.-]+\/)+[^\\]+$/
 const vendorDir = /^(?:node_modules\/(?:@[\w.-]+\/)?[\w.-]+\/)*(?:node_modules(?:\/@[\w.-]+)?|node_modules\/(?:@[\w.-]+\/)?[\w.-]+(?:\/[^\\]+)?)$/

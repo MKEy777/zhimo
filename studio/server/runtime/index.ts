@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import type { CompositionContext } from '../../shared/commission.js'
 import type { ResearchActivity, ResearchCoverage } from '../../shared/research.js'
 import { AgentProblem } from '../agent/problem.js'
-import { generate, profileOf } from '../commission/model.js'
+import { codexProfile, generate, profileOf } from '../commission/model.js'
+import { codexCompletion } from './codex.js'
 import { conflict, digest } from '../commission/store.js'
 import { InvalidReply } from '../composition/schema.js'
 import { UnitExhausted, type ResearchRun, type RuntimeOptions, type UnitSpec } from '../research/contract.js'
@@ -58,7 +59,7 @@ export function createResearchRun(options: RuntimeOptions): ResearchRun {
   const inFlight = new Map<string, { fingerprint: string; promise: Promise<unknown> }>()
 
   function selected() {
-    const model = profileOf(settings, job.selection)
+    const model = job.codex ? { ...codexProfile(job), value: undefined } : profileOf(settings, job.selection)
     if (job.work.taskId !== work || model.hash !== job.work.profile) {
       conflict('本次委托的模型配置已变更，请恢复原配置或重新委托。')
     }
@@ -160,7 +161,8 @@ export function createResearchRun(options: RuntimeOptions): ResearchRun {
         const guide = method + adjustment(record.invalid)
         const maxTokens = model.maxTokens
         const wireLimit = Math.floor((model.contextWindow - maxTokens) * 0.8)
-        const maxInputChars = Math.max(1, Math.min(ctx.maxInputChars > 0 ? ctx.maxInputChars : 24_000, wireLimit - 512) - guide.length - 128)
+        const overhead = options.codex ? options.codex.instructions.length + 256 : 128
+        const maxInputChars = Math.max(1, Math.min(ctx.maxInputChars > 0 ? ctx.maxInputChars : 24_000, wireLimit - 512) - guide.length - overhead)
         let rounds = Math.min(toolRounds, record.task.stage === 'outline' ? 1 :
           job.mode === 'deep' ? deepToolRoundLimit : toolRoundLimit)
         let completing: Promise<string> | undefined
@@ -174,6 +176,14 @@ export function createResearchRun(options: RuntimeOptions): ResearchRun {
               const priorTurns = replay.turns(call)
               if (priorTurns === undefined) admission.check()
               if (system.length + prompt.length > maxInputChars) throw new AgentProblem(422, '本次成书输入超出模型上下文预算。')
+              if (job.codex) {
+                const turns = priorTurns ?? rounds
+                rounds = 0
+                return codexCompletion(options, record, admission, {
+                  call, turns, replay, system: guide + '\n' + system, prompt, tools,
+                })
+              }
+              if (!value) conflict('请核对本次委托的模型。')
               const connection = await settings.active(signal, value)
               const checkProfile = () => { current(record); selected() }
               checkProfile()

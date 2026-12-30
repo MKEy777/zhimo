@@ -5,7 +5,9 @@ import type { AgentPreferences, ModelCatalog, ModelInfo, OcrInfo, ReadingPositio
 import type { Commission } from '../shared/commission'
 import { api, configured, messageOf } from './api'
 import { CommissionDialog, readerHref, type CommissionScreen } from './commission'
-import { useCommissions } from './commission-api'
+import { CommissionContext, useCommissions } from './commission-api'
+import { ShelfResearch } from './commission-summary'
+import { ShelfAgent, type ShelfInput } from './shelf-agent'
 import { allowBookDrop, filesFromDrop, type CommissionSeed } from './commission-files'
 import { GroupManager } from './group-manager'
 import { QuickModelDialog } from './quick-model'
@@ -53,15 +55,17 @@ function Shelf({ groups, loading, error, retry, settings, onAgent, onAbout, loca
   offline: boolean
   groups: LightGroup[]; loading: boolean; error: string; retry: () => void;
   settings: SettingsProps; onAgent: () => void; onAbout: () => void; local: boolean
-  commission?: { count: number; start: (seed?: CommissionSeed) => void; tasks: () => void; manage: () => void }
+  commission?: { shelfCodex: boolean; library: ReturnType<typeof useCommissions>; count: number; start: (seed?: CommissionSeed) => void; tasks: () => void; manage: () => void }
 }) {
   const [settingsOpen, setSettingsOpen] = useState<'quick' | 'advanced'>()
+  const shelfInput = useRef<ShelfInput>(null)
   const [backup, setBackup] = useState(false)
   const model = settings.main.value
   useEffect(() => { document.title = '知墨 · 书架' }, [])
   return <div className="shelf-screen" onDragOver={commission ? allowBookDrop : undefined} onDrop={commission ? event => {
     const files = filesFromDrop(event)
-    if (files.length) commission.start({ files })
+    if (!files.length) return
+    if (!shelfInput.current?.acceptDrop(files)) commission.start({ files })
   } : undefined}>
     <header className="topbar shelf-topbar"><div className="shelf-wrap topbar-inner"><Brand />
       <div className="shelf-topbar-actions">
@@ -76,9 +80,9 @@ function Shelf({ groups, loading, error, retry, settings, onAgent, onAbout, loca
         <button className="outline" onClick={commission.tasks}>编书委托{commission.count > 0 && ` · ${commission.count}`}</button>
         <button className="quiet" onClick={commission.manage}>管理书组</button>
         {offline && <button className="quiet" onClick={() => setBackup(true)}>数据与备份</button>}
-        <p className="subtle">可直接拖入原著。</p>
       </div>}
       {error && <Trouble retry={retry}>{error}</Trouble>}
+      {commission && <ShelfResearch />}
       <div className="bookshelf">{groups.map(group => {
         const progress = Math.round(group.progress?.percent ?? 0)
         const started = Boolean(group.progress)
@@ -100,10 +104,11 @@ function Shelf({ groups, loading, error, retry, settings, onAgent, onAbout, loca
       })}</div>
       {!loading && !error && groups.length === 0 && <p className="dialog-empty">书架上暂无读本。</p>}
     </main>
-    {(groups.length > 0 || commission) && <div className="shelf-agent-wrap"><div className="shelf-wrap"><aside className="shelf-agent">
+    {commission ? <ShelfAgent ref={shelfInput} settings={settings} library={commission.library} tasks={commission.tasks} shelfCodex={commission.shelfCodex}
+      onAdvanced={() => setSettingsOpen('advanced')} onAgent={groups.length ? onAgent : undefined} />
+      : groups.length > 0 && <div className="shelf-agent-wrap"><div className="shelf-wrap"><aside className="shelf-agent">
       <span className="agent-symbol"><Sparkles size={20} /></span><div><h2>精读 Agent</h2><p>{configured(model) ? '可以讨论读本，也可以委托编书。' : '配置主模型后，可以就读本提问或改写选段。'}</p></div>
       {!configured(model) && <button className="quiet shelf-config" onClick={() => setSettingsOpen('quick')}>配置主模型</button>}
-      {commission && <button className="quiet" onClick={() => commission.start()}>委托编书</button>}
       {groups.length > 0 && <button className="quiet shelf-agent-open" onClick={onAgent}>{configured(model) ? '打开对话' : '打开 Agent'}<ArrowRight size={17} /></button>}
     </aside></div></div>}
     {settingsOpen === 'advanced' && <SettingsDialog {...settings} onClose={() => setSettingsOpen(undefined)} />}
@@ -122,6 +127,7 @@ function App() {
   const [retry, setRetry] = useState(0)
   const [local, setLocal] = useState(false)
   const [hasCommission, setHasCommission] = useState(false)
+  const [shelfCodex, setShelfCodex] = useState(false)
   const [offline, setOffline] = useState(false)
   const [commissionScreen, setCommissionScreen] = useState<CommissionScreen>()
   const [manage, setManage] = useState(false)
@@ -176,10 +182,11 @@ function App() {
     api<LightGroup[]>('/api/groups', options).then(setGroups)
       .catch(error => { if (!controller.signal.aborted) setLibraryError(messageOf(error)) })
       .finally(() => { if (!controller.signal.aborted) setLibraryLoading(false) })
-    api<{ app: string; commissions?: boolean; offlineReading?: boolean }>('/api/health', options).then(health => {
+    api<{ app: string; commissions?: boolean; offlineReading?: boolean; shelfCodex?: boolean }>('/api/health', options).then(health => {
       setLocal(health.app === 'zhimo-studio')
       setOffline(health.offlineReading === true)
       setHasCommission(health.commissions === true)
+      setShelfCodex(health.shelfCodex === true)
     }).catch(() => undefined)
     return () => controller.abort()
   }, [retry])
@@ -202,6 +209,8 @@ function App() {
   const startCommission = (seed?: CommissionSeed) => setCommissionScreen({ kind: 'new', seed })
   const showTasks = () => setCommissionScreen({ kind: 'list' })
   const commission = hasCommission ? {
+    shelfCodex,
+    library: commissioned,
     count: commissioned.items.filter(item => !['published', 'cancelled'].includes(item.status)).length,
     start: startCommission, tasks: showTasks, manage: () => setManage(true),
   } : undefined
@@ -214,7 +223,8 @@ function App() {
     else window.history.replaceState(window.history.state, '', url)
     setView(next ?? null)
   }
-  return <>
+  return <CommissionContext.Provider value={{ items: commissioned.items, upsert: commissioned.upsert,
+    open: (id, confirmCancel) => setCommissionScreen({ kind: 'task', id, confirmCancel }) }}>
     {!route ? <Shelf groups={groups} settings={settings} loading={libraryLoading} error={libraryError} offline={offline}
       retry={() => setRetry(value => value + 1)} local={local} onAgent={openAgent} onAbout={() => setAbout(true)} commission={commission} />
       : <Suspense fallback={<p className="loading-body" role="status">正在打开读本…</p>}>
@@ -242,7 +252,7 @@ function App() {
     {view === 'diagnostics' && <Suspense fallback={<p className="loading-body" role="status">正在打开诊断…</p>}>
       <DiagnosticsDialog onClose={() => updateView()} />
     </Suspense>}
-  </>
+  </CommissionContext.Provider>
 }
 
 createRoot(document.getElementById('root')!).render(<App />)

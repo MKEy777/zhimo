@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { Material } from '../../shared/commission.js'
+import type { Commission, Material } from '../../shared/commission.js'
 import type { ResearchMode } from '../../shared/research.js'
 import type { ModelSelection, ReadingBundle } from '../../shared/types.js'
 import { AgentProblem } from '../agent/problem.js'
@@ -10,7 +10,7 @@ import { digest, type Store } from './store.js'
 
 /** Fork the original files and inspected text, never the previous writer's chapters or chat. */
 export async function reuseOriginals(store: Store, directory: string, bundle: ReadingBundle,
-  title: string, question: string, mode: ResearchMode, operationId?: string, selection?: ModelSelection) {
+  title: string, question: string, mode: ResearchMode, operationId?: string, selection?: ModelSelection, codex?: Commission['codex']) {
   const { group, sources } = bundle
   if (!sources.length) throw new AgentProblem(422, '书组没有可用原稿。')
   const prior = store.db.prepare('SELECT 1 FROM publication WHERE job=?').get(group.id) ? store.get(group.id) : undefined
@@ -46,7 +46,7 @@ export async function reuseOriginals(store: Store, directory: string, bundle: Re
     const outcome = store.transaction(() => {
       const previous = store.created(operationId)
       if (previous) return previous
-      const job = store.create(title, question, mode, id, originals.map(item => item.material), selection)
+      const job = store.create(title, question, mode, id, originals.map(item => item.material), selection, codex)
       const insert = store.db.prepare('INSERT INTO manuscript(job,id,hash,blocks) VALUES(?,?,?,?)')
       for (const item of originals) insert.run(id, item.material.id, item.hash, item.blocks)
       store.recordCreation(job.id, operationId)

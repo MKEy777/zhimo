@@ -9,6 +9,7 @@ export function allowedSource(name) {
   return /^(?:\.gitignore|LICENSE|README\.md|SECURITY\.md|PRIVACY\.md|CONTRIBUTING\.md|CHANGELOG\.md|index\.html|launch\.ps1|package(?:-lock)?\.json|tsconfig(?:\.server)?\.json|vite\.config\.ts)$/.test(name) ||
     /^(?:web|shared|server|tests)\/.+\.(?:tsx?|css)$/.test(name) ||
     /^skills\/.+\.md$/.test(name) ||
+    /^tools\/codex\/[\w.-]+\.(?:mjs|ts)$/.test(name) ||
     /^tools\/(?:library|release)\/.+\.(?:mjs|py|json|txt|md|ps1)$/.test(name) ||
     /^launcher\/.+\.(?:cs|manifest|xml)$/.test(name) ||
     /^extensions\/qmd\/.+\.(?:mjs|js|json|md|txt)$/.test(name) ||
@@ -35,7 +36,7 @@ export async function exportSource(root, destination, version, worktree) {
   mkdirSync(destination,{recursive:true})
   for (const name of names.sort()) {
     if (!allowedSource(name)) {
-      if (/^docs\/(?:P[456]-|examples\/|P7-验收)/.test(name)) continue
+      if (/^docs\/(?:P[456]-|examples\/|P7-验收|P8(?:\.\d+)?-)/.test(name)) continue
       throw Error('Review source allowlist: ' + name)
     }
     const file = join(root, name)

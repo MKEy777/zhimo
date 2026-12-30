@@ -5,7 +5,7 @@ import { join, dirname } from 'node:path'
 // Direct server imports only. Vite bundles browser packages separately.
 const roots = [
   '@earendil-works/pi-agent-core', '@earendil-works/pi-ai', '@earendil-works/pi-coding-agent',
-  '@earendil-works/pi-schema', '@fastify/static', '@napi-rs/canvas', 'chardet', 'fastify',
+  '@earendil-works/pi-schema', '@fastify/static', '@modelcontextprotocol/server', '@napi-rs/canvas', 'chardet', 'fastify',
   'foliate-js', 'jsdom', 'jsonrepair', 'katex', 'mermaid', 'opencc-js', 'parse5', 'pdf-lib',
   'pdfjs-dist', 'prosemirror-transform', 'remark', 'remark-gfm', 'yauzl', 'zod',
 ]

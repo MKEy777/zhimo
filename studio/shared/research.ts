@@ -41,6 +41,7 @@ export interface ResearchActivity {
 
 /** Counts refer to UTF-16 characters in distinct source ranges, excluding overlaps. */
 export interface BookCoverage {
+  sources?: { sourceId: string; title: string; auxiliary: boolean; read: number; reread: number; total: number; excluded: number }[]
   bookId: string
   title: string
   scope: 'full' | 'excerpt' | 'unknown'

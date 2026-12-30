@@ -179,5 +179,6 @@ export function registerReader(app: FastifyInstance, db: DatabaseSync, bundles: 
       return changed
     })
   }
-  return Object.assign(getBundle, { install, remove, size: () => library.size, preview })
+  const listGroups = () => Array.from(library.values(), ({ group }) => ({ id: group.id, title: group.title }))
+  return Object.assign(getBundle, { install, remove, size: () => library.size, listGroups, preview })
 }

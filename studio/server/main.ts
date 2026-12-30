@@ -14,7 +14,7 @@ import { annotationCounts, deleteAnnotations, hasAnnotations, noteSearchRows, re
 import { registerSearch } from './search/index.js'
 import { registerBackup } from './backup/index.js'
 import { getOrCreateLibraryRootId, resolveBootstrap } from './backup/bootstrap.js'
-import { runMigrations, WORKBENCH_MIGRATION, READING_PREFERENCES_MIGRATION } from './backup/migrate.js'
+import { runMigrations, WORKBENCH_MIGRATION, READING_PREFERENCES_MIGRATION, CODEX_PROJECT_MIGRATION } from './backup/migrate.js'
 import { appVersion, diagnostics, registerSystem } from './system/index.js'
 import { PORT_CONFLICT_EXIT, startupFailure, startupReporter } from './system/startup.js'
 import { registerReadingPreferences } from './system/reading-preferences.js'
@@ -47,7 +47,7 @@ async function start() {
     mkdirSync(dataDir, { recursive: true })
     const db = new DatabaseSync(join(dataDir, 'studio.sqlite3'))
     app.addHook('onClose', async () => db.close())
-    runMigrations(db, [WORKBENCH_MIGRATION, READING_PREFERENCES_MIGRATION])
+    runMigrations(db, [WORKBENCH_MIGRATION, READING_PREFERENCES_MIGRATION, CODEX_PROJECT_MIGRATION])
     db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;')
     const store = new Store(db)
     const bundles = store.shelf([...await loadLegacy(dataDir), sampleBundle()])
@@ -78,7 +78,8 @@ async function start() {
         if (!['GET', 'HEAD'].includes(req.method) && !req.url.startsWith('/api/backups') && req.url !== '/api/quit' &&
             !/^\/api\/groups\/[^/]+\/(search|annotations\/export)(\?|$)/.test(req.url)) {
           if (closing) return res.code(409).send({error:'知墨正在退出，请重新打开后再操作。'})
-          mutations.set(req, /^\/api\/groups\/[^/]+\/(agent|threads\/[^/]+\/compact)(\?|$)/.test(req.url))
+          mutations.set(req, /^\/api\/groups\/[^/]+\/(agent|threads\/[^/]+\/compact)(\?|$)/.test(req.url)
+            || /^\/api\/agent\/codex\/(trial([/?]|$)|project\/[^/]+\/sessions\/[^/]+\/send(\?|$))/.test(req.url))
           req.raw.once('aborted', () => mutations.delete(req))
           res.raw.once('close', () => mutations.delete(req))
         }
@@ -98,7 +99,7 @@ async function start() {
     app.get('/api/health', async () => {
       const jobs = activeJob.all()
       const maintenance = backup.isMaintenance()
-      return {app:'zhimo-studio', version:1, groups:getBundle.size(), commissions:true,
+      return {app:'zhimo-studio', version:1, groups:getBundle.size(), commissions:true, shelfCodex:true,
         offlineReading:true, appVersion, instanceId, bootId, busy:busy() || maintenance,
         maintenance, writing:writing(), agent:activeThreads.size > 0 || [...mutations.values()].some(Boolean),
         research:jobs.some(j => j.stage !== 'inspect' && j.stage !== 'ocr'),
@@ -130,7 +131,7 @@ async function start() {
       })
     const workbench = registerWorkbench(app, db, getBundle)
     registerReportGraph(app, getBundle)
-    await registerAgent(app, { db, dataDir, getBundle, activeThreads, workbench, preview: getBundle.preview })
+    await registerAgent(app, { db, dataDir, getBundle, listGroups: getBundle.listGroups, activeThreads, workbench, preview: getBundle.preview })
     registerAnnotations(app, db, getBundle)
     const search = registerSearch(app, getBundle, id => noteSearchRows(db, id), { indexDir: join(dataDir, 'search-index') })
     await app.register(registerCommissions, { store, directory: dataDir, reader: getBundle,

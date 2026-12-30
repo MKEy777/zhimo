@@ -5,6 +5,7 @@ import type { Settings } from '../commission/model.js'
 import type { Job, Store } from '../commission/store.js'
 
 export interface RuntimeOptions {
+  codex?: import('../commission/codex.js').CodexWork
   store: Store
   job: Job
   settings: Settings

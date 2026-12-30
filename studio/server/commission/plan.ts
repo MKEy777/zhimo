@@ -96,3 +96,21 @@ export function estimateMinutes(job: Job, outline: Outline): [number, number] {
     : Math.ceil(books / 2) + sections * 3
   return [Math.max(1, Math.ceil(steps / 6)), Math.ceil(steps * 1.25)]
 }
+
+// A planning range, not a quota. Include per-turn rules, source windows,
+// evidence, chapter reviews and up to two targeted repairs per section.
+export function updateEstimates(job: Job, outline: Outline) {
+  job.estimatedMinutes = estimateMinutes(job, outline)
+  const materials = job.materials.filter(includeBook)
+  const books = outline.books.length
+  const volume = materials.reduce((sum, item) => sum + item.characters, 0)
+  const windows = materials.reduce((sum, item) => sum + Math.max(1, Math.ceil(item.characters / 5000)), 0)
+  const deep = job.mode === 'deep'
+  const sections = deep ? Math.max(outline.sections.length, Math.ceil(windows / 2)) + 2 : outline.sections.length
+  const source = deep ? volume : Math.min(volume, books * 12000)
+  const calls = deep ? windows + Math.ceil(windows / 2) + books * 3 + sections * 3 : books + sections * 2
+  const lower = source * 0.5 + calls * 1500
+  const upper = source * 2 + (calls + sections * 2 + (deep ? windows : books)) * 10000
+  job.estimatedTokens = [Math.ceil(lower / 1000) * 1000, Math.ceil(upper / 1000) * 1000]
+  job.tokenEstimateBasis = { sourceCharacters: source, sections, calls, usageBeforeResearch: job.usage }
+}

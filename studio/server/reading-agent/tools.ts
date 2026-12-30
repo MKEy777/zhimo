@@ -63,7 +63,7 @@ function scrub(text: string, key: string): string {
   return key ? text.replaceAll(key, '〔凭据已隐藏〕') : text
 }
 
-function readGroupTaskStatus(db: DatabaseSync, groupId: string) {
+export function readGroupTaskStatus(db: DatabaseSync, groupId: string) {
   if (!hasSqlTable(db, 'commission')) {
     return { hasTask: false, groupId, detail: '当前书组没有进行中的编书任务。' }
   }

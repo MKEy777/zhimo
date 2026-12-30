@@ -11,6 +11,13 @@ import { conflict, digest, type Job } from './store.js'
 
 export type Settings = ReturnType<typeof modelSettings>
 
+// Conservative input and output budgets for the Studio research prompts.
+export function codexProfile(job: Job) {
+  if (!job.codex || !job.work.workspace) conflict('请重新关联本次委托的知墨项目。')
+  const hash = digest(['codex', job.work.workspace, job.codex.model, job.codex.effort])
+  return { hash, model: { contextWindow: 48000, maxTokens: 4096 } }
+}
+
 export function profileOf(settings: Settings, chosen?: ModelSelection) {
   const { profile, value } = settings.selection(chosen)
   return { value, model: profile, hash: digest([profile.baseUrl, profile.model, value, profile.levels[value.thinking]]),
@@ -28,7 +35,7 @@ export function plannedProfile(settings: Settings, job: Job) {
 }
 
 export function planModel(settings: Settings, job: Job) {
-  if (job.status !== 'needs_confirmation') return
+  if (job.status !== 'needs_confirmation' || job.codex) return
   try {
     const { model, value } = plannedProfile(settings, job)
     return { name: model.model, origin: serviceOrigin(model.baseUrl), thinking: value.thinking }

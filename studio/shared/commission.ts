@@ -1,6 +1,7 @@
 import type { Book, ModelSelection, ReadingBundle, SourceDocument } from './types.js'
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
 import type { ResearchMode, SkillInfo } from './research.js'
+import type { AgentSelection } from './agent-provider.js'
 
 export function manuscriptLimitMiB(format: string) {
   return format === 'pdf' ? 512 : format === 'epub' ? 256 : 32
@@ -64,6 +65,7 @@ export interface Outline {
 export type CommissionStage = 'inspect' | 'ocr' | 'outline' | 'evidence' | 'write' | 'link' | 'verify' | 'publish'
 export type CommissionStatus = 'draft' | 'preparing' | 'needs_material' | 'needs_confirmation' | 'running' | 'paused' | 'needs_review' | 'published' | 'cancelled'
 export interface CommissionDraft {
+  codex?: AgentSelection
   title: string
   question: string
   mode: ResearchMode
@@ -79,6 +81,12 @@ export function serviceOrigin(address?: string) {
 }
 
 export interface Commission {
+  codex?: AgentSelection
+  estimatedTokens?: [number, number]
+  tokenEstimateBasis?: { sourceCharacters: number; sections: number; calls: number; usageBeforeResearch: number }
+  usageIncomplete?: boolean
+  failedBooks?: string[]
+  skippedBooks?: string[]
   id: string
   mode?: ResearchMode
   format?: 'report' | 'reader'
@@ -121,6 +129,7 @@ export type CommissionAction =
   | { action: 'revise'; feedback: string; question?: string }
   | { action: 'updatePlan'; outlineVersion: string; outline: Outline }
   | { action: 'confirm'; outlineVersion: string }
+  | { action: 'retryResearchBook' | 'skipResearchBook'; bookId: string }
   | { action: 'pause' | 'resume' | 'cancel' | 'accept' | 'retry' | 'edit' | 'discard' }
 export type MaterialPreview = { start: number; total: number; blocks: SourceBlock[] }
 export interface CompositionContext {

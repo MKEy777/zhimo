@@ -36,7 +36,13 @@ export function change<T>(path: string, method: 'POST' | 'PUT' | 'PATCH', data: 
 }
 
 export async function streamAgent(id: string, input: AgentRequest, signal: AbortSignal, receive: (event: AgentEvent) => void) {
-  const response = await request(`${groupApi(id)}/agent`, {
+  return streamEvents(`${groupApi(id)}/agent`, input, signal, receive)
+}
+
+export async function streamEvents<T extends { type: string; error?: string }>(
+  path: string, input: unknown, signal: AbortSignal, receive: (event: T) => void,
+) {
+  const response = await request(path, {
     method: 'POST', body: JSON.stringify(input), signal, headers: { Accept: 'text/event-stream' },
   })
   if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {
@@ -47,7 +53,7 @@ export async function streamAgent(id: string, input: AgentRequest, signal: Abort
   const dispatch = (frame: string) => {
     const data = frame.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n')
     if (!data) return
-    const event = JSON.parse(data) as AgentEvent
+    const event = JSON.parse(data) as T
     if (event.type === 'error') throw new Error(event.error)
     receive(event)
     if (event.type === 'done') finished = true

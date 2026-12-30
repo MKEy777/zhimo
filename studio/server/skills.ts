@@ -72,7 +72,7 @@ export function pinSkill(db: DatabaseSync, jobId: string, snapshot: SkillSnapsho
     .run(jobId, snapshot.info.version, JSON.stringify(snapshot))
 }
 
-export function skillInstructions(db: DatabaseSync, jobId: string, info: SkillInfo) {
+export function pinnedSkill(db: DatabaseSync, jobId: string, info: SkillInfo) {
   const row = db.prepare('SELECT snapshot FROM commission_skill WHERE job=? AND version=?').get(jobId, info.version)
   let snapshot: SkillSnapshot
   try {
@@ -83,6 +83,11 @@ export function skillInstructions(db: DatabaseSync, jobId: string, info: SkillIn
   } catch {
     throw new AgentProblem(409, '本次委托的研究方法快照缺失或已损坏。请返回材料重新拟定计划。')
   }
+  return snapshot
+}
+
+export function skillInstructions(db: DatabaseSync, jobId: string, info: SkillInfo) {
+  const snapshot = pinnedSkill(db, jobId, info)
   return (role: ResearchRole) => {
     const guide = snapshot.roles[role]
     if (!guide || !snapshot.guides[guide]) throw new AgentProblem(409, '这项研究方法未分配当前角色。')

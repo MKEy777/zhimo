@@ -16,6 +16,7 @@ import { threadHistory } from './history.js'
 import { modelSelection, modelSettings } from './model.js'
 import { agentPreferences, modelPreferences, turnContext } from './preferences.js'
 import { AgentProblem } from './problem.js'
+import { registerCodex } from './provider-routes.js'
 import { measureContext, modelHistory, nativeManager, openNativeSession, recordModel, saveNative } from './session.js'
 
 const id = z.string().min(1).max(256)
@@ -54,14 +55,20 @@ function clientSignal(reply: FastifyReply, shutdown: AbortSignal, timeout: numbe
   return { disconnected: disconnected.signal, signal: AbortSignal.any([disconnected.signal, shutdown, AbortSignal.timeout(timeout)]) }
 }
 
-export const registerAgent: RegisterAgent = async (app, { db, getBundle, dataDir, activeThreads, workbench, preview }) => {
+export const registerAgent: RegisterAgent = async (app, { db, getBundle, listGroups, dataDir, activeThreads, workbench, preview }) => {
+  const active = activeThreads ?? new Set<string>()
   const settings = modelSettings(db)
   const preferences = agentPreferences(db)
   const threads = threadHistory(db)
-  const active = activeThreads ?? new Set<string>()
   const activeRequests = new Set<string>()
   const mapCache = new GroupMapCache()
   const searchEngine = workbench && preview ? createReadingSearchEngine() : undefined
+  registerCodex(app, db, undefined, {
+    dataDir,
+    groupTitle: id => getBundle(id)?.group.title, activeThreads: active,
+    library: searchEngine && { db, dataDir, getBundle, listGroups, workbench, mapCache, searchEngine,
+      lookup: () => preferences.info().lookup },
+  })
   const shutdown = new AbortController()
   app.addHook('preClose', async () => shutdown.abort())
   app.addHook('onClose', async () => searchEngine?.close())

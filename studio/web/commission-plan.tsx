@@ -145,14 +145,22 @@ export function CommissionPlan({ commission, busy, failure, onAction, onCancel }
       <span className="commission-tag">待确认</span></div>
     <p className="subtle">{format.name} · {format.format}</p>
     <dl className="commission-plan-facts">
-      <div><dt>主模型</dt><dd>{planModel ? <bdi>{planModel.name}</bdi> : '计划模型配置待核对'}</dd></div>
-      <div><dt>主模型接口</dt><dd>{planModel?.origin ? <bdi>{planModel.origin}</bdi> : '暂无可显示的地址'}</dd></div>
-      <div><dt>思考级别</dt><dd>{planModel ? thinkingLabels[planModel.thinking] : '未能确认'}</dd></div>
+      <div><dt>主模型</dt><dd>{commission.codex?.model ?? planModel?.name ?? '计划模型配置待核对'}</dd></div>
+      <div><dt>主模型接口</dt><dd>{commission.codex ? '本机 Codex' : planModel?.origin ? <bdi>{planModel.origin}</bdi> : '暂无可显示的地址'}</dd></div>
+      <div><dt>思考级别</dt><dd>{commission.codex ? commission.codex.effort ?? '默认' : planModel ? thinkingLabels[planModel.thinking] : '未能确认'}</dd></div>
       <div><dt>预计时间</dt><dd>{estimatedMinutes ? `${estimatedMinutes[0]}–${estimatedMinutes[1]} 分钟` : '暂未估计'}</dd></div>
+      {commission.estimatedTokens && <div><dt>预计研究用量</dt><dd>{commission.estimatedTokens.map(n => n.toLocaleString()).join('–')} tokens</dd></div>}
+      <div><dt>确认前已用</dt><dd>{commission.usage.toLocaleString()} tokens{commission.usageIncomplete && '（部分未回报）'}</dd></div>
       <div><dt>已处理 OCR 页</dt><dd>{ocrSummary ? `${ocrSummary.processed} 页` : recognized.length ?
         `${recognized.reduce((sum, book) => sum + book.recognized.length, 0)} 页` : '旧委托未记录'}</dd></div>
       <div><dt>OCR 缓存复用</dt><dd>{ocrSummary ? `${ocrSummary.reused} 页` : '旧委托未记录'}</dd></div>
     </dl>
+    {commission.tokenEstimateBasis && <details className="commission-material-details">
+      <summary>用量估算依据</summary>
+      <p>预计取用 {commission.tokenEstimateBasis.sourceCharacters.toLocaleString()} 个原文字符，
+        编排 {commission.tokenEstimateBasis.sections} 节，常规流程约 {commission.tokenEstimateBasis.calls} 次请求。
+        工具补查、修订和重试会影响实际用量。</p>
+    </details>}
     {recognized.length > 0 && <details className="commission-material-details">
       <summary>查看已处理的 OCR 页</summary>
       <ul>{recognized.map(book => <li key={book.id}>{book.title} · 第 {book.recognized.join('、')} 页</li>)}</ul>

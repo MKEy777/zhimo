@@ -8,12 +8,13 @@ import { validateReferences } from '../library/index.js'
 import { ocrBlocks, renderPage } from '../ingest/index.js'
 import * as writer from '../composition/index.js'
 import { produceReport } from '../composition/report.js'
-import { createResearchRun, hasPending } from '../runtime/index.js'
+import { createResearchRun, getCoverage, hasPending } from '../runtime/index.js'
 import { skillInstructions } from '../skills.js'
 import { bookQuestions, proposeDeep, readBooks } from '../research/index.js'
 import { bookPath, inspect, updateInspection } from './materials.js'
-import { generate, ocrIdentity, profileOf, transcribe, type Settings } from './model.js'
-import { estimateMinutes, refineProposal, validatePlan } from './plan.js'
+import { codexProfile, generate, ocrIdentity, profileOf, transcribe, type Settings } from './model.js'
+import { codexWork, type ResearchHost } from './codex.js'
+import { updateEstimates, refineProposal, validatePlan } from './plan.js'
 import { conflict, includeBook, type Job, type Store } from './store.js'
 import { EvidenceIndex } from './search.js'
 
@@ -127,7 +128,7 @@ export class Runner {
   private closing = false
 
   constructor(private store: Store, private settings: Settings, private directory: string,
-    private reader: ReturnType<typeof registerReader>, private notify: () => void) {}
+    private reader: ReturnType<typeof registerReader>, private notify: () => void, private codexHost?: ResearchHost) {}
 
   recover() {
     for (const job of this.store.list()) {
@@ -150,7 +151,8 @@ export class Runner {
     }
     for (const job of this.store.list().filter(isActive)) {
       if (job.work.pending || Object.keys(job.work.researchPending ?? {}).length || hasPending(this.store, job)) {
-        halt(job, '上次请求已发出，但结果尚未确认。请决定是否重试。')
+        if (job.codex && hasPending(this.store, job)) job.usageIncomplete = true
+        halt(job, '上次请求已发出，但结果尚未确认。重试可能重复消耗额度。')
         this.store.save(job)
       }
     }
@@ -214,8 +216,11 @@ export class Runner {
           delete latest.work.researchPending
           latest.work.retrying = true
           latest.detail = '正在重新整理本步结果…'
-        } else halt(latest, hasPending(this.store, latest)
-          ? '已发出的请求结果尚未确认，继续时将重试该步。' : problemText(error))
+        } else if (hasPending(this.store, latest)) {
+          const cause = latest.codex && error instanceof AgentProblem
+            ? error.message : '请求结果尚未确认。'
+          halt(latest, cause + '继续将重试该步，可能重复消耗额度。')
+        } else halt(latest, problemText(error))
       }
       this.store.save(latest)
     }
@@ -263,7 +268,7 @@ export class Runner {
   }
 
   private context(job: Job, signal: AbortSignal): CompositionContext {
-    const { value, model, hash } = profileOf(this.settings, job.selection)
+    const { value, model, hash } = job.codex ? { ...codexProfile(job), value: undefined } : profileOf(this.settings, job.selection)
     if (hash !== job.work.profile) conflict('本次委托的模型配置已更改，请恢复原配置或重新委托。')
     const materials = job.materials.filter(includeBook)
     const sources = materials.map(book => this.store.source(job, book))
@@ -279,7 +284,7 @@ export class Runner {
         return index.search(query, limit, signal)
       },
       complete: async (system, prompt, researchBookId, tools) => {
-        if (job.skill) conflict('请从当前研究任务调用模型。')
+        if (job.skill || !value) conflict('请从当前研究任务调用模型。')
         const active = await this.settings.active(signal, value)
         if (profileOf(this.settings, value).hash !== hash) conflict('模型配置已变更。')
         if (researchBookId) {
@@ -309,9 +314,12 @@ export class Runner {
   private async research(job: Job, signal: AbortSignal) {
     const { work, skill } = job
     if (!skill || skill.mode !== job.mode) conflict('研究方法与当前委托不一致。')
+    if (job.codex && this.store.fingerprint(job) !== work.sourceFingerprint) conflict('书稿或识别结果发生变化，请返回材料重新拟纲。')
     const ctx = this.context(job, signal)
+    if (job.codex && !this.codexHost) conflict('当前环境未连接 Codex。')
+    const codex = job.codex ? await codexWork(this.store.db, job, this.codexHost!) : undefined
     const run = createResearchRun({
-      ctx, job, signal, store: this.store, directory: this.directory, settings: this.settings,
+      ctx, job, signal, store: this.store, directory: this.directory, settings: this.settings, codex,
       notify: this.notify, instructions: skillInstructions(this.store.db, job.id, skill),
     })
     if (job.status === 'preparing') {
@@ -338,15 +346,28 @@ export class Runner {
       job.outlineVersion = randomUUID()
       job.status = 'needs_confirmation'
       job.detail = '请确认研究主题和要点。开始后可关闭窗口，研究会在后台继续。'
-      job.estimatedMinutes = estimateMinutes(job, outline)
+      updateEstimates(job, outline)
       delete work.feedback
       this.store.record(job, { stage: 'outline', outlineVersion: job.outlineVersion }, outline)
       return
     }
     const { outline } = job
     if (!outline || !job.outlineVersion || job.status !== 'running') conflict('研究计划尚未确认。')
-    const { bundle, coverage } = skill.mode === 'deep'
-      ? await import('../editor/index.js').then(async editor => editor.compileReader(run, outline, await readBooks(run, outline)))
+    const previous = job.skippedBooks?.length ? getCoverage(this.store, job).books : []
+    const reading = skill.mode === 'deep' ? await readBooks(run, outline, job.skippedBooks, previous) : undefined
+    signal.throwIfAborted()
+    if (reading && job.codex) {
+      const ready = new Set(reading.packs.map(pack => pack.book.id))
+      const failed = reading.books.filter(book => !ready.has(book.id) && !job.skippedBooks?.includes(book.id))
+      if (failed.length) {
+        job.failedBooks = failed.map(book => book.id)
+        halt(job, '部分主读书缺少可核实的原文依据。可单独重试，或跳过并保留缺口。')
+        this.store.save(job)
+        return
+      }
+    }
+    const { bundle, coverage } = reading
+      ? await import('../editor/index.js').then(editor => editor.compileReader(run, outline, reading))
       : await produceReport(run, outline)
     signal.throwIfAborted()
     if (bundle.group.id !== job.id || this.reader(job.id)) conflict('读本编号冲突。')
@@ -379,6 +400,7 @@ export class Runner {
     if (job.stage === 'ocr') {
       const next = pendingPages(job)[0]
       if (next) return this.recognize(job, next.book, next.page, signal)
+      if (job.codex) work.sourceFingerprint = this.store.fingerprint(job)
       job.stage = 'outline'
       job.detail = '正在整理书目与问题，拟定研究计划…'
       this.store.save(job)

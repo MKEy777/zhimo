@@ -22,5 +22,6 @@ export interface AgentContext {
   preview?: (groupId: string, candidate: RewriteCandidate) => RewritePreview
   // Each call resolves a group including the latest local rewrites.
   getBundle(groupId: string): ReadingBundle | undefined
+  listGroups?(): { id: string; title: string }[]
 }
 export type RegisterAgent = (app: FastifyInstance, context: AgentContext) => Promise<void>

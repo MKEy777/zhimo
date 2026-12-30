@@ -146,6 +146,7 @@ test('P4 窄屏深度委托、仅一次确认、进度与草稿核验', { timeou
       if (path === '/api/models') return json({ defaultId: model.id, profiles: [model] })
       if (path === '/api/ocr') return json({ mode: 'off' })
       if (path === '/api/agent/preferences') return json(defaultAgentPreferences)
+      if (method === 'GET' && path === '/api/agent/codex/selection') return json({})
       if (path === '/api/skills') return route.fulfill({ status: 503, json: { error: '技能目录暂时不可用。' } })
       if (path === '/api/groups') return json(groups.map(group => ({ ...group, chapters: group.chapters.map(({ id, title }) => ({ id, title })) })))
       if (path === '/api/groups/original/threads') return json(questions.length < 2 ? [] : [{

@@ -13,7 +13,7 @@ export interface BrowserSettingsSnapshot {
   recentGroup?: string
 }
 
-export type BackupEntryKind = 'database' | 'legacy' | 'manuscript' | 'settings'
+export type BackupEntryKind = 'database' | 'legacy' | 'manuscript' | 'settings' | 'memory'
 export type BackupCompression = 'none' | 'gzip'
 
 export interface BackupManifestEntry {

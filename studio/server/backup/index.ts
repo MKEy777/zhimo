@@ -72,6 +72,7 @@ const INCLUDED_CATEGORIES = [
   '阅读进度、本地段落改写与撤销依据',
   '划线、批注、独立笔记、标签、私密状态与回收站',
   '读者可见的会话历史、Agent 偏好与可恢复任务检查点',
+  'Codex 会话、账号指纹和不超过 2000 字的项目偏好',
   '可选的浏览器阅读偏好（字号、主题与最近书组）',
 ]
 
@@ -79,9 +80,10 @@ const EXCLUDED_CATEGORIES = [
   'API 密钥、Windows DPAPI 密文与模型/OCR 连接配置',
   '临时网络回复（research_reply）与鉴权头',
   '可再生的全文检索索引、QMD 索引、运行日志与临时目录',
+  'Codex 登录令牌、原生线程库和整个项目目录',
 ]
 
-const RECONFIGURE_MODEL_NOTICE = '恢复完成后需要重新配置模型服务和 API 密钥；进行中的研究或 OCR 任务将以暂停状态载入，不会自动发起网络请求。'
+const RECONFIGURE_MODEL_NOTICE = '恢复完成后需要重新配置模型服务和 API 密钥；进行中的研究或 OCR 任务将以暂停状态载入，不会自动发起网络请求。恢复后在本机重新登录 Codex；账号不同则历史保留、桌面线程不沿用。'
 
 const createBackupInput = z.object({
   browserSettings: browserSettingsSchema.optional(),

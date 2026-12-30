@@ -13,8 +13,10 @@ import react from '@vitejs/plugin-react'
 import Fastify from 'fastify'
 import { createServer } from 'vite'
 import { registerReader } from '../server/reader.js'
+import { registerReportGraph } from '../server/report-graph.js'
 import { sampleBundle } from '../server/sample.js'
 import { serviceOrigin, type Commission, type CommissionAction, type Material, type MaterialPreview } from '../shared/commission.js'
+import { codexTrialModel } from '../shared/agent-provider.js'
 import { defaultAgentPreferences, type ModelProfile, type OcrConfig, type OcrInfo } from '../shared/types.js'
 
 const studio = fileURLToPath(new URL('../', import.meta.url))
@@ -47,13 +49,15 @@ before(async () => {
 })
 after(async () => { await browser?.close() })
 
-async function fixture({ feature = true, dropStream = false }: { feature?: boolean; dropStream?: boolean } = {}) {
+async function fixture({ feature = true, dropStream = false, codex = false }:
+  { feature?: boolean; dropStream?: boolean; codex?: boolean } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'zhimo-commission-web-'))
   const app = Fastify()
   const db = new DatabaseSync(':memory:')
   const sample = sampleBundle()
   const sampleId = sample.group.id
   const reader = registerReader(app, db, [sample])
+  if (codex) registerReportGraph(app, reader)
   const jobs = new Map<string, Commission>()
   const created = new Map<string, string>()
   const uploaded = new Set<string>()
@@ -84,6 +88,10 @@ async function fixture({ feature = true, dropStream = false }: { feature?: boole
     product.group.id = id
     product.group.sample = false
     product.group.light = true
+    if (codex) {
+      product.group.format = 'report'
+      product.group.workbench = true
+    }
     product.group.title = publication.title
     product.group.chapters[0].id = 'ch00'
     const citation = product.group.citations.boat
@@ -100,11 +108,16 @@ async function fixture({ feature = true, dropStream = false }: { feature?: boole
     calls.push({ method: request.method, url: request.url })
     if (request.headers['x-zhimo'] !== 'studio') return reply.code(403).send({ error: '缺少请求头' })
   })
-  app.get('/api/health', async () => ({ app: 'zhimo-studio', ...(feature ? { commissions: true } : {}) }))
+  app.get('/api/health', async () => ({ app: 'zhimo-studio', shelfCodex: codex, ...(feature ? { commissions: true } : {}) }))
   app.get('/api/reading-preferences', async () => ({ version: 1 }))
   app.put('/api/reading-preferences', async ({ body }) => body)
-  app.get('/api/model', async () => model)
-  app.get('/api/models', async () => ({ defaultId: model.id, profiles: [model] }))
+  app.get('/api/model', async () => codex ? { ...model, model: '', baseUrl: '' } : model)
+  app.get('/api/models', async () => ({ defaultId: codex ? '' : model.id, profiles: codex ? [] : [model] }))
+  app.get('/api/agent/codex', async () => ({ state: 'ready', projects: true,
+    models: [{ id: codexTrialModel, label: '6 Luna', isDefault: true, defaultEffort: 'low', efforts: ['low'] }] }))
+  let saved: unknown
+  app.put('/api/agent/codex', async request => { saved = request.body; return saved })
+  app.get('/api/agent/codex/selection', async () => ({ saved }))
   app.get('/api/agent/preferences', async () => defaultAgentPreferences)
   app.get('/api/ocr', async () => ocr)
   app.put<{ Body: OcrConfig }>('/api/ocr', async ({ body }) => {
@@ -114,6 +127,10 @@ async function fixture({ feature = true, dropStream = false }: { feature?: boole
   app.get('/api/groups/:id/threads', async () => [])
   if (feature) {
     app.get('/api/skills', async () => [])
+    if (codex) app.get('/api/commissions/:id/tasks', async () => [])
+    if (codex) app.get('/api/commissions/:id/coverage', async () => ({
+      books: [{ bookId: 'book-1', title: '公开样稿', total: 90, read: 60, gaps: [] }], gaps: [], incomplete: false,
+    }))
     app.get('/api/commissions', async () => { listing++; return [...jobs.values()] })
     app.get('/api/commissions/events', async (_, reply) => {
       reply.hijack()
@@ -123,11 +140,13 @@ async function fixture({ feature = true, dropStream = false }: { feature?: boole
       connections.add(reply.raw)
       reply.raw.once('close', () => connections.delete(reply.raw))
     })
-    app.post<{ Body: { title?: string; question?: string; mode?: Commission['mode']; selection?: Commission['selection']; operationId: string } }>('/api/commissions', async ({ body }) => {
+    app.post<{ Body: { title?: string; question?: string; mode?: Commission['mode']; selection?: Commission['selection'];
+      codex?: Commission['codex']; operationId: string } }>('/api/commissions', async ({ body }) => {
       creation.push(body)
       const previous = created.get(body.operationId)
       if (previous) return jobs.get(previous)
-      const task = { ...draft(crypto.randomUUID(), body.title, body.question), mode: body.mode, selection: body.selection, draftRevision: 0 }
+      const task = { ...draft(crypto.randomUUID(), body.title, body.question), mode: body.mode, selection: body.selection,
+        codex: body.codex, draftRevision: 0 }
       created.set(body.operationId, task.id)
       jobs.set(task.id, task)
       broadcast()
@@ -176,7 +195,7 @@ async function fixture({ feature = true, dropStream = false }: { feature?: boole
       operations.set(id, [...logged, body])
       switch (body.action) {
         case 'updateDraft': return changeJob(id, { title: body.title, question: body.question, mode: body.mode,
-          selection: body.selection, draftRevision: task.revision + 1 })
+          selection: body.selection, codex: body.codex, draftRevision: task.revision + 1 })
         case 'decide': {
           const book = task.materials.find(item => item.id === body.bookId)!
           book.issues.find(issue => issue.id === body.issueId)!.decision = body.decision
@@ -187,11 +206,13 @@ async function fixture({ feature = true, dropStream = false }: { feature?: boole
         case 'retryBook': return changeJob(id, { detail: '已重试单书。' })
         case 'outline': return changeJob(id, { status: 'needs_confirmation', stage: 'outline', question: body.question,
           selection: body.selection, outline: { ...publication, question: body.question }, outlineVersion: 'v1', estimatedMinutes: [2, 4],
-          planModel: { name: model.model, origin: serviceOrigin(model.baseUrl), thinking: body.selection?.thinking ?? 'off' },
+          estimatedTokens: task.codex ? [2_000, 5_000] : undefined,
+          planModel: task.codex ? undefined : { name: model.model, origin: serviceOrigin(model.baseUrl), thinking: body.selection?.thinking ?? 'off' },
           ocrSummary: { processed: 1, reused: 0 } })
         case 'revise': return changeJob(id, { outline: { ...publication, question: body.question ?? task.question, title: '修订后的计划' }, outlineVersion: 'v2' })
         case 'confirm':
           assert.equal(body.outlineVersion, task.outlineVersion)
+          if (task.codex) task.skill = { name: 'light-research', version: 'v1', description: '', mode: 'light' }
           return changeJob(id, { status: 'running', stage: 'evidence', completed: 1, total: 3, detail: '正在处理第 1 节。', usage: 120 })
         case 'pause': return changeJob(id, { status: 'paused', detail: '已保存进度。' })
         case 'resume': return changeJob(id, { status: 'running' })
@@ -250,6 +271,166 @@ async function fixture({ feature = true, dropStream = false }: { feature?: boole
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const dialog = (page: Page, name: string) => page.getByRole('dialog', { name, exact: true })
+
+test('P8.4 书架暂存四本书，内嵌连接后按重度指令拟纲，确认一次后转为后台研究', { timeout: 60_000 }, async () => {
+  const run = await fixture({ codex: true })
+  const { page } = run
+  try {
+    await page.goto(run.base, { timeout: 25_000 })
+    const shelf = page.getByRole('complementary', { name: '书架助手' })
+    const input = shelf.getByRole('textbox', { name: '书架对话与委托' })
+    await input.fill('用重度模式围绕价值理论编一本读本，引用原文，请重点比较三位作者的立场，不要按年代排序')
+    const transfer = await page.evaluateHandle(() => {
+      const data = new DataTransfer()
+      for (let i = 1; i <= 2; i++) data.items.add(new File(['合成材料' + i], '卷' + i + '.txt'))
+      return data
+    })
+    await input.dispatchEvent('drop', { dataTransfer: transfer })
+    await transfer.dispose()
+    const more = await page.evaluateHandle(() => {
+      const data = new DataTransfer()
+      for (let i = 3; i <= 5; i++) data.items.add(new File(['合成材料' + i], '卷' + i + '.txt'))
+      return data
+    })
+    await page.locator('.shelf-screen').dispatchEvent('drop', { dataTransfer: more })
+    await more.dispose()
+    await button(page, '移除 卷5.txt').click()
+    assert.equal(run.calls.some(call => call.url === '/api/agent/codex'), false)
+    await input.press('Enter')
+    await expect(shelf.getByLabel('Codex 模型')).toHaveValue(codexTrialModel)
+    assert.equal(run.jobs.size, 0)
+    await button(page, '保存并使用').click()
+    await button(page, '发送并拟纲').click()
+    const plan = shelf.getByRole('region', { name: '研究计划' })
+    await expect(plan).toContainText('预计研究用量')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    const [job] = run.jobs.values()
+    assert.equal(run.creation.length, 1)
+    assert.equal(job.mode, 'deep')
+    assert.equal(job.question, '价值理论；引用原文；重点比较三位作者的立场；不要按年代排序')
+    assert.deepEqual(job.codex, { model: codexTrialModel, effort: 'low' })
+    assert.deepEqual(run.uploads.map(item => item.name), ['卷1.txt', '卷2.txt', '卷3.txt', '卷4.txt'])
+    assert.deepEqual(run.operations.get(job.id)?.map(action => action.action), ['outline'])
+    await button(page, '开始研究').click()
+    await expect(shelf.getByRole('region', { name: '书架委托' })).toHaveCount(0)
+    await expect(page.getByRole('region', { name: '当前研究' })).toBeVisible()
+    assert.deepEqual(run.operations.get(job.id)?.map(action => action.action), ['outline', 'confirm'])
+    await expect(input).toHaveValue('')
+    assert.deepEqual(run.errors, [])
+  } finally { await run.close() }
+})
+
+test('P8.4 窄屏对话同步、中文输入与委托材料异常分流', { timeout: 60_000 }, async () => {
+  const run = await fixture({ codex: true })
+  const { page } = run
+  try {
+    const current = { kind: 'shelf', revision: 7, id: 'main', messages: [{ role: 'user', text: '之前的问题' }] }
+    const view = { current, workspace: 'local' }
+    let sends = 0
+    await page.route('**/api/agent/codex/project', route => route.fulfill({ json: view }))
+    await page.route('**/api/agent/codex/project/local/sessions/main/send', async route => {
+      const body = route.request().postDataJSON()
+      sends++
+      assert.equal(body.text, '书架上有哪些读本？')
+      assert.equal(body.revision, 7)
+      assert.deepEqual(body.selection, { model: codexTrialModel, effort: 'low' })
+      const messages = [...current.messages, { role: 'user', text: body.text }, { role: 'assistant', text: '有公版试读。' }]
+      const synced = { ...view, current: { ...current, messages, completedRequest: body.requestId } }
+      await route.fulfill({ contentType: 'text/event-stream', body: [
+        { type: 'synced', view: synced }, { type: 'done', status: 'completed' },
+      ].map(event => 'data: ' + JSON.stringify(event) + '\n\n').join('') })
+    })
+    await page.setViewportSize({ width: 360, height: 740 })
+    await page.goto(run.base, { timeout: 25_000 })
+    await button(page, '连接 Codex').click()
+    await button(page, '保存并使用').click()
+    const input = page.getByLabel('书架对话与委托')
+    await expect(button(page, '书架对话')).toBeVisible()
+    await input.fill('未发送的书架草稿')
+    await page.reload()
+    await expect(input).toHaveValue('未发送的书架草稿')
+    await expect(button(page, '书架对话')).toBeVisible()
+    await input.fill('书架上有哪些读本？')
+    await input.dispatchEvent('compositionstart')
+    await input.press('Enter')
+    await input.dispatchEvent('compositionend')
+    assert.equal(sends, 0)
+    await input.press('Enter')
+    await expect(page.getByRole('log')).toContainText('有公版试读。')
+    assert.equal(sends, 1)
+    assert.equal(run.jobs.size, 0)
+    await input.fill('配置 API 接口')
+    await input.press('Enter')
+    await expect(page.getByRole('region', { name: '连接研究助手' }).getByLabel('API 密钥')).toBeVisible()
+    await button(page, '稍后配置').click()
+    await input.fill('查看委托')
+    await input.press('Enter')
+    await expect(dialog(page, '编书委托')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog(page, '编书委托')).toHaveCount(0)
+    assert.equal(sends, 1)
+    await input.fill('帮我把这几本书整理成一本读本')
+    await input.press('Enter')
+    await expect(page.getByText(/请把原著拖到输入框/)).toBeVisible()
+    await page.getByLabel('书架添加原著').setInputFiles([synth('材料.txt'), synth('重复.txt')])
+    await input.press('Enter')
+    await expect(page.getByText('请选择轻量研究或深度精读。')).toBeVisible()
+    assert.equal(run.jobs.size, 0)
+    await page.getByLabel('委托模式').selectOption('light')
+    await button(page, '发送并拟纲').click()
+    const job = page.getByRole('region', { name: '书架委托' })
+    await expect(job).toContainText('重复版本')
+    const [draft] = run.jobs.values()
+    assert.equal(draft.mode, 'light')
+    assert.equal(draft.question, '')
+    assert.equal(run.operations.get(draft.id)?.length ?? 0, 0)
+    assert.equal(await page.locator('.shelf-composer').evaluate(node => node.scrollWidth - node.clientWidth), 0)
+    assert.deepEqual(run.errors, [])
+  } finally { await run.close() }
+})
+
+test('本机 Codex 的选择随草稿保存，无 API 配置也可确认，关闭委托后在书架打开报告', { timeout: 60_000 }, async () => {
+  const run = await fixture({ codex: true })
+  const { page, base } = run
+  try {
+    await page.goto(base)
+    await button(page, '新建书组').click()
+    await button(page, '使用本机 Codex').click()
+    await expect(page.getByLabel('Codex 模型')).toHaveValue(codexTrialModel)
+    await dialog(page, '新建书组').getByLabel('选择原著文件').setInputFiles(synth('公开样稿.txt'))
+    const task = dialog(page, '编书委托')
+    const propose = task.getByRole('button', { name: '拟定研究计划', exact: true })
+    await expect(propose).toBeEnabled()
+    const id = [...run.jobs.keys()][0]
+    assert.deepEqual(run.jobs.get(id)?.codex, { model: codexTrialModel, effort: 'low' })
+    await propose.click()
+    const plan = task.getByRole('region', { name: '研究计划' })
+    await expect(plan).toContainText(codexTrialModel)
+    await expect(plan).toContainText('预计研究用量')
+    await button(page, '开始研究').click()
+    await expect(task.getByRole('status').filter({ hasText: '查阅原著与核对证据' })).toBeVisible()
+    await expect(task.getByRole('button', { name: '暂停' })).toBeEnabled()
+    assert.equal(run.operations.get(id)?.filter(action => action.action === 'confirm').length, 1)
+    await page.keyboard.press('Escape')
+    await expect(task).toHaveCount(0)
+    const summary = page.getByRole('region', { name: '当前研究' })
+    await summary.locator('summary').first().click()
+    await expect(summary.getByRole('region', { name: '原著取证' })).toContainText('已查阅 60 / 90 字符')
+    await summary.getByRole('button', { name: '暂停' }).click()
+    await summary.getByRole('button', { name: '恢复委托' }).click()
+    await expect(summary.getByRole('button', { name: '暂停' })).toBeEnabled()
+    run.changeJob(id, { format: 'report' })
+    run.publish(id)
+    await page.getByRole('link', { name: '打开报告', exact: true }).click()
+    await expect(page.getByLabel('读本正文', { exact: true })).toBeVisible()
+    await button(page, '核验引文 1').first().click()
+    await expect(page.locator('mark')).toHaveText(run.sample.group.citations.boat.quote)
+    await button(page, '返回读本').click()
+    await button(page, '报告主干图').click()
+    await expect(page.getByRole('region', { name: '报告主干图画布' })).toBeVisible()
+    assert.deepEqual(run.errors, [])
+  } finally { await run.close() }
+})
 
 test('从书架导入、预览、处理原著、修改研究要点、一次确认与后台发布', { timeout: 90_000 }, async () => {
   const run = await fixture()

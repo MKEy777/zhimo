@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import { copyFile, lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from 'node:sqlite'
 import {
@@ -15,6 +16,9 @@ import {
 import type { ReadingBundle } from '../../shared/types.js'
 import type { Job } from '../commission/store.js'
 import { AgentProblem } from '../agent/problem.js'
+import { PROJECT_RECORDS_SQL } from '../agent/project-store.js'
+import { optionalMemory, restoredMemoryPath } from '../agent/project-memory.js'
+import { CODEX_USAGE_SQL } from '../runtime/state.js'
 import { sampleBundle } from '../sample.js'
 import { ANNOTATION_TABLES } from '../annotations/schema.js'
 import { REWRITE_TABLES } from '../rewrites/schema.js'
@@ -31,6 +35,7 @@ export const FORBIDDEN_TABLES = new Set([
   'agent_default_profile',
   'ocr_config',
   'research_reply',
+  'agent_project_writer',
 ])
 
 const READER_TABLES = new Set(['content_revision', ...ANNOTATION_TABLES, ...REWRITE_TABLES, ...WORKBENCH_TABLES])
@@ -43,15 +48,44 @@ const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi
 interface CoreTableSpec {
   name: string
   columns: readonly string[]
-  ddl: string
+  ddl?: string
   indexes?: readonly string[]
   transform?: (row: Record<string, SQLOutputValue>) => Record<string, SQLInputValue>
+}
+
+const WORKSPACE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+async function readableMemory(dataDir: string, projectRoot: string, id: string) {
+  // A second backup can precede the first launch of the restored project.
+  try {
+    const saved = await optionalMemory(restoredMemoryPath(dataDir, id))
+      ?? await optionalMemory(join(projectRoot, id, 'MEMORY.md'))
+    if (saved) return scrubText(saved.text)
+  } catch (error) {
+    if (!(error instanceof AgentProblem)) throw error
+  }
+}
+
+function scrubText(value: SQLOutputValue) {
+  return String(value).replace(BEARER_PATTERN, 'Bearer [REDACTED]')
+    .replace(/\bsk-[A-Za-z0-9_-]{16,}/g, '[REDACTED]')
+    .replace(/((?:api_?key|access_?token|refresh_?token|base_?url|endpoint)["']?\s*[:=]\s*["']?)[^\s,"'}]+/gi, '$1[REDACTED]')
+}
+
+function sanitizeStoredJson(value: SQLOutputValue): SQLInputValue {
+  if (value == null) return null
+  const raw = String(value)
+  try {
+    return JSON.stringify(scrubUnknown(JSON.parse(raw)))
+  } catch {
+    return String(scrubUnknown(raw))
+  }
 }
 
 function scrubUnknown(value: unknown, depth = 0): unknown {
   if (depth > 20) return null
   if (typeof value === 'string') {
-    return value.replace(BEARER_PATTERN, 'Bearer [REDACTED]')
+    return scrubText(value)
   }
   if (Array.isArray(value)) return value.map(item => scrubUnknown(item, depth + 1))
   if (value && typeof value === 'object') {
@@ -311,6 +345,11 @@ const CORE_TABLES: readonly CoreTableSpec[] = [
     )`,
   },
   {
+    name: 'commission_creation',
+    columns: ['operation', 'job'],
+    ddl: 'CREATE TABLE IF NOT EXISTS commission_creation (operation TEXT PRIMARY KEY, job TEXT NOT NULL)',
+  },
+  {
     name: 'commission_action',
     columns: ['job', 'id'],
     ddl: `CREATE TABLE IF NOT EXISTS commission_action (
@@ -379,6 +418,36 @@ const CORE_TABLES: readonly CoreTableSpec[] = [
       work TEXT NOT NULL, scope TEXT NOT NULL, coverage TEXT NOT NULL,
       PRIMARY KEY(job, work)
     )`,
+  },
+  {
+    name: 'research_codex_turn',
+    columns: ['job', 'work', 'unit', 'request', 'request_hash', 'thread_hash', 'turn_hash', 'confirmed', 'usage'],
+    ddl: CODEX_USAGE_SQL,
+  },
+  {
+    name: 'agent_project',
+    columns: ['id', 'environment', 'account', 'mode', 'project'],
+    ddl: PROJECT_RECORDS_SQL,
+  },
+  {
+    name: 'agent_project_session',
+    columns: ['id', 'workspace', 'kind', 'scope', 'title', 'thread', 'anchor', 'revision', 'draft'],
+    transform: row => ({ ...row, title: scrubText(row.title), draft: scrubText(row.draft) }),
+  },
+  {
+    name: 'agent_project_turn',
+    columns: ['position', 'session', 'turn', 'messages'],
+    transform: row => ({ ...row, messages: sanitizeStoredJson(row.messages) }),
+  },
+  {
+    name: 'agent_project_delivery',
+    columns: ['id', 'session', 'text', 'turn', 'state'],
+    transform: row => ({ ...row, text: scrubText(row.text) }),
+  },
+  {
+    name: 'agent_project_operation',
+    columns: ['id', 'session', 'request', 'tool', 'status', 'result', 'created'],
+    transform: row => ({ ...row, result: sanitizeStoredJson(row.result) }),
   },
 ]
 
@@ -513,8 +582,8 @@ export function inspectLibrarySummary(db: DatabaseSync, dataDir: string): {
   })
 
   const ann = inspectAnnotationCounts(db)
-  const threads = countTable(db, 'agent_thread')
-  const turns = countTable(db, 'agent_turn')
+  const threads = countTable(db, 'agent_thread') + countTable(db, 'agent_project_session')
+  const turns = countTable(db, 'agent_turn') + countTable(db, 'agent_project_turn')
   const paragraphEdits = countTable(db, 'paragraph_edit')
   const readingPositions = countTable(db, 'reading_position')
 
@@ -612,6 +681,7 @@ export async function createCleanSnapshot(
   options: {
     browserSettings?: BrowserSettingsSnapshot
     appVersion?: string
+    projectRoot?: string
     signal?: AbortSignal
     onProgress?: (percent: number, detail: string) => void
   } = {},
@@ -638,6 +708,7 @@ export async function createCleanSnapshot(
   const snapshotDb = new DatabaseSync(snapshotDbPath)
   const manuscriptList: { job: string; id: string }[] = []
   const formatMap = new Map<string, string>()
+  const memoryIds: string[] = []
 
   let inReadTx = false
   try {
@@ -652,7 +723,7 @@ export async function createCleanSnapshot(
 
     for (const spec of CORE_TABLES) {
       signal?.throwIfAborted()
-      snapshotDb.exec(spec.ddl)
+      if (spec.ddl) snapshotDb.exec(spec.ddl)
       for (const idx of spec.indexes ?? []) snapshotDb.exec(idx)
 
       if (!tableExists(db, spec.name)) continue
@@ -706,6 +777,13 @@ export async function createCleanSnapshot(
       } catch (err) {
         try { snapshotDb.exec('ROLLBACK') } catch { /* ignore */ }
         throw err
+      }
+    }
+
+    if (tableExists(db, 'agent_project')) {
+      for (const row of db.prepare('SELECT id FROM agent_project').all()) {
+        const id = String(row.id)
+        if (WORKSPACE_ID.test(id)) memoryIds.push(id)
       }
     }
 
@@ -786,6 +864,22 @@ export async function createCleanSnapshot(
       }
     }
 
+    // Project preference only. Skills, AGENTS.md and the rest of the project directory stay on this machine.
+    let memoryBytes = 0
+    const projectRoot = resolve(options.projectRoot ?? join(process.env.LOCALAPPDATA || homedir(), 'Zhimo', 'Projects'))
+    for (const id of memoryIds) {
+      signal?.throwIfAborted()
+      const text = await readableMemory(root, projectRoot, id)
+      if (text === undefined || text.length > 2000) continue
+      const archivePath = `codex-memory/${id}.md`
+      classifyAndValidateArchivePath(archivePath)
+      const dst = join(stage, 'codex-memory', `${id}.md`)
+      await mkdir(dirname(dst), { recursive: true })
+      await writeFile(dst, text, 'utf8')
+      memoryBytes += Buffer.byteLength(text)
+      files.push({ archivePath, sourcePath: dst, compression: 'gzip' })
+    }
+
     // Optional browser settings
     let hasBrowserSettings = false
     if (validatedSettings) {
@@ -802,7 +896,7 @@ export async function createCleanSnapshot(
       manuscriptBytes: copiedManuscriptBytes,
       legacyBytes,
       databaseBytes: dbBytes,
-      totalEstimatedBytes: dbBytes + legacyBytes + copiedManuscriptBytes,
+      totalEstimatedBytes: dbBytes + legacyBytes + copiedManuscriptBytes + memoryBytes,
     }
 
     return {

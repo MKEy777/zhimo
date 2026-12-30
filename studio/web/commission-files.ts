@@ -1,4 +1,5 @@
 import type { DragEvent } from 'react'
+import type { AgentSelection } from '../shared/agent-provider'
 import type { ResearchMode } from '../shared/research'
 import type { ModelSelection } from '../shared/types'
 import { commissionStorageKey } from './library'
@@ -8,6 +9,7 @@ export type CommissionSeed = {
   files?: File[]; question?: string; selection?: ModelSelection
   fromGroupId?: string; fromGroupTitle?: string
   mode?: ResearchMode
+  codex?: AgentSelection
   onCreated?: () => void
 }
 

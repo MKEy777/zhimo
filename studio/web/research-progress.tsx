@@ -103,10 +103,10 @@ export function ResearchProgress({ commission }: { commission: Commission }) {
       } catch { report(key, true) }
     }
     void load('tasks', researchTasks(id, limit, signal), items => setTasks({ status, items }))
-    if (mode === 'deep') void load('coverage', researchCoverage(id, signal), setCoverage)
+    if (mode === 'deep' || commission.codex) void load('coverage', researchCoverage(id, signal), setCoverage)
     if (open) void load('activity', researchActivity(id, activityLimit + 1, signal), setActivity)
     return () => controller.abort()
-  }, [id, revision, status, mode, open, retry, limit, activityLimit])
+  }, [id, revision, status, mode, open, retry, limit, activityLimit, !!commission.codex])
   const currentTasks = tasks?.status === status ? tasks.items : undefined
   const recorded = currentTasks?.history ?? []
   const { completed: done = 0, running = 0, queued = 0, paused = 0, skipped: omitted = 0, failed = 0 } = currentTasks?.counts ?? {}
@@ -150,15 +150,29 @@ export function ResearchProgress({ commission }: { commission: Commission }) {
         </details>
       </> : !failures.tasks && <p className="subtle">{currentTasks ? '暂无研究步骤记录。' : '正在读取研究分工…'}</p>}
     </section>}
+    {mode === 'light' && commission.codex && <section className="commission-section" aria-label="原著取证">
+      <h3>原著取证</h3>
+      {failures.coverage && <Trouble retry={rerun}>暂时无法读取取证进度。</Trouble>}
+      {coverage?.books.map(book => <p className="subtle" key={book.bookId}>
+        《{book.title}》{book.gaps.length ? book.gaps.join(' ') :
+          book.read > 0 ? '已查阅 ' + number(book.read) + ' / ' + number(book.total) + ' 字符' : '等待查阅'}
+      </p>)}
+    </section>}
     {mode === 'deep' && <section className="commission-section" aria-label="阅读覆盖">
       <h3>阅读覆盖</h3>
       {failures.coverage && <Trouble retry={rerun}>暂时无法读取阅读覆盖。</Trouble>}
       {coverage?.books.length ? <ul className="research-coverage">{coverage.books.map(book => <li key={book.bookId}>
         <div className="commission-section-head"><strong>{book.title}</strong><span className="commission-tag">{scopeLabels[book.scope]}</span></div>
         {book.total > 0 && <progress value={book.read} max={book.total} aria-label={`${book.title}通读覆盖`} />}
-        <p className="subtle">已通读 {number(book.read)} / {number(book.total)} 字符 · 复读 {number(book.reread)} 字符
+        <p className="subtle">{book.total ? '已通读 ' + number(book.read) + ' / ' + number(book.total) + ' 字符' : '无可读正文'} · 复读 {number(book.reread)} 字符
           {book.excluded > 0 && ` · 另有 ${number(book.excluded)} 字符未计入正文`}
         </p>
+        {book.sources && book.sources.length > 1 && <details className="commission-material-details">
+          <summary>逐稿覆盖 · {book.sources.length} 份</summary>
+          {book.sources.map(source => <p className="subtle" key={source.sourceId}>
+            {source.auxiliary ? '附稿' : '主稿'}《{source.title}》 · 通读 {number(source.read)} / {number(source.total)} 字符 · 复读 {number(source.reread)} 字符
+          </p>)}
+        </details>}
         <p className="subtle">{status === 'published' || coverage.coreOnly
           ? `写入读本的核心论点 ${number(book.covered)} / ${number(book.claims)} 项`
           : `已整理论点 ${number(book.claims)} 项`}
@@ -168,11 +182,15 @@ export function ResearchProgress({ commission }: { commission: Commission }) {
       <ResearchTopics topics={coverage?.topics} />
       {!!general.length && <ul className="research-gap-list">{general.map((gap, index) => <li key={index}>{gap}</li>)}</ul>}
     </section>}
+    {mode && commission.estimatedTokens && commission.tokenEstimateBasis && <p className="subtle">
+      确认后已记录 {number(usage - commission.tokenEstimateBasis.usageBeforeResearch)} tokens
+      {commission.usageIncomplete && '（部分未回报）'} · 预计 {commission.estimatedTokens.map(number).join('–')} tokens
+    </p>}
     {(mode || usage > 0) && <details className="commission-material-details research-activity" onToggle={event => {
       setOpen(event.currentTarget.open)
       if (!event.currentTarget.open) { setUsageLimit(0); setActivityLimit(20) }
     }}>
-      <summary>活动、恢复与用量 · {number(usage)} tokens</summary>
+      <summary>活动、恢复与用量 · {number(usage)} tokens{commission.usageIncomplete && '（部分未回报）'}</summary>
       {open && <>
         {status === 'paused' && <p className="subtle">委托已暂停。恢复后从已保存的进度继续。</p>}
         {mode && <>

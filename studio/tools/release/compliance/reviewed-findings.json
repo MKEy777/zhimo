@@ -9,14 +9,14 @@
   {
     "rule": "authorization-header",
     "path": "tests/p5-backup.test.ts",
-    "sha256": "4349f1c5182f4cba406b958be6607b2cd93a0a2f5dad4bca396a6368f6037b4f",
+    "sha256": "0c15bae38e0d413b8e65c649881882994daa3ddb7113af1d987d0072c321cb3f",
     "lines": [339],
     "reason": "Synthetic saved-response and authorization values used to verify backup sanitization."
   },
   {
     "rule": "personal-path",
     "path": "tests/p5-backup.test.ts",
-    "sha256": "4349f1c5182f4cba406b958be6607b2cd93a0a2f5dad4bca396a6368f6037b4f",
+    "sha256": "0c15bae38e0d413b8e65c649881882994daa3ddb7113af1d987d0072c321cb3f",
     "lines": [714],
     "reason": "Synthetic corrupt database path asserted to stay outside diagnostics."
   },

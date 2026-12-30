@@ -83,12 +83,16 @@ export function classifyAndValidateArchivePath(entryPath: string): BackupEntryKi
       return 'manuscript'
     }
   }
+  if (segments.length === 2 && segments[0] === 'codex-memory' && segments[1].endsWith('.md')) {
+    const id = segments[1].slice(0, -3)
+    if (z.uuid().safeParse(id).success && SAFE_SEGMENT.test(id) && !RESERVED_WINDOWS_NAME.test(id)) return 'memory'
+  }
   throw new AgentProblem(422, `备份包含不支持的文件路径（${segments[0]}），已拒绝。`)
 }
 
 const entryStartSchema = z.object({
   path: z.string().min(1).max(512),
-  kind: z.enum(['database', 'legacy', 'manuscript', 'settings']),
+  kind: z.enum(['database', 'legacy', 'manuscript', 'settings', 'memory']),
   compression: z.enum(['none', 'gzip']),
 }).strict()
 
@@ -100,7 +104,7 @@ const entryEndSchema = z.object({
 
 const manifestEntrySchema = z.object({
   path: z.string().min(1).max(512),
-  kind: z.enum(['database', 'legacy', 'manuscript', 'settings']),
+  kind: z.enum(['database', 'legacy', 'manuscript', 'settings', 'memory']),
   size: z.number().int().nonnegative(),
   storedSize: z.number().int().nonnegative(),
   compression: z.enum(['none', 'gzip']),
@@ -228,7 +232,7 @@ export async function writeArchive(options: WriteArchiveOptions): Promise<WriteA
     if (info.isSymbolicLink() || !info.isFile()) {
       throw new AgentProblem(422, '备份仅允许打包常规文件，已拒绝符号链接或目录。')
     }
-    if (info.size > limits.maxEntryBytes) {
+    if (info.size > limits.maxEntryBytes || (kind === 'memory' && info.size > 8192)) {
       throw new AgentProblem(422, '单个文件体积超过备份支持上限。')
     }
     totalInputBytes += info.size
@@ -624,7 +628,7 @@ export async function extractAndVerifyArchive(
               const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw)
               entryUncompressed += buf.length
               totalUncompressed += buf.length
-              if (entryUncompressed > limits.maxEntryBytes) {
+              if (entryUncompressed > limits.maxEntryBytes || (kind === 'memory' && entryUncompressed > 8192)) {
                 throw new AgentProblem(422, '备份内单个文件解压后超过允许上限，已拒绝。')
               }
               if (totalUncompressed > limits.maxTotalBytes) {

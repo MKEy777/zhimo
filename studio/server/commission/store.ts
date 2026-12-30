@@ -11,6 +11,7 @@ import { checkpoint, edition, type Checkpoint } from '../../shared/tasks.js'
 export const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
 export interface Work {
+  workspace?: string
   taskId: string
   sourceFingerprint: string
   profile?: string
@@ -111,10 +112,11 @@ export class Store {
     }
   }
 
-  create(title: string, question: string, mode: ResearchMode = 'light', id: string = randomUUID(), materials: Material[] = [], selection?: ModelSelection) {
+  create(title: string, question: string, mode: ResearchMode = 'light', id: string = randomUUID(), materials: Material[] = [],
+    selection?: ModelSelection, codex?: Commission['codex']) {
     const job: Job = {
       id, mode, format: mode === 'deep' ? 'reader' : 'report', title, revision: 0, draftRevision: 0,
-      status: 'draft', stage: 'inspect', materials, question, selection,
+      status: 'draft', stage: 'inspect', materials, question, selection: codex ? undefined : selection, codex,
       detail: materials.length ? '已复制原稿，可以拟定研究计划。' : '添加书稿后将在本机检查。',
       usage: 0, completed: materials.length, total: materials.length, work: initialWork(),
     }
@@ -169,6 +171,10 @@ export class Store {
   }
 
   fingerprint(job: Job) {
+    if (job.codex && job.materials.some(book => book.recognized.length)) {
+      return digest(job.materials.map(book => [book.id, this.hash(job.id, book.id), book.status, book.issues,
+        book.recognized.map(page => [page, digest(this.cached(job, this.pageKey(job, book.id, page)) ?? null)])]))
+    }
     return digest(job.materials.map(book => [book.id, this.hash(job.id, book.id), book.status, book.issues]))
   }
 

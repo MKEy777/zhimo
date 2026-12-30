@@ -1,12 +1,13 @@
 import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import { modelSelection } from '../agent/model.js'
+import { codexSelection } from '../agent/provider.js'
 import { AgentProblem } from '../agent/problem.js'
 import { clearPending, hasPending } from '../runtime/index.js'
-import { loadResearchSkill, pinSkill, type SkillSnapshot } from '../skills.js'
+import { loadResearchSkill, pinnedSkill, pinSkill, type SkillSnapshot } from '../skills.js'
 import { decide, editable, materialOf, updateInspection } from './materials.js'
-import { estimateMinutes, planInput, validatePlan } from './plan.js'
-import { ocrIdentity, plannedProfile, profileOf, type Settings } from './model.js'
+import { updateEstimates, planInput, validatePlan } from './plan.js'
+import { codexProfile, ocrIdentity, plannedProfile, profileOf, type Settings } from './model.js'
 import { acceptGaps, beginWriting, halt, isActive, pendingPages } from './runner.js'
 import { conflict, includeBook, initialWork, type Job, type Store } from './store.js'
 
@@ -16,12 +17,13 @@ const question = z.string().trim().max(3000)
 const mode = z.enum(['light', 'deep'])
 export const createInput = z.object({
   title: title.optional(), question: question.optional(), mode: mode.optional(), fromGroupId: key.optional(), operationId: z.uuid().optional(),
-  selection: modelSelection.optional(),
+  selection: modelSelection.optional(), codex: codexSelection.optional(),
 })
 const envelope = z.object({ revision: z.number().int().nonnegative(), operationId: key.refine(id => !id.startsWith('upload:')) })
 export const actionInput = z.discriminatedUnion('action', [
   envelope.extend({ action: z.literal('rename'), title }),
-  envelope.extend({ action: z.literal('updateDraft'), title, question, mode, selection: modelSelection.optional() }),
+  envelope.extend({ action: z.literal('updateDraft'), title, question, mode, selection: modelSelection.optional(), codex: codexSelection.optional() }),
+  envelope.extend({ action: z.enum(['retryResearchBook', 'skipResearchBook']), bookId: key }),
   envelope.extend({ action: z.enum(['remove', 'retryBook']), bookId: key }),
   envelope.extend({ action: z.literal('decide'), bookId: key, issueId: key, decision: z.enum(['ocr', 'keep', 'skip']) }),
   envelope.extend({ action: z.literal('outline'), question, selection: modelSelection.optional(), mode: mode.optional() }),
@@ -32,23 +34,29 @@ export const actionInput = z.discriminatedUnion('action', [
 ])
 type Action = z.infer<typeof actionInput>
 
-function start(job: Job, command: Extract<Action, { action: 'outline' }>, store: Store, settings: Settings) {
+function start(job: Job, command: Extract<Action, { action: 'outline' }>, store: Store, settings: Settings, workspace?: string) {
   editable(job)
   if (job.status !== 'draft' || !job.materials.some(includeBook)) conflict('请先添加可用书稿并处理体检问题。')
-  const { value, hash, details } = profileOf(settings, command.selection ?? job.selection)
-  job.selection = value
   job.question = command.question
   job.mode = command.mode ?? job.mode ?? 'light'
   job.format = job.mode === 'deep' ? 'reader' : 'report'
   const snapshot = loadResearchSkill(job.mode)
   job.skill = snapshot.info
   job.work = initialWork()
-  job.work.profile = hash
-  job.work.profileDetails = details
+  if (job.codex) {
+    job.work.workspace = workspace
+    job.work.profile = codexProfile(job).hash
+    delete job.selection
+  } else {
+    const { value, hash, details } = profileOf(settings, command.selection ?? job.selection)
+    job.selection = value
+    job.work.profile = hash
+    job.work.profileDetails = details
+  }
   job.planRevisions = 0
   job.ocrSummary = { processed: 0, reused: 0 }
-  job.work.sourceFingerprint = store.fingerprint(job)
   for (const book of job.materials) book.recognized = []
+  job.work.sourceFingerprint = store.fingerprint(job)
   const pages = pendingPages(job)
   if (pages.length) job.work.ocrProfile = ocrIdentity(settings)
   for (const book of job.materials.filter(includeBook)) {
@@ -64,7 +72,7 @@ function start(job: Job, command: Extract<Action, { action: 'outline' }>, store:
   return snapshot
 }
 
-export function changeJob(store: Store, settings: Settings, job: Job, input: Action) {
+export function changeJob(store: Store, settings: Settings, job: Job, input: Action, workspace?: string) {
   if (job.status === 'published') conflict('读本已经发布，请从书架管理。')
   if (input.action === 'updateDraft') {
     // File inspection, upload and issue decisions may advance the job revision.
@@ -89,7 +97,8 @@ export function changeJob(store: Store, settings: Settings, job: Job, input: Act
       job.question = input.question
       job.mode = input.mode
       job.format = input.mode === 'deep' ? 'reader' : 'report'
-      job.selection = input.selection
+      job.codex = input.codex
+      job.selection = input.codex ? undefined : input.selection
       job.draftRevision = job.revision + 1
       job.draftOperation = input.operationId
       break
@@ -109,13 +118,13 @@ export function changeJob(store: Store, settings: Settings, job: Job, input: Act
       break
     }
     case 'outline':
-      snapshot = start(job, input, store, settings)
+      snapshot = start(job, input, store, settings, workspace)
       break
     case 'revise':
       if (job.status !== 'needs_confirmation') conflict()
       if ((job.planRevisions ?? 0) >= 2) conflict('本计划已按意见重拟两次，可以直接编辑或确认。')
       if (!input.feedback && (!input.question || input.question === job.outline?.question)) conflict('请填写新主题或修改意见。')
-      plannedProfile(settings, job)
+      if (!job.codex) plannedProfile(settings, job)
       job.planRevisions = (job.planRevisions ?? 0) + 1
       if (input.question) job.question = input.question
       job.work.feedback = input.feedback || '围绕新的研究主题重新安排研究要点和分工。'
@@ -129,27 +138,44 @@ export function changeJob(store: Store, settings: Settings, job: Job, input: Act
       job.outline = input.outline
       job.question = input.outline.question
       job.outlineVersion = randomUUID()
-      job.estimatedMinutes = estimateMinutes(job, input.outline)
+      updateEstimates(job, input.outline)
       job.detail = '已保存研究计划，确认后开始。'
       break
     case 'confirm':
       if (job.status !== 'needs_confirmation' || !job.outline || job.outlineVersion !== input.outlineVersion ||
           store.fingerprint(job) !== job.work.sourceFingerprint) conflict('书稿或研究计划已更新，请重新核对。')
       validatePlan(job, job.outline)
-      plannedProfile(settings, job)
+      if (job.codex && job.skill) pinnedSkill(store.db, job.id, job.skill)
+      if (!job.codex) plannedProfile(settings, job)
       beginWriting(job)
       break
     case 'pause':
       if (!isActive(job)) conflict()
       halt(job, job.work.pending || job.work.researchPending || hasPending(store, job)
-        ? '本次请求已中断，继续时将重试未完成的步骤。' : '')
+        ? '请求已中断，继续时可能重试未完成的步骤并再次消耗额度。' : '')
       break
     case 'resume':
       if (job.status !== 'paused') conflict()
+      if (job.failedBooks?.length) conflict('请先选择重试或跳过未完成的书目。')
       delete job.work.pending
       job.status = job.stage === 'inspect' || job.stage === 'ocr' || job.stage === 'outline' ? 'preparing' : 'running'
       job.detail = '正在继续上次的步骤…'
       break
+    case 'retryResearchBook':
+    case 'skipResearchBook': {
+      if (!job.codex || job.mode !== 'deep' || job.status !== 'paused' || !job.failedBooks?.includes(input.bookId)
+        || !job.outline?.books.some(book => book.bookId === input.bookId) || hasPending(store, job)) conflict()
+      if (input.action === 'skipResearchBook') {
+        const skipped = [...(job.skippedBooks ?? []), input.bookId]
+        if (skipped.length >= job.outline.books.length) conflict('请至少保留一本有原文依据的主读书。')
+        job.skippedBooks = skipped
+      }
+      delete job.failedBooks
+      job.stage = 'evidence'
+      job.status = 'running'
+      job.detail = '正在接续逐书研究…'
+      break
+    }
     case 'cancel':
       if (job.status === 'cancelled') conflict()
       job.status = 'cancelled'
@@ -174,6 +200,10 @@ export function changeJob(store: Store, settings: Settings, job: Job, input: Act
       delete job.review
       delete job.outlineVersion
       delete job.estimatedMinutes
+      delete job.estimatedTokens
+      delete job.tokenEstimateBasis
+      delete job.failedBooks
+      delete job.skippedBooks
       delete job.outline
       delete job.ocrSummary
       delete job.planRevisions
@@ -193,6 +223,7 @@ export function changeJob(store: Store, settings: Settings, job: Job, input: Act
   store.save(job, () => {
     if (snapshot) pinSkill(store.db, job.id, snapshot)
     if (input.action === 'resume') clearPending(store, job)
+    if (input.action === 'retryResearchBook') clearPending(store, job, input.bookId)
     if (input.action === 'cancel' || input.action === 'edit') {
       store.db.prepare('DELETE FROM research_reply WHERE job=? AND work=?').run(job.id, priorWork)
     }

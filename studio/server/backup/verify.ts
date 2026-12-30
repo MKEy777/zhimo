@@ -13,6 +13,8 @@ import type {
 import { validRange } from '../../shared/location.js'
 import type { Paragraph, ReadingBundle } from '../../shared/types.js'
 import { AgentProblem } from '../agent/problem.js'
+import { readMemoryFile } from '../agent/project-memory.js'
+import { PROJECT_SCHEMA_SQL } from '../agent/project-store.js'
 import { sampleBundle } from '../sample.js'
 import { parseSavedReadingPosition } from '../reader.js'
 import { pauseRestoredActiveJobs, runMigrations } from './migrate.js'
@@ -239,6 +241,44 @@ function verifyNoSmuggledCredentials(db: DatabaseSync) {
       throw new AgentProblem(422, '备份数据库包含不应导出的密钥、连接配置或临时网络回复，已拒绝导入。')
     }
   }
+}
+
+async function prepareRestoredProjects(db: DatabaseSync, root: string) {
+  // A v6 snapshot includes the migration receipt but intentionally omits live writer locks.
+  db.exec(PROJECT_SCHEMA_SQL)
+  const memoryDir = join(root, 'codex-memory')
+  if (existsSync(memoryDir)) {
+    requireCheck((await lstat(memoryDir)).isDirectory(), '备份项目偏好目录无效。')
+    const project = db.prepare('SELECT 1 FROM agent_project WHERE id=?')
+    for (const file of await readdir(memoryDir)) {
+      const kind = classifyAndValidateArchivePath('codex-memory/' + file)
+      requireCheck(kind === 'memory' && project.get(file.slice(0, -3)), '备份包含无对应项目的偏好。')
+      await readMemoryFile(join(memoryDir, file)).catch(() => {
+        throw new AgentProblem(422, '备份中的项目偏好文件无效或超过 2000 字。')
+      })
+    }
+  }
+  // Bound offline access to the imported rows. Later conversations stay account-scoped.
+  const lastArtifact = tableExists(db, 'agent_artifact')
+    ? db.prepare('SELECT MAX(rowid) AS last FROM agent_artifact').get()?.last ?? 0 : 0
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS restored_codex_session (
+      session TEXT PRIMARY KEY REFERENCES agent_project_session(id) ON DELETE CASCADE,
+      title TEXT NOT NULL, draft TEXT NOT NULL, had_thread INTEGER NOT NULL,
+      last_turn INTEGER NOT NULL, last_result INTEGER NOT NULL, last_artifact INTEGER NOT NULL,
+      checked INTEGER NOT NULL DEFAULT 0
+    );
+  `)
+  db.prepare(`
+    INSERT OR IGNORE INTO restored_codex_session(session, title, draft, had_thread, last_turn, last_result, last_artifact)
+      SELECT id, title, draft, thread IS NOT NULL, COALESCE((SELECT MAX(position) FROM agent_project_turn), 0),
+        COALESCE((SELECT MAX(rowid) FROM agent_project_operation), 0), ?
+      FROM agent_project_session;
+  `).run(lastArtifact)
+  db.exec(`
+    UPDATE agent_project_delivery SET state='interrupted'
+      WHERE state='pending' AND session IN (SELECT id FROM agent_project_session WHERE thread IS NULL);
+  `)
 }
 
 async function verifyManuscriptFiles(db: DatabaseSync, targetDir: string) {
@@ -501,6 +541,7 @@ export async function verifyAndPrepareRestoredDir(
 
     // Run idempotent migrations & pause any active/unconfirmed tasks
     runMigrations(db)
+    await prepareRestoredProjects(db, root)
     if (db.prepare('SELECT 1 FROM reading_preferences LIMIT 1').get()) {
       throw new AgentProblem(422, '备份中的阅读偏好应存放于独立设置文件，已拒绝导入此数据库。')
     }

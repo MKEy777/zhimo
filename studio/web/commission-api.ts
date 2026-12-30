@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useEffect, useRef, useState } from 'react'
 import type { Commission, CommissionAction, CommissionDraft } from '../shared/commission'
 import type { ResearchActivity, ResearchCoverage, ResearchTask, ResearchTaskSummary } from '../shared/research'
 import { api, change, request } from './api'
 
 const path = '/api/commissions'
+export const CommissionContext = createContext<(Pick<Commissions, 'items' | 'upsert'> & {
+  open(id: string, confirmCancel?: boolean): void
+}) | null>(null)
 export const commissionApi = (id: string) => `${path}/${encodeURIComponent(id)}`
 
 export function createCommission(draft: CommissionDraft, operationId: string, fromGroupId?: string) {

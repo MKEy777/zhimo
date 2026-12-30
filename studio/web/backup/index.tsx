@@ -418,7 +418,7 @@ export function BackupDialog({ onClose }: { onClose: () => void }) {
               </div>
               <div className="bk-notice">
                 <Info size={16} />
-                <span>备份属于用户个人文件，包含原著、会话、私密笔记与回收站；首版不加密，请妥善保管。应用保存的 API 密钥和模型连接配置不会被打包。</span>
+                <span>备份属于用户个人文件，包含原著、会话、私密笔记与回收站；首版不加密，请妥善保管。应用保存的 API 密钥和模型连接配置不会被打包。恢复后在本机重新登录 Codex；账号不同则历史保留、桌面线程不沿用。</span>
               </div>
             </section>
 

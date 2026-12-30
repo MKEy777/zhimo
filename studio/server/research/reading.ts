@@ -228,13 +228,17 @@ async function readBook(run: ResearchRun, plan: Prepared, report: (value: BookCo
   const { book, metadata, survey, sources } = plan
   const parentId = `read-book-${book.id}`
   return run.unit({ id: parentId, role: 'supervisor', stage: 'evidence', label: `逐稿研读《${book.title}》`, bookId: book.id }, async () => {
-    const read = new SpanCoverage()
-    const reread = new SpanCoverage()
+    const volumes = sources.map(({ manuscript, auxiliary, total, excluded }) => ({
+      sourceId: manuscript.id, title: manuscript.title, auxiliary, total, excluded, read: 0, reread: 0,
+    }))
+    const ranges = new Map(volumes.map(volume => [volume.sourceId, {
+      volume, read: new SpanCoverage(), reread: new SpanCoverage(),
+    }]))
     const terms = new Set<string>()
     const propositions = new Set<string>()
     const resolved = new Set<Unverified>()
     const unread: { title: string; spans: Span[] }[] = []
-    const coverage = { ...plan.coverage, gaps: [] as string[] }
+    const coverage = { ...plan.coverage, sources: volumes, gaps: [] as string[] }
     const index = new Map(sources.map(source => [source.manuscript.id, source]))
     function gap(message: string) {
       if (coverage.gaps.includes(message)) return
@@ -242,10 +246,14 @@ async function readBook(run: ResearchRun, plan: Prepared, report: (value: BookCo
       report(coverage)
     }
     function accepted(findings: Findings, reviewing: boolean, label: string) {
-      read.add(findings.exposed)
-      if (reviewing) reread.add(findings.exposed)
-      coverage.read = read.length
-      coverage.reread = reread.length
+      for (const span of findings.exposed) {
+        const range = ranges.get(span.sourceId)!
+        const kind = reviewing ? 'reread' : 'read'
+        const previous = range[kind].length
+        range[kind].add([span])
+        range.volume[kind] = range[kind].length
+        coverage[kind] += range[kind].length - previous
+      }
       for (const claim of findings.claims) propositions.add(claimKey(claim))
       coverage.claims = propositions.size
       coverage.covered = propositions.size
@@ -325,7 +333,7 @@ async function readBook(run: ResearchRun, plan: Prepared, report: (value: BookCo
     })
     run.signal.throwIfAborted()
     for (const entry of unread) {
-      const missing = entry.spans.flatMap(span => read.missing(span))
+      const missing = entry.spans.flatMap(span => ranges.get(span.sourceId)!.read.missing(span))
       if (missing.length) gap(`${entry.title}原文区间待读：${missing.map(span => location([span])).join('、')}。`)
     }
     const findings = groups.flatMap(group => group.leaves)
@@ -369,12 +377,17 @@ async function readBook(run: ResearchRun, plan: Prepared, report: (value: BookCo
   })
 }
 
-export async function readBooks(run: ResearchRun, outline: Outline): Promise<ReadingResult> {
+export async function readBooks(run: ResearchRun, outline: Outline, skipped: readonly string[] = [],
+  previous: readonly BookCoverage[] = []): Promise<ReadingResult> {
   run.signal.throwIfAborted()
   const plans = assignments(run.ctx, outline).map(plan => prepare(run, outline, plan))
   const books = plans.map(plan => plan.book)
   const sources = plans.flatMap(plan => [...plan.main, ...plan.auxiliary])
-  const progress = plans.map(plan => plan.coverage)
+  const progress = plans.map(plan => {
+    if (!skipped.includes(plan.book.id)) return plan.coverage
+    const saved = previous.find(book => book.bookId === plan.book.id) ?? plan.coverage
+    return { ...saved, gaps: [...new Set([...saved.gaps, '已按用户选择跳过本书的研究。'])] }
+  })
   const snapshot = () => {
     const books = progress.map(book => ({ ...book, gaps: [...book.gaps] }))
     const gaps = books.flatMap(book => book.gaps.map(gap => gap.includes(`《${book.title}》`) ? gap : `《${book.title}》${gap}`))
@@ -387,6 +400,7 @@ export async function readBooks(run: ResearchRun, outline: Outline): Promise<Rea
       progress[i] = value
       run.coverage(snapshot())
     }
+    if (skipped.includes(plan.book.id)) return { coverage: progress[i], pack: undefined }
     const result = await readBook(run, plan, report)
     report(result.coverage)
     return result

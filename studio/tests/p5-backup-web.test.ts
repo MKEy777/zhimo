@@ -218,6 +218,9 @@ test('桌面端 BackupDialog 全流程：创建下载、损坏包拦截、预检
     const dialog = page.getByRole('dialog', { name: '数据与备份' })
     await expect(dialog).toBeVisible()
     await expect(dialog).toContainText('当前资料库内容')
+    await expect(dialog).toContainText('Codex 会话、账号指纹')
+    await expect(dialog).toContainText('Codex 登录令牌')
+    await expect(dialog).toContainText('恢复后在本机重新登录 Codex')
     await expect(dialog).toContainText('字号 23 · 主题 夜读')
 
     // 1. Create backup and download it
@@ -243,6 +246,7 @@ test('桌面端 BackupDialog 全流程：创建下载、损坏包拦截、预检
     await input.setInputFiles(savedArchive)
     await expect(dialog).toContainText('校验通过 · 核对恢复内容', { timeout: 15_000 })
     await expect(dialog).toContainText('恢复完成后需要重新配置模型服务和 API 密钥')
+    await expect(dialog).toContainText('账号不同则历史保留、桌面线程不沿用')
     // Valid source_block note ("善假于物") must NOT appear as unlocatable; only 2 drifted notes!
     await expect(dialog).toContainText('未能精确重挂的划线或笔记（2 条）')
     await expect(dialog).toContainText('失配摘录')

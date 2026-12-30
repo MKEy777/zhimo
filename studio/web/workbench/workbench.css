@@ -1111,3 +1111,8 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.work-commission { display: grid; gap: 8px; margin: 0 0 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.work-commission p, .work-commission ol { margin: 0; }
+.agent-steer { display: flex; gap: 8px; margin: 0 0 8px; }
+.agent-steer input { flex: 1; min-width: 0; }

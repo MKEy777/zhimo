@@ -2,6 +2,15 @@ import type { ResearchActivity, ResearchCoverage, ResearchTask, ResearchTaskSumm
 import { AgentProblem } from '../agent/problem.js'
 import { conflict, digest, type Job, type Store } from '../commission/store.js'
 
+export const CODEX_USAGE_SQL = `
+    CREATE TABLE IF NOT EXISTS research_codex_turn (
+      job TEXT NOT NULL REFERENCES commission(id) ON DELETE CASCADE,
+      work TEXT NOT NULL, unit TEXT NOT NULL, request TEXT NOT NULL,
+      request_hash TEXT NOT NULL, thread_hash TEXT NOT NULL, turn_hash TEXT,
+      confirmed INTEGER NOT NULL DEFAULT 0, usage INTEGER,
+      PRIMARY KEY(job, work, request)
+    );`
+
 export function initRuntime(store: Store) {
   store.db.exec(`
     CREATE TABLE IF NOT EXISTS research_unit (
@@ -21,6 +30,7 @@ export function initRuntime(store: Store) {
       unknown INTEGER NOT NULL DEFAULT 1,
       PRIMARY KEY(job, work, unit)
     );
+    ${CODEX_USAGE_SQL}
     CREATE TABLE IF NOT EXISTS research_repair (
       job TEXT NOT NULL REFERENCES commission(id) ON DELETE CASCADE,
       work TEXT NOT NULL, section TEXT NOT NULL, requests INTEGER NOT NULL,
@@ -248,9 +258,15 @@ export function recoveryUnits(store: Store, job: Job, explicit: boolean) {
   return new Set(rows.map(row => String(row.id)))
 }
 
-export function clearPending(store: Store, job: Job): void {
+export function clearPending(store: Store, job: Job, bookId?: string): void {
   if (terminalJob(job)) return
   const reopen = recoveryUnits(store, job, true)
+  if (bookId || job.skippedBooks?.length) {
+    for (const id of reopen) {
+      const owner = readUnit(store, job, id)?.task.bookId
+      if (bookId ? owner !== bookId : owner && job.skippedBooks?.includes(owner)) reopen.delete(id)
+    }
+  }
   if (!reopen.size && !hasPending(store, job) &&
       !store.db.prepare('SELECT 1 FROM research_reply WHERE job=? AND work=? AND body IS NULL').get(...key(job))) return
   const clear = () => {

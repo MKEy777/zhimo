@@ -11,6 +11,9 @@ import react from '@vitejs/plugin-react'
 import Fastify from 'fastify'
 import { createServer } from 'vite'
 import { registerReader } from '../server/reader.js'
+import { registerCodex } from '../server/agent/provider-routes.js'
+import type { AgentProvider } from '../server/agent/provider.js'
+import { codexTrialModel } from '../shared/agent-provider.js'
 import { sampleBundle } from '../server/sample.js'
 import { loadLegacy } from '../server/library/index.js'
 import type { BrowserSettingsSnapshot } from '../shared/backup.js'
@@ -34,10 +37,11 @@ after(async () => { await browser?.close() })
 
 async function shot(page: Page, name: string) { await page.screenshot({ path: resolve(evidence, `${name}.png`), animations: 'disabled' }) }
 
-async function session(sample = sampleBundle(), viewport = { width: 1440, height: 900 }) {
+async function session(sample = sampleBundle(), viewport = { width: 1440, height: 900 }, codex?: AgentProvider) {
   const context = await browser.newContext({ viewport })
   const app = Fastify()
   const db = new DatabaseSync(':memory:')
+  if (codex) registerCodex(app, db, codex)
   const groups = [...structuredClone(legacy), sample]
   const getBundle = registerReader(app, db, groups)
   const requests: AgentRequest[] = []
@@ -366,6 +370,214 @@ test('本机无密钥模型、流式选段、工作台共享、改写采纳撤�
     await side.getByRole('button', { name: '发送消息' }).click()
     await expect(side.getByRole('alert')).toContainText('测试接口暂时不可用')
     await expect(side.getByRole('textbox')).toHaveValue('测试失败')
+    assert.deepEqual(run.errors, [])
+  } finally { await run.close() }
+})
+
+test('本机 Codex 按需检测、保存推理等级、试读、补充、停止与完整回复', { timeout: 60_000 }, async () => {
+  let detections = 0
+  let turns = 0
+  let closed = 0
+  let steered = ''
+  let finish!: () => void
+  const provider: AgentProvider = {
+    id: 'codex',
+    async discover() {
+      if (++detections === 1) return { state: 'signed-out' }
+      return { state: 'ready', version: '0.180.0', models: [
+        { id: codexTrialModel, label: 'GPT-6 Luna', efforts: ['low', 'medium'], defaultEffort: 'medium', isDefault: true },
+        { id: 'other', label: '其他模型', efforts: ['high'], defaultEffort: 'high', isDefault: false },
+      ] }
+    },
+    async open({ selection }) {
+      assert.deepEqual(selection, { model: codexTrialModel, effort: 'low' })
+      return {
+        threadId: 'private', activeTurnId: 'active',
+        async send(input, emit, signal) {
+          assert.match(input.text, /善假于物也。/)
+          assert.match(input.text, /受业解惑也。/)
+          emit({ type: 'start', selection })
+          emit({ type: 'delta', item: 0, text: '善假' })
+          if (++turns === 1) {
+            await new Promise<void>(resolve => {
+              finish = resolve
+              signal?.addEventListener('abort', finish, { once: true })
+            })
+            emit({ type: 'done', status: 'interrupted' })
+          } else {
+            emit({ type: 'message', item: 0, text: '善假于物。', phase: 'answer' })
+            emit({ type: 'done', status: 'completed' })
+          }
+        },
+        async steer(id, input) { assert.equal(id, 'active'); steered = input.text },
+        async interrupt(id) { assert.equal(id, 'active'); finish() },
+        async close() { closed++ },
+      }
+    },
+  }
+  const run = await session(sampleBundle(), { width: 1200, height: 820 }, provider)
+  const { page, base } = run
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const settings = page.getByRole('dialog', { name: '设置', exact: true })
+  const level = settings.getByLabel('推理等级')
+  const model = settings.getByLabel('Codex 模型')
+  try {
+    await page.goto(base)
+    await button('设置').click()
+    assert.equal(detections, 0)
+    await button('Codex').click()
+    await expect(settings).toContainText('请先在本机 Codex 登录')
+    await button('重新检测').click()
+    await expect(level).toHaveValue('medium')
+    await model.selectOption('other')
+    await expect(level).toHaveValue('high')
+    await expect(settings.getByText('开始试读', { exact: true })).toHaveCount(0)
+    await model.selectOption(codexTrialModel)
+    await level.selectOption('low')
+    await button('保存选择').click()
+    await expect(settings).toContainText('已保存本资料库')
+    await button('模型服务').click()
+    await button('Codex').click()
+    await expect(level).toHaveValue('low')
+    await shot(page, 'p81-codex-desktop')
+    await settings.getByRole('button', { name: '开始试读' }).click()
+    await expect(settings.locator('.codex-answer')).toHaveText('善假')
+    await settings.getByLabel('补充要求').fill('请举例')
+    await button('补充').click()
+    await expect(settings).toContainText('Codex 已收到补充要求')
+    assert.equal(steered, '请举例')
+    await button('停止试读').click()
+    await expect(settings).toContainText('试读已停止。')
+    await page.setViewportSize({ width: 360, height: 690 })
+    await settings.getByRole('button', { name: '开始试读' }).click()
+    await expect(settings).toContainText('试读完成。')
+    await expect(settings.locator('.codex-answer')).toHaveText('善假于物。')
+    await expect(settings.getByRole('region', { name: '试读回答' })).toBeInViewport({ ratio: 0.98 })
+    await expect(settings).not.toContainText('private')
+    assert.equal(await settings.evaluate(node => node.scrollWidth > node.clientWidth), false)
+    await shot(page, 'p81-codex-mobile')
+    assert.equal(turns, 2)
+    assert.equal(closed, 2)
+    assert.deepEqual(run.errors, [])
+  } finally { await run.close() }
+})
+
+test('Codex 项目在窄屏保留冲突草稿并同步跨端对话', { timeout: 60_000 }, async () => {
+  const sample = sampleBundle()
+  const run = await session(sample, { width: 360, height: 690 })
+  const { page, base } = run
+  const settings = page.getByRole('dialog', { name: '设置', exact: true })
+  const button = (name: string) => settings.getByRole('button', { name, exact: true })
+  const shelf = { id: 'shelf', kind: 'shelf', title: '书架主对话' }
+  const current = { ...shelf, revision: 0, messages: [], draft: '', pending: false }
+  const opened = { workspace: 'workspace', name: '知墨 · 测试', mode: 'native', sessions: [shelf], current }
+  const reading = { id: 'reading', kind: 'reading', title: sample.group.title }
+  const citation = sample.group.citations.help
+  let sends = 0
+  try {
+    await page.route(/\/api\/agent\/codex(?:\/|$)/, async route => {
+      const name = new URL(route.request().url()).pathname
+      if (name.endsWith('/codex')) return route.fulfill({ json: { state: 'ready', version: '0.180.0', projects: true, models: [
+        { id: codexTrialModel, label: 'GPT-6 Luna', efforts: ['low'], defaultEffort: 'low', isDefault: true },
+      ] } })
+      if (name.endsWith('/restored')) return route.fulfill({ json: [reading] })
+      if (name.endsWith('/restored/reading')) return route.fulfill({ json: {
+        messages: [{ role: 'assistant', text: '备份中的旧回答' }], draft: '迁移时的草稿',
+        groupId: sample.group.id, artifacts: [{ id: 'old-table', title: '备份表格', citations: [],
+          content: { kind: 'table', columns: ['作者', '观点'], rows: [['荀子', '善假于物']] } }],
+      } })
+      if (name.endsWith('/project')) return route.fulfill({ json: opened })
+      if (name.endsWith('/sessions')) return route.fulfill({ json: { ...opened, sessions: [shelf, reading], current: {
+        ...current, ...reading, groupId: sample.group.id, results: [{
+          id: 'receipt', title: '查证小结', summary: '借力的出处', citations: [{ ...citation, book: '劝学' }],
+        }],
+      } } })
+      if (name.endsWith('/send')) {
+        sends++
+        return route.fulfill({ status: 409, json: { error: '另一端仍在使用此会话。草稿已保留。' } })
+      }
+      return route.fulfill({ json: { ...opened, current: {
+        ...current, revision: 1, draft: '我的草稿', messages: [{ role: 'user', text: '桌面端补充的内容' }],
+      } } })
+    })
+    await page.goto(base)
+    await page.getByRole('button', { name: '设置', exact: true }).click()
+    await button('Codex').click()
+    await settings.getByText('查看备份中的 Codex 会话').click()
+    await settings.getByLabel('备份会话').selectOption('reading')
+    await expect(settings).toContainText('备份中的旧回答')
+    await expect(settings).toContainText('迁移时的草稿')
+    await expect(settings.getByRole('article', { name: '备份表格' })).toContainText('善假于物')
+    assert.equal(sends, 0)
+    await button('打开知墨项目').click()
+    const message = settings.getByLabel('消息')
+    await message.fill('我的草稿')
+    await button('发送').click()
+    await expect(settings).toContainText('草稿已保留')
+    await expect(message).toHaveValue('我的草稿')
+    await button('同步会话').click()
+    await expect(settings.getByRole('log')).toContainText('桌面端补充的内容')
+    await expect(message).toHaveValue('我的草稿')
+    assert.equal(sends, 1)
+    await settings.getByLabel('创建或打开会话').selectOption('reading:' + sample.group.id)
+    await button('打开').click()
+    await settings.getByText('查证小结 · 1 条原句', { exact: true }).click()
+    await settings.getByRole('button', { name: /核对原文/ }).click()
+    await expect(settings.locator('mark')).toHaveText(citation.quote)
+    await settings.getByRole('button', { name: /收起原文/ }).click()
+    await expect(settings.locator('mark')).toHaveCount(0)
+    assert.equal(await settings.evaluate(node => node.scrollWidth > node.clientWidth), false)
+    assert.deepEqual(run.errors, [])
+  } finally { await run.close() }
+})
+
+test('精读恢复 Codex 历史会话后，草稿和发送使用同一条会话', { timeout: 60_000 }, async () => {
+  const run = await session()
+  const { page, base, sample } = run
+  const reading = { id: 'restored-reading', title: '恢复的精读会话', kind: 'reading', scope: sample.group.id }
+  const opened = { workspace: 'workspace', mode: 'directory', sessions: [reading], current: {
+    ...reading, revision: 4, draft: '备份草稿', pending: false, messages: [{ role: 'assistant', text: '本地回答' }],
+  } }
+  const draft: string[] = []
+  const sent: string[] = []
+  try {
+    await page.route(/\/api\/agent\/codex(?:\/|$)/, async route => {
+      const request = route.request()
+      const path = new URL(request.url()).pathname
+      if (path.endsWith('/selection')) return route.fulfill({ json: {
+        saved: { model: codexTrialModel, effort: 'low' },
+      } })
+      if (path.endsWith('/sessions')) return route.fulfill({ json: { sessions: [reading] } })
+      if (path.endsWith('/draft')) {
+        draft.push(path)
+        return route.fulfill({ json: { saved: true } })
+      }
+      if (path.endsWith('/send')) {
+        sent.push(path)
+        const body = request.postDataJSON()
+        const current = { ...opened.current, revision: 5, completedRequest: body.requestId }
+        const events = [
+          { type: 'message', item: 0, phase: 'answer', text: '新的精读回答' },
+          { type: 'synced', view: { ...opened, current } }, { type: 'done', status: 'completed' },
+        ]
+        return route.fulfill({ contentType: 'text/event-stream', body: events.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join('') })
+      }
+      return route.fulfill({ json: opened })
+    })
+    await page.goto(base + '/#read/' + sample.group.id)
+    await page.getByRole('button', { name: '打开精读 Agent' }).click()
+    const side = page.getByLabel('精读 Agent', { exact: true })
+    await expect(side.getByRole('button', { name: '改用 Codex' })).toBeVisible()
+    await side.getByRole('button', { name: '历史会话' }).click()
+    await side.getByRole('button', { name: /恢复的精读会话/ }).click()
+    await expect(side.getByRole('textbox')).toHaveValue('备份草稿')
+    await side.getByRole('textbox').fill('换一个例子')
+    const path = '/api/agent/codex/project/workspace/sessions/restored-reading'
+    await expect.poll(() => draft.at(-1)).toBe(path + '/draft')
+    await side.getByRole('button', { name: '发送消息' }).click()
+    await expect(side).toContainText('新的精读回答')
+    assert.deepEqual(sent, [path + '/send'])
+    assert.deepEqual(run.requests, [])
     assert.deepEqual(run.errors, [])
   } finally { await run.close() }
 })

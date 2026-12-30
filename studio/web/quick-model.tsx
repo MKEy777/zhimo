@@ -4,20 +4,23 @@ import { change, messageOf } from './api'
 import type { SettingsProps } from './settings'
 import { Dialog, Trouble } from './ui'
 
-export function QuickModelDialog({ models, main, onClose, onAdvanced }: Pick<SettingsProps, 'models' | 'main'> & {
+export function QuickModelDialog({ models, main, onClose, onAdvanced, inline = false }: Pick<SettingsProps, 'models' | 'main'> & {
+  inline?: boolean
   onClose: () => void
   onAdvanced: () => void
 }) {
   const catalog = models.value
   const profile = catalog?.profiles.find(item => item.id === catalog.defaultId)
   const lock = useRef(false)
+  const content = catalog ? <QuickModelForm profile={profile} save={models.save} lock={lock}
+      onSaved={() => { main.retry(); onClose() }} onAdvanced={onAdvanced} />
+      : <div className="quick-model-body">{models.error ? <Trouble retry={models.retry}>{models.error}</Trouble>
+        : <p className="subtle" role="status">正在读取模型设置…</p>}</div>
+  if (inline) return content
   return <Dialog title="配置主模型" className="quick-model-dialog" onClose={() => {
     if (!lock.current) onClose()
   }}>
-    {catalog ? <QuickModelForm profile={profile} save={models.save} lock={lock}
-      onSaved={() => { main.retry(); onClose() }} onAdvanced={onAdvanced} />
-      : <div className="quick-model-body">{models.error ? <Trouble retry={models.retry}>{models.error}</Trouble>
-        : <p className="subtle" role="status">正在读取模型设置…</p>}</div>}
+    {content}
   </Dialog>
 }
 

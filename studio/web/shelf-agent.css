@@ -1,0 +1,85 @@
+.shelf-agent-wrap.shelf-dock {
+  background:linear-gradient(transparent,var(--canvas) 48px);
+  padding-top:12px;
+  pointer-events:none;
+}
+.shelf-composer {
+  pointer-events:auto;
+  max-width:820px;
+  margin-inline:auto;
+  border:1px solid var(--line-strong);
+  border-radius:14px;
+  background:var(--paper);
+  box-shadow:0 6px 24px #43372412;
+  overflow:auto;
+  max-height:80dvh;
+  overscroll-behavior:contain;
+}
+.shelf-composer:focus-within { border-color:var(--accent); }
+.shelf-input { padding:8px 15px 11px; display:grid; gap:5px; }
+.shelf-input > *, .shelf-connect > *, .shelf-job > * { min-width:0; }
+.shelf-input textarea {
+  width:100%;
+  border:none;
+  background:transparent;
+  outline:none;
+  padding:4px;
+  resize:vertical;
+  min-height:44px;
+  max-height:18dvh;
+  font:15px/1.55 var(--sans);
+}
+.shelf-input textarea::placeholder { color:var(--faint); }
+.shelf-input .subtle { font-size:12px; margin:0 4px; }
+.shelf-preview p:first-child { max-height:4.8em; overflow:auto; overflow-wrap:anywhere; color:var(--accent); }
+.shelf-tools, .shelf-sign, .shelf-files { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.shelf-sign { font:700 16px var(--serif); color:var(--accent); padding:0 6px; }
+.shelf-tools .quiet, .shelf-files .quiet, .shelf-tools select {
+  font-size:12px;
+  color:var(--muted);
+  padding:4px 6px;
+  min-height:29px;
+  overflow-wrap:anywhere;
+  max-width:100%;
+}
+.shelf-tools select { background:transparent; border:1px solid var(--line); border-radius:5px; }
+.shelf-tools .shelf-reading, .shelf-tools .solid { margin-left:auto; }
+.shelf-tools .solid { border-radius:8px; }
+.shelf-files { max-height:12dvh; overflow:auto; }
+.shelf-files .quiet { background:var(--accent-light); color:var(--accent); }
+.shelf-files span { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.shelf-connect, .shelf-history, .shelf-job { border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+.shelf-connect, .shelf-history { padding:15px 20px; max-height:42dvh; overflow:auto; }
+.shelf-connect select { padding:6px; background:var(--paper); border:1px solid var(--line-strong); border-radius:4px; }
+.shelf-history p { width:fit-content; padding:8px; font-size:14px; line-height:1.7; white-space:pre-wrap; }
+.shelf-history .user { margin-left:auto; border-radius:7px; background:var(--accent-light); }
+.shelf-job > .commission-section-head { padding:5px 14px; background:var(--surface); font-size:13px; }
+.shelf-job > .commission-section-head strong { flex:1; max-height:3.2em; overflow:auto; }
+.shelf-job .commission-body { max-height:48dvh; grid-template-columns:minmax(0,1fr); }
+@media (min-width:641px) and (max-height:840px) {
+  .shelf-screen:has(.shelf-dock) .shelf-main { padding-top:24px; padding-bottom:16px; }
+  .shelf-screen:has(.shelf-dock) .shelf-intro { margin-bottom:16px; padding-bottom:12px; }
+  .shelf-screen:has(.shelf-dock) .shelf-intro h1 { font-size:48px; }
+  .shelf-screen:has(.shelf-dock) .sample-card:only-child .cover-window { min-height:245px; }
+}
+@media (min-width:641px) and (max-height:660px) {
+  .shelf-screen:has(.shelf-dock) .shelf-main { padding-top:12px; padding-bottom:0; }
+  .shelf-screen:has(.shelf-dock) .shelf-intro { margin-bottom:8px; padding-bottom:8px; }
+  .shelf-screen:has(.shelf-dock) .shelf-intro h1 { font-size:36px; }
+  .shelf-screen:has(.shelf-dock) .shelf-intro p { margin-top:5px; }
+  .shelf-screen:has(.shelf-dock) .bookshelf { margin-top:10px; }
+  .shelf-screen:has(.shelf-dock) .sample-card:only-child .cover-window { min-height:200px; }
+  .shelf-screen:has(.shelf-dock) .sample-card:only-child .book-object { scale:.8; }
+  .shelf-screen:has(.shelf-dock) .sample-card:only-child .book-info { padding:12px 18px; gap:6px 12px; }
+  .shelf-input { gap:2px; padding-block:4px; }
+  .shelf-input textarea { height:36px; min-height:36px; }
+}
+@media (max-width:600px) {
+  .shelf-input { padding:7px 8px; }
+  .shelf-tools { gap:3px; }
+  .shelf-tools .solid { padding:5px 8px; font-size:12px; gap:3px; }
+  .shelf-tools .solid svg { display:none; }
+  .shelf-connect, .shelf-history { padding:10px; }
+  .shelf-connect .model-profile-row { grid-template-columns:minmax(0,1fr); }
+  .shelf-input textarea { font-size:14px; }
+}
