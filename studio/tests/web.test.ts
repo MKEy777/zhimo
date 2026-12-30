@@ -374,6 +374,37 @@ test('本机无密钥模型、流式选段、工作台共享、改写采纳撤�
   } finally { await run.close() }
 })
 
+test('带引文的结构化改写刷新后仍能从正文撤销', { timeout: 60_000 }, async () => {
+  const run = await session()
+  const { page, base, sample } = run
+  try {
+    const chapter = sample.group.chapters[0]
+    const original = chapter.blocks.find(block => block.id === 'boat')!
+    const part = { chapterId: chapter.id, blockId: original.id, from: 0, to: original.text.length, text: original.text }
+    const replacement = '借船可以渡河，向老师请教可以解惑。'
+    const headers = { 'X-Zhimo': 'studio' }
+    const path = base + '/api/groups/' + sample.group.id + '/rewrites/'
+    const preview = await page.request.post(path + 'preview', {
+      headers, data: { range: { parts: [part] }, paragraphs: [{ text: replacement, citations: ['boat', 'ask'] }] },
+    })
+    assert.ok(preview.ok(), await preview.text())
+    const { id } = await preview.json()
+    const applied = await page.request.post(path + id + '/apply', { headers, data: { opId: crypto.randomUUID() } })
+    assert.ok(applied.ok(), await applied.text())
+    await page.goto(base + '/#read/' + sample.group.id)
+    await expect(page.getByText(replacement, { exact: true })).toBeVisible()
+    await page.reload()
+    const block = page.locator('[data-reading-block]').filter({ hasText: replacement })
+    await expect(block.locator('button.citation')).toHaveCount(2)
+    await block.getByRole('button', { name: '撤销改写' }).click()
+    const restored = page.locator('[data-reading-block="boat"]')
+    await expect(restored.locator('[data-reading-text]')).toHaveText(part.text)
+    await expect(restored.locator('button.citation')).toHaveCount(1)
+    await expect(page.getByRole('button', { name: '撤销改写' })).toHaveCount(0)
+    assert.deepEqual(run.errors, [])
+  } finally { await run.close() }
+})
+
 test('本机 Codex 按需检测、保存推理等级、试读、补充、停止与完整回复', { timeout: 60_000 }, async () => {
   let detections = 0
   let turns = 0

@@ -117,7 +117,7 @@ const ParagraphView = memo(function ParagraphView({ block, chapterId, located, c
       }).join(' · ')}
     </button>}
     {rich && onBlockNote && <button className="quiet" onClick={() => onBlockNote({ kind: 'block', chapterId, blockId: block.id })}>给本段记笔记</button>}
-    {block.edited && <button className="quiet undo-button" onClick={() => onUndo(chapterId, block)}><Undo2 size={14} />撤销改写</button>}
+    {(block.edited || block.rewriteId) && <button className="quiet undo-button" onClick={() => onUndo(chapterId, block)}><Undo2 size={14} />撤销改写</button>}
   </div>
 })
 
