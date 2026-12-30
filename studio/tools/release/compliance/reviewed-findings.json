@@ -2,8 +2,8 @@
   {
     "rule": "credential-url",
     "path": "tests/commission.test.ts",
-    "sha256": "5754f0df83a6ab3cd4dc50becf475377dd61597062d4ba1cdf280f845434a367",
-    "lines": [665],
+    "sha256": "8386f4ffced7c56845bd7944d3787ea6e3f6972e51ad3f54e9b5d1c9d75c3e69",
+    "lines": [705],
     "reason": "Synthetic example.test URL used to verify that the commission plan exposes only the service origin."
   },
   {
