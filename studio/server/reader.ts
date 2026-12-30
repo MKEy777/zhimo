@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { FastifyInstance } from 'fastify'
 import type { Paragraph, ReadingBundle, ReadingPosition } from '../shared/types.js'
+import { registerArchiveAccess } from './archive-access/index.js'
 import { registerRewrites, replayRewrites } from './rewrites/index.js'
 
 const address = z.object({chapterId: z.string(), blockId: z.string()})
@@ -110,8 +111,9 @@ export function registerReader(app: FastifyInstance, db: DatabaseSync, bundles: 
   const missing = {error:'找不到这份阅读资料，请返回书架重试。'}
   type WithGroup = { Params: {groupId: string} }
   app.get('/api/groups', async () => Array.from(library.values(), ({group}) => {
-    const { id, title, description, sample, books, chapters, progress, light, format, incomplete, gaps } = group
+    const { id, title, description, sample, books, chapters, progress, light, format, incomplete, gaps, hasResearch } = group
     return { id, title, description, sample, light, format, incomplete, gaps, books, progress,
+      ...(hasResearch ? { hasResearch: true } : {}),
       chapters: chapters.map(({id,title}) => ({id,title})) }
   }))
   app.get<WithGroup>('/api/groups/:groupId', async (req, res) =>
@@ -179,6 +181,7 @@ export function registerReader(app: FastifyInstance, db: DatabaseSync, bundles: 
       return changed
     })
   }
+  registerArchiveAccess(app, getBundle)
   const listGroups = () => Array.from(library.values(), ({ group }) => ({ id: group.id, title: group.title }))
   return Object.assign(getBundle, { install, remove, size: () => library.size, listGroups, preview })
 }

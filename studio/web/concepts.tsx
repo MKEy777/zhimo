@@ -26,8 +26,9 @@ export function CitationLinks({ ids, group, onSource }: { ids: string[]; group: 
   </>
 }
 
-function ConceptText({ concept, group, onSource, onLocate, onOpen, onNote }: {
+function ConceptText({ concept, group, onSource, onLocate, onOpen, onNote, onResearch }: {
   concept: Concept; group: ReaderGroup; onSource: OpenCitation; onLocate?: () => void; onOpen?: (id: string) => void; onNote?: (target: NoteTarget) => void
+  onResearch?: (concept: Concept) => void
 }) {
   const book = group.books.find(entry => entry.id === concept.bookId)
   return <div className="concept-text">
@@ -39,6 +40,7 @@ function ConceptText({ concept, group, onSource, onLocate, onOpen, onNote }: {
     {concept.distinction && <p className="concept-note"><strong>辨析</strong>{concept.distinction}</p>}
     {concept.citations.length > 0 && <div className="concept-refs"><h4>查原文</h4><CitationLinks ids={concept.citations} group={group} onSource={onSource} /></div>}
     {concept.aliases.length > 0 && <details className="concept-alias"><summary>其他名称与原文术语</summary>{concept.aliases.join('、')}</details>}
+    {onResearch && <button className="quiet return-term" onClick={() => onResearch(concept)}><BookOpen size={15} />查看研究资料</button>}
     {onNote && <button className="quiet return-term" onClick={() => onNote({ kind: 'concept', conceptId: concept.id })}>给词义记笔记</button>}
     {onLocate && <button className="quiet return-term" onClick={onLocate}><ArrowRight size={15} />在读本中查看</button>}
     {onOpen && concept.links.length > 0 && <div className="related-terms"><h4>相关概念</h4>{concept.links.map(link => {
@@ -54,8 +56,9 @@ export interface Peek {
   term: string
 }
 
-export function ConceptPeek({ peek, group, onSource, onClose, onIndex, onNote }: {
+export function ConceptPeek({ peek, group, onSource, onClose, onIndex, onNote, onResearch }: {
   peek: Peek; group: ReaderGroup; onSource: OpenCitation; onClose: () => void; onIndex: (id: string) => void; onNote?: (target: NoteTarget) => void
+  onResearch?: (concept: Concept) => void
 }) {
   const choices = peek.ids.flatMap(id => group.concepts.find(concept => concept.id === id) ?? [])
   const [selected, setSelected] = useState(choices.length === 1 ? choices[0].id : '')
@@ -121,14 +124,15 @@ export function ConceptPeek({ peek, group, onSource, onClose, onIndex, onNote }:
         <span>{concept.title}</span><small>{book ? `《${book.title}》${book.author ? ` · ${book.author}` : ''}` : concept.definition.slice(0, 24)}</small>
       </button>
     })}</div>}
-    {selectedConcept && <><ConceptText concept={selectedConcept} onNote={onNote} group={group} onSource={onSource} />
+    {selectedConcept && <><ConceptText concept={selectedConcept} onNote={onNote} onResearch={onResearch} group={group} onSource={onSource} />
       <button className="quiet peek-index" onClick={() => onIndex(selectedConcept.id)}><Network size={15} />在概念图中查看</button></>}
   </aside>
 }
 
-export function ConceptIndex({ group, initial, onClose, onSource, onJump, places, onNote, suspended }: {
+export function ConceptIndex({ group, initial, onClose, onSource, onJump, places, onNote, onResearch, suspended }: {
   group: ReaderGroup; initial?: string; onClose: () => void; onSource: OpenCitation;
   onJump: (place: ConceptPlace) => void; places: Map<string, ConceptPlace>; suspended?: boolean; onNote?: (target: NoteTarget) => void
+  onResearch?: (concept: Concept) => void
 }) {
   const [tab, setTab] = useState<'list' | 'graph'>(initial ? 'graph' : 'list')
   const firstLinked = group.concepts.find(concept => concept.links.length)?.id || group.concepts[0]?.id || ''
@@ -261,7 +265,7 @@ export function ConceptIndex({ group, initial, onClose, onSource, onJump, places
             {!!alternatives?.length && <details className="sense-compare"><summary>同名词义对照</summary>
               <div>{[concept, ...alternatives].map(c => <article key={c.id}><button className="quiet" onClick={() => open(c.id)}>{books.get(c.bookId)?.title}</button><p>{c.definition}</p></article>)}</div>
             </details>}
-            <ConceptText concept={concept} onNote={onNote} group={group} onSource={onSource} onLocate={place ? () => onJump(place) : undefined} onOpen={open} />
+            <ConceptText concept={concept} onNote={onNote} onResearch={onResearch} group={group} onSource={onSource} onLocate={place ? () => onJump(place) : undefined} onOpen={open} />
           </>}
         </section>
       </div>

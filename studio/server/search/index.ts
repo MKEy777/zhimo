@@ -20,6 +20,7 @@ import {
   computeSourceRevision,
   validateCursor,
 } from './revision.js'
+import { projectResearch, researchEnabled } from './research.js'
 
 export type SearchServiceOptions = SearchClientOptions
 
@@ -33,13 +34,15 @@ export interface SearchHandle {
 
 const searchRequestSchema = z.object({
   query: z.string(),
-  scope: z.enum(['all', 'reader', 'source', 'concept', 'note']).optional().default('all'),
+  scope: z.enum(['all', 'reader', 'source', 'concept', 'note', 'research']).optional().default('all'),
   filters: z
     .object({
       bookId: z.string().max(200).optional(),
       sourceId: z.string().max(200).optional(),
       chapterId: z.string().max(200).optional(),
       tag: z.string().max(120).optional(),
+      researchKind: z.enum(['book', 'concept', 'topic', 'overview']).optional(),
+      relation: z.string().max(200).optional(),
     })
     .optional(),
   options: z
@@ -167,6 +170,9 @@ export function registerSearch(
             chapters: bundle.group.chapters,
             concepts: bundle.group.concepts,
             notes,
+            research: researchEnabled(bundle.group.hasResearch, bundle.researchArchive)
+              ? projectResearch(bundle.researchArchive)
+              : [],
             facets,
             revision,
           },

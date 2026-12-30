@@ -7,7 +7,7 @@ const roots = [
   '@earendil-works/pi-agent-core', '@earendil-works/pi-ai', '@earendil-works/pi-coding-agent',
   '@earendil-works/pi-schema', '@fastify/static', '@modelcontextprotocol/server', '@napi-rs/canvas', 'chardet', 'fastify',
   'foliate-js', 'jsdom', 'jsonrepair', 'katex', 'mermaid', 'opencc-js', 'parse5', 'pdf-lib',
-  'pdfjs-dist', 'prosemirror-transform', 'remark', 'remark-gfm', 'yauzl', 'zod',
+  'pdfjs-dist', 'prosemirror-transform', 'remark', 'remark-gfm', 'yauzl', 'yazl', 'zod',
 ]
 
 export async function serverPackages(source, target) {

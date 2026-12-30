@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, Filter, RotateCcw, Search, X } from 'lucide-react'
 import type { SearchProps } from '../../shared/location'
+import { RESEARCH_KIND_LABELS, RESEARCH_KINDS } from '../../shared/archive'
 import {
   SEARCH_CATEGORIES,
   SEARCH_CATEGORY_LABELS,
@@ -28,8 +29,12 @@ function defaultFacetsFromGroup(group: SearchProps['group']): SearchFacets {
     tags: [],
     hasConcepts: group.format !== 'report' && group.concepts.length > 0,
     noteCount: 0,
+    hasResearch: group.hasResearch === true,
+    researchEntries: [],
   }
 }
+
+const RESEARCH_KIND_OPTIONS = RESEARCH_KINDS.map(value => ({ value, label: RESEARCH_KIND_LABELS[value] }))
 
 function countActiveFilters(filters: SearchFilters): number {
   let count = 0
@@ -37,11 +42,20 @@ function countActiveFilters(filters: SearchFilters): number {
   if (filters.sourceId) count++
   if (filters.chapterId) count++
   if (filters.tag) count++
+  if (filters.researchKind) count++
+  if (filters.relation) count++
   return count
 }
 
 function sanitizeFiltersForScope(scope: SearchScope, filters: SearchFilters): SearchFilters {
   if (scope === 'all') return { ...filters }
+  if (scope === 'research') {
+    const next: SearchFilters = {}
+    if (filters.bookId) next.bookId = filters.bookId
+    if (filters.researchKind) next.researchKind = filters.researchKind
+    if (filters.relation) next.relation = filters.relation
+    return next
+  }
   if (scope === 'reader') return filters.chapterId ? { chapterId: filters.chapterId } : {}
   if (scope === 'source') {
     const next: SearchFilters = {}
@@ -413,12 +427,20 @@ export function SearchPanel({ group, visible, revision, onClose, onVisit }: Sear
     if (!nextFilters.sourceId) delete nextFilters.sourceId
     if (!nextFilters.chapterId) delete nextFilters.chapterId
     if (!nextFilters.tag) delete nextFilters.tag
+    if (!nextFilters.researchKind) delete nextFilters.researchKind
+    if (!nextFilters.relation) delete nextFilters.relation
 
     // If book filter changed, clear incompatible source volume filter.
     if ('bookId' in patch && nextFilters.bookId && nextFilters.sourceId) {
       const selectedSource = facets.sources.find(src => src.id === nextFilters.sourceId)
       if (selectedSource && selectedSource.bookId !== nextFilters.bookId) {
         delete nextFilters.sourceId
+      }
+    }
+    if ('bookId' in patch && nextFilters.bookId && nextFilters.relation) {
+      const related = facets.researchEntries.find(entry => entry.id === nextFilters.relation)
+      if (related && related.bookIds.length > 0 && !related.bookIds.includes(nextFilters.bookId)) {
+        delete nextFilters.relation
       }
     }
 
@@ -516,9 +538,12 @@ export function SearchPanel({ group, visible, revision, onClose, onVisit }: Sear
     if (facets.hasConcepts || scope === 'concept') {
       list.push({ value: 'concept', label: '概念', count: counts?.concept.blocks })
     }
+    if (facets.hasResearch || scope === 'research') {
+      list.push({ value: 'research', label: '研究资料', count: counts?.research.blocks })
+    }
     list.push({ value: 'note', label: '笔记', count: counts?.note.blocks })
     return list
-  }, [facets.hasConcepts, response, scope])
+  }, [facets.hasConcepts, facets.hasResearch, response, scope])
 
   const filteredSources = useMemo(() => {
     if (!filters.bookId) return facets.sources
@@ -542,11 +567,16 @@ export function SearchPanel({ group, visible, revision, onClose, onVisit }: Sear
       .filter(section => section.hits.length > 0)
   }, [scope, items, response])
 
-  const showBookFilter = (scope === 'all' || scope === 'source' || scope === 'concept') && facets.books.length > 0
+  const showBookFilter = (scope === 'all' || scope === 'source' || scope === 'concept' || scope === 'research') && facets.books.length > 0
   const showSourceFilter = (scope === 'all' || scope === 'source') && filteredSources.length > 0
   const showChapterFilter = (scope === 'all' || scope === 'reader') && facets.chapters.length > 0
   const showTagFilter = (scope === 'all' || scope === 'note') && facets.tags.length > 0
-  const hasAnyFilterControl = showBookFilter || showSourceFilter || showChapterFilter || showTagFilter
+  const showResearchFilters = (scope === 'all' || scope === 'research') && (facets.hasResearch || scope === 'research')
+  const researchKindOptions = RESEARCH_KIND_OPTIONS.filter(item =>
+    facets.researchEntries.some(entry => entry.kind === item.value))
+  const relationOptions = facets.researchEntries.filter(entry =>
+    !filters.bookId || entry.bookIds.length === 0 || entry.bookIds.includes(filters.bookId))
+  const hasAnyFilterControl = showBookFilter || showSourceFilter || showChapterFilter || showTagFilter || showResearchFilters
 
   function renderHitCard(hit: SearchHit) {
     const occIndex = Math.min(occIndexByHit[hit.id] ?? 0, Math.max(0, hit.matches.length - 1))
@@ -681,7 +711,7 @@ export function SearchPanel({ group, visible, revision, onClose, onVisit }: Sear
               className="zs-input"
               data-zs-focus="input"
               aria-label="搜索当前书组"
-              placeholder="搜索读本、原著、概念、笔记…"
+              placeholder={facets.hasResearch || group.hasResearch ? '搜索读本、原著、概念、研究资料、笔记…' : '搜索读本、原著、概念、笔记…'}
               value={inputText}
               onChange={event => handleInputChange(event.target.value)}
               onKeyDown={handleInputKeyDown}
@@ -824,6 +854,44 @@ export function SearchPanel({ group, visible, revision, onClose, onVisit }: Sear
                   {facets.chapters.map(chapter => (
                     <option key={chapter.id} value={chapter.id}>
                       {chapter.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {showResearchFilters && researchKindOptions.length > 0 && (
+              <label className="zs-filter-field">
+                <span>资料类型</span>
+                <select
+                  className="zs-select"
+                  data-zs-focus="filter:kind"
+                  aria-label="按研究资料类型筛选"
+                  value={filters.researchKind ?? ''}
+                  onChange={event => handleFilterChange({
+                    researchKind: (event.target.value || undefined) as SearchFilters['researchKind'],
+                  })}
+                >
+                  <option value="">全部类型</option>
+                  {researchKindOptions.map(item => (
+                    <option key={item.value} value={item.value}>{item.label}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {showResearchFilters && relationOptions.length > 0 && (
+              <label className="zs-filter-field">
+                <span>关联条目</span>
+                <select
+                  className="zs-select"
+                  data-zs-focus="filter:relation"
+                  aria-label="按关联的研究条目筛选"
+                  value={filters.relation ?? ''}
+                  onChange={event => handleFilterChange({ relation: event.target.value || undefined })}
+                >
+                  <option value="">全部关联</option>
+                  {relationOptions.map(entry => (
+                    <option key={entry.id} value={entry.id}>
+                      {RESEARCH_KIND_LABELS[entry.kind]} · {entry.title}
                     </option>
                   ))}
                 </select>

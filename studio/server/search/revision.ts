@@ -1,8 +1,12 @@
 import { z } from 'zod'
 import type { NoteSearchRow } from '../../shared/location.js'
 import type { ReadingBundle, SourceDocument } from '../../shared/types.js'
+import type { ResearchKind } from '../../shared/archive.js'
 import type { SearchFacets, SearchFilters, SearchScope } from '../../shared/search.js'
 import type { NormalizedOptions } from './normalize.js'
+import { projectResearch, researchEnabled } from './research.js'
+
+const RESEARCH_KINDS = new Set<ResearchKind>(['book', 'concept', 'topic', 'overview'])
 
 const FNV_OFFSET_1 = 0x811c9dc5 | 0
 const FNV_OFFSET_2 = 0x9e3779b9 | 0
@@ -102,6 +106,28 @@ export function computeDynamicRevision(bundle: ReadingBundle, notes: NoteSearchR
     for (const tag of note.tags) hasher.addString(tag)
   }
 
+  const archive = bundle.researchArchive
+  if (researchEnabled(group.hasResearch, archive)) {
+    hasher.addInt(1)
+    const docs = projectResearch(archive)
+    hasher.addInt(docs.length)
+    for (const doc of docs) {
+      hasher.addString(doc.id)
+      hasher.addString(doc.kind)
+      hasher.addString(doc.title)
+      hasher.addInt(doc.bookIds.length)
+      for (const id of doc.bookIds) hasher.addString(id)
+      hasher.addInt(doc.related.length)
+      for (const id of doc.related) hasher.addString(id)
+      hasher.addInt(doc.fields.length)
+      for (const field of doc.fields) {
+        hasher.addString(field.field)
+        hasher.addString(field.label)
+        hasher.addString(field.text)
+      }
+    }
+  }
+
   return hasher.hex()
 }
 
@@ -130,6 +156,15 @@ export function buildFacets(bundle: ReadingBundle, notes: NoteSearchRow[]): Sear
     tags,
     hasConcepts: bundle.group.format !== 'report' && bundle.group.concepts.length > 0,
     noteCount: notes.length,
+    hasResearch: researchEnabled(bundle.group.hasResearch, bundle.researchArchive),
+    researchEntries: researchEnabled(bundle.group.hasResearch, bundle.researchArchive)
+      ? bundle.researchArchive.entries.map(entry => ({
+          id: entry.id,
+          title: entry.title,
+          kind: entry.kind,
+          bookIds: [...entry.bookIds],
+        }))
+      : [],
   }
 }
 
@@ -139,6 +174,8 @@ export function cleanFilters(filters?: SearchFilters): SearchFilters {
   if (filters?.sourceId?.trim()) out.sourceId = filters.sourceId.trim()
   if (filters?.chapterId?.trim()) out.chapterId = filters.chapterId.trim()
   if (filters?.tag?.trim()) out.tag = filters.tag.trim()
+  if (filters?.researchKind && RESEARCH_KINDS.has(filters.researchKind)) out.researchKind = filters.researchKind
+  if (filters?.relation?.trim()) out.relation = filters.relation.trim()
   return out
 }
 
@@ -146,12 +183,14 @@ const cursorSchema = z.object({
   v: z.literal(1),
   g: z.string().min(1),
   q: z.string().min(1),
-  s: z.enum(['all', 'reader', 'source', 'concept', 'note']),
+  s: z.enum(['all', 'reader', 'source', 'concept', 'note', 'research']),
   f: z.object({
     bookId: z.string().optional(),
     sourceId: z.string().optional(),
     chapterId: z.string().optional(),
     tag: z.string().optional(),
+    researchKind: z.enum(['book', 'concept', 'topic', 'overview']).optional(),
+    relation: z.string().optional(),
   }),
   o: z.object({
     ignoreCase: z.boolean(),
@@ -200,7 +239,9 @@ export function validateCursor(
     (data.f.bookId ?? undefined) === expected.filters.bookId &&
     (data.f.sourceId ?? undefined) === expected.filters.sourceId &&
     (data.f.chapterId ?? undefined) === expected.filters.chapterId &&
-    (data.f.tag ?? undefined) === expected.filters.tag
+    (data.f.tag ?? undefined) === expected.filters.tag &&
+    (data.f.researchKind ?? undefined) === expected.filters.researchKind &&
+    (data.f.relation ?? undefined) === expected.filters.relation
 
   if (
     data.g !== expected.groupId ||

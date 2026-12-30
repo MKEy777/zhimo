@@ -1,3 +1,4 @@
+import type { ResearchKind } from './archive.js'
 import type { ReaderGroup, ReadingBundle } from './types.js'
 
 /** Group-scoped targets. All offsets address the original UTF-16 text. */
@@ -6,7 +7,8 @@ export type TextTarget =
   | { kind: 'source'; sourceId: string; block: number; from: number; to: number; text: string }
 export type NoteTarget = TextTarget | { kind: 'concept'; conceptId: string } |
   { kind: 'block'; chapterId: string; blockId: string }
-export type ReadingTarget = NoteTarget | { kind: 'note'; id: string }
+export type ResearchTarget = { kind: 'research'; entryId: string; researchKind: ResearchKind }
+export type ReadingTarget = NoteTarget | { kind: 'note'; id: string } | ResearchTarget
 
 export interface NoteSearchRow {
   id: string

@@ -1,6 +1,14 @@
 import type { Citation } from './types.js'
 
 export type ResearchKind = 'book' | 'concept' | 'topic' | 'overview'
+export const RESEARCH_KINDS: readonly ResearchKind[] = ['overview', 'book', 'concept', 'topic']
+export const RESEARCH_KIND_LABELS: Record<ResearchKind, string> = {
+  overview: '总览',
+  book: '单书笔记',
+  concept: '概念',
+  topic: '专题',
+}
+
 export interface ResearchLine {
   text: string
   citations: string[]
@@ -69,4 +77,26 @@ export type ResearchIndex = Pick<ResearchArchive, 'version' | 'coverage'> & {
   findings: CrossBookFinding[]
 }
 export interface ResearchDetail { entry: ResearchEntry; citations: Record<string, Citation> }
+
+/** A topic may repeat a finding in its summary and its breakdown. Keep distinct
+ * commentary and evidence, including when a finding is also shown separately. */
+export function researchSections(entry: ResearchEntry,
+  separate: readonly Pick<CrossBookFinding, 'id' | 'type' | 'explanation' | 'leftRef' | 'rightRef'>[] = []) {
+  if (entry.kind !== 'topic') return entry.sections
+  const shown = new Map(separate.map(finding => [finding.id, finding]))
+  const seen = new Set<string>()
+  return entry.sections.flatMap(section => {
+    const lines = section.lines.filter(line => {
+      if (!line.findingId) return true
+      const finding = shown.get(line.findingId)
+      if (finding && !line.gap && line.text === finding.type + ' · ' + finding.explanation &&
+          line.citations.every(ref => ref === finding.leftRef || ref === finding.rightRef)) return false
+      const key = JSON.stringify([line.findingId, line.text, line.citations, line.claimIds, line.gap])
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    return lines.length ? [{ ...section, lines }] : []
+  })
+}
 

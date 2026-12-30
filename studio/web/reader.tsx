@@ -2,7 +2,7 @@ import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect
 import { computePosition, flip, offset, shift } from '@floating-ui/dom'
 import { createPortal } from 'react-dom'
 import type { AppDestination, RewritePreview, RewriteResult } from '../shared/workbench'
-import { ArrowLeft, ArrowUpRight, BookOpen, Check, ChevronRight, GitBranch, List, Network, PanelLeftClose, Send, Sparkles, Type, Undo2, NotebookPen, Search, Highlighter } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, BookMarked, BookOpen, Check, ChevronRight, GitBranch, List, Network, PanelLeftClose, Send, Sparkles, Type, Undo2, NotebookPen, Search, Highlighter } from 'lucide-react'
 import type { Chapter, Paragraph, Passage, ReaderGroup, ReadingPosition } from '../shared/types'
 import { useAgent } from './agent-state'
 import { api, change, groupApi, messageOf } from './api'
@@ -19,6 +19,7 @@ import { align, readingAnchor, selectionIn } from './reading/navigation'
 import { useHighlights } from './reading/highlights'
 import { blockKey, fragments, indexMarks, type Hit } from './reading/ranges'
 import { validRange, type NotebookProps, type NoteTarget, type ReaderMark, type ReadingTarget } from '../shared/location'
+import type { ResearchFocus } from './research-archive'
 import { fetchMarks } from './annotations/api'
 import { deferredComponent } from './deferred-component'
 import './reading/reading.css'
@@ -28,6 +29,7 @@ const localProgress = new Map<string, ReadingPosition>()
 const AgentPanel = deferredComponent(async () => ({ default: (await import('./agent')).AgentPanel }), '精读 Agent')
 const Notebook = deferredComponent(async () => ({ default: (await import('./annotations')).Notebook }), '笔记与划线')
 const SearchPanel = deferredComponent(async () => ({ default: (await import('./search')).SearchPanel }), '全文检索')
+const ResearchArchivePanel = deferredComponent(async () => ({ default: (await import('./research-archive')).ResearchArchivePanel }), '研究资料')
 const ReportGraphView = deferredComponent(async () => ({ default: (await import('./workbench/report-graph')).ReportGraphView }), '报告主干图')
 const BackupDialog = lazy(() => import('./backup').then(module => ({ default: module.BackupDialog })))
 const progressWrites = new Map<string, Promise<unknown>>()
@@ -161,10 +163,12 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
   const [peek, setPeek] = useState<Peek>()
   const [citationId, setCitationId] = useState('')
   const [sourceHit, setSourceHit] = useState<ReaderGroup['citations'][string]>()
-  const [panel, setPanel] = useState<'notes' | 'search'>()
+  const [panel, setPanel] = useState<'notes' | 'search' | 'research'>()
   const currentPanel = useRef(panel)
   currentPanel.current = panel
   const [searchUsed, setSearchUsed] = useState(false)
+  const [researchUsed, setResearchUsed] = useState(false)
+  const [researchFocus, setResearchFocus] = useState<ResearchFocus>()
   const highlights = useHighlights(id)
   const [notesUsed, setNotesUsed] = useState(!!highlights.next)
   const [narrow, setNarrow] = useState(() => window.matchMedia(narrowReader).matches)
@@ -181,6 +185,7 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
   const focusBeforeLookup = useRef<HTMLElement | null>(null)
   const searchTrigger = useRef<HTMLButtonElement>(null)
   const notesTrigger = useRef<HTMLButtonElement>(null)
+  const researchTrigger = useRef<HTMLButtonElement>(null)
   const panelOpener = useRef<HTMLElement | null>(null)
   const fromSearch = useRef(false)
   const [selected, setSelected] = useState<ReturnType<typeof selectionIn>>()
@@ -396,31 +401,41 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
       }
     })
   }
-  function panelVisibility(next?: 'notes' | 'search') {
+  function panelVisibility(next?: 'notes' | 'search' | 'research') {
     keepLayout()
     if (next === 'search') setSearchUsed(true)
     if (next === 'notes') setNotesUsed(true)
+    if (next === 'research') setResearchUsed(true)
     setPanel(next)
     setReaderPrefs(false)
     setPeek(undefined)
     setSelected(undefined)
   }
-  function togglePanel(next: 'notes' | 'search') {
+  function togglePanel(next: 'notes' | 'search' | 'research') {
     if (origin.current) leavePreview(false)
     if (next === panel) return closePanel()
     fromSearch.current = false
-    panelOpener.current = next === 'search' ? searchTrigger.current : notesTrigger.current
+    panelOpener.current = next === 'search' ? searchTrigger.current : next === 'research' ? researchTrigger.current : notesTrigger.current
     panelVisibility(next)
+  }
+  function openResearchPanel(focus: Omit<ResearchFocus, 'serial'>) {
+    if (origin.current) leavePreview(false)
+    if (currentPanel.current === 'search') fromSearch.current = true
+    else if (currentPanel.current !== 'research') {
+      panelOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : researchTrigger.current
+    }
+    setResearchFocus(current => ({ ...focus, serial: (current?.serial ?? 0) + 1 }))
+    panelVisibility('research')
   }
   function closePanel() {
     if (origin.current) leavePreview(false)
-    if (panel === 'notes' && fromSearch.current) {
+    if ((panel === 'notes' || panel === 'research') && fromSearch.current) {
       fromSearch.current = false
       panelVisibility('search')
       return
     }
     panelVisibility()
-    const button = panel === 'search' ? searchTrigger : notesTrigger
+    const button = panel === 'search' ? searchTrigger : panel === 'research' ? researchTrigger : notesTrigger
     const opener = panelOpener.current
     panelOpener.current = null
     requestAnimationFrame(() => restoreFocus(opener, button.current ?? scroller.current))
@@ -489,6 +504,11 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
     if (target.kind === 'concept') {
       if (!group.concepts.some(item => item.id === target.conceptId)) return setError('该词义目前无法定位。')
       setIndex({ id: target.conceptId })
+      return
+    }
+    if (target.kind === 'research') {
+      if (!group.hasResearch) return setError('这份书组没有研究资料。')
+      openResearchPanel({ entryId: target.entryId, researchKind: target.researchKind })
       return
     }
     if (target.kind === 'source') {
@@ -703,6 +723,8 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
             <button className="quiet" ref={notesTrigger} aria-label="笔记与划线" aria-expanded={panel === 'notes'}
               onClick={() => togglePanel('notes')}><NotebookPen size={18} /><span>笔记</span></button>
           </>}
+          {group.hasResearch && <button className="quiet" ref={researchTrigger} aria-label="研究资料" aria-expanded={panel === 'research'}
+            onClick={() => togglePanel('research')}><BookMarked size={18} /><span>资料</span></button>}
           {group.workbench && (group.sample || group.format === 'report') && <button className="quiet" onClick={() => setReportOpen(true)}
             aria-haspopup="dialog" aria-label={graphTitle} title={graphTitle}><GitBranch size={18} /><span>主干图</span></button>}
           {(group.format !== 'report' || group.workbench) && group.concepts.length > 0 && <button className="quiet" onClick={() => { setIndex({}); setPeek(undefined) }} aria-haspopup="dialog" aria-label="概念索引"><Network size={18} /><span>概念</span></button>}
@@ -753,10 +775,14 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
           <AgentPanel {...commonAgent} kind="side" onClose={closeSide} closeRef={sideClose} composerRef={composer}
             loadFrame={status => <div className="deferred-agent">{status}<button className="quiet" onClick={closeSide}>收起 Agent</button></div>} />
         </div>}
-        {offline && <div className="side-frame reading-tools-panel side-mobile-open" hidden={!panel}>
-          {searchUsed && <div hidden={panel !== 'search'}><SearchPanel group={group} revision={revision} visible={panel === 'search'}
+        {(offline || group.hasResearch) && <div className="side-frame reading-tools-panel side-mobile-open" hidden={!panel}>
+          {offline && searchUsed && <div hidden={panel !== 'search'}><SearchPanel group={group} revision={revision} visible={panel === 'search'}
             onClose={closePanel} onVisit={visit} /></div>}
-          {notesUsed && <div hidden={panel !== 'notes'}><Notebook group={group} intent={noteIntent} onMarks={receiveMarks} onChanged={changed}
+          {group.hasResearch && researchUsed && <div hidden={panel !== 'research'}><ResearchArchivePanel group={group} visible={panel === 'research'}
+            focus={researchFocus} onClose={closePanel} onVisit={visit} onSource={openSource}
+            onOpenConcept={id => setIndex({ id })}
+            loadFrame={status => panel === 'research' ? status : null} /></div>}
+          {offline && notesUsed && <div hidden={panel !== 'notes'}><Notebook group={group} intent={noteIntent} onMarks={receiveMarks} onChanged={changed}
             highlight={highlights.next} onHighlightDone={highlights.done}
             onSource={openSource} onAttach={group.workbench ? noteId => { showAgent(); agent.attachNote(noteId) } : undefined}
             visible={panel === 'notes'} onClose={closePanel} onVisit={visit}
@@ -765,7 +791,7 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
         </div>}
       </div>
       {preview && <div className="reading-preview-controls" aria-label="临时查阅">
-        <button className="quiet" onClick={() => leavePreview(false)}><ArrowLeft size={15} />返回{indexHidden ? '概念索引' : panel === 'search' ? '搜索' : panel === 'notes' ? '笔记' : '原位置'}</button>
+        <button className="quiet" onClick={() => leavePreview(false)}><ArrowLeft size={15} />返回{indexHidden ? '概念索引' : panel === 'search' ? '搜索' : panel === 'notes' ? '笔记' : panel === 'research' ? '研究资料' : '原位置'}</button>
         <button className="solid" onClick={() => leavePreview(true)}>从这里继续读</button>
       </div>}
     </div>
@@ -785,15 +811,19 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
         {group.workbench && selected.canSend && <button className="quiet" onClick={() => showAgent(selected.passage, true)}>改写</button>}
         {selected.canSend && <button className="solid" onClick={() => showAgent(selected.passage)} title="Ctrl + Enter"><Send size={15} />发送到对话</button>}
       </div>}
-    {!work && peek && <ConceptPeek key={peek.ids.join('|')} peek={peek} onNote={offline ? editNote : undefined} group={group} onSource={openSource} onClose={() => setPeek(undefined)} onIndex={id => setIndex({ id })} />}
+    {!work && peek && <ConceptPeek key={peek.ids.join('|')} peek={peek} onNote={offline ? editNote : undefined}
+      onResearch={group.hasResearch ? concept => openResearchPanel({ conceptId: concept.id, conceptTitle: concept.title, researchKind: 'concept' }) : undefined}
+      group={group} onSource={openSource} onClose={() => setPeek(undefined)} onIndex={id => setIndex({ id })} />}
     {mobileToc && <Dialog title="目录" onClose={() => setMobileToc(false)} className="mobile-toc-dialog">{tocList}<p className="subtle toc-mobile-progress">阅读进度 {percent}%</p></Dialog>}
-    {index && <ConceptIndex group={group} suspended={indexHidden} onNote={offline ? editNote : undefined} initial={index.id} places={positions} onClose={() => setIndex(undefined)} onSource={openSource} onJump={place => {
+    {index && <ConceptIndex group={group} suspended={indexHidden} onNote={offline ? editNote : undefined}
+      onResearch={group.hasResearch ? concept => openResearchPanel({ conceptId: concept.id, conceptTitle: concept.title, researchKind: 'concept' }) : undefined}
+      initial={index.id} places={positions} onClose={() => setIndex(undefined)} onSource={openSource} onJump={place => {
       if (!offline) { setIndex(undefined); jump(place); return }
       setIndexHidden(true)
       visit({ kind: 'block', ...place })
     }} />}
     {(sourceHit || group.citations[citationId]) && <SourceView key={citationId || sourceHit?.id} group={group}
-      citation={sourceHit ?? group.citations[citationId]} fromLookup={Boolean(peek || index || sourceHit)}
+      citation={sourceHit ?? group.citations[citationId]} fromLookup={Boolean(peek || index || sourceHit || panel === 'research' || panel === 'search' || panel === 'notes')}
       onNote={offline ? editNote : undefined} onClose={() => { setSourceHit(undefined); setCitationId('') }} />}
     {(error || notice) && <aside className="action-notice">{error ? <Trouble>{error}</Trouble> : <span role="status"><Check size={17} />{notice}</span>}<button className="quiet" onClick={() => { setNotice(''); setError('') }}>关闭</button></aside>}
   </div>

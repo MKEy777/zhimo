@@ -1,3 +1,4 @@
+import type { ResearchKind } from './archive.js'
 import type { ReadingTarget } from './location.js'
 
 export const SEARCH_DEFAULT_LIMIT = 30
@@ -5,7 +6,7 @@ export const SEARCH_MAX_LIMIT = 100
 export const SEARCH_MAX_QUERY_LENGTH = 200
 export const SEARCH_MAX_MATCHES_PER_BLOCK = 200
 
-export type SearchCategory = 'reader' | 'source' | 'concept' | 'note'
+export type SearchCategory = 'reader' | 'source' | 'concept' | 'note' | 'research'
 export type SearchScope = 'all' | SearchCategory
 
 export type SearchMatchField =
@@ -20,12 +21,17 @@ export type SearchMatchField =
   | 'body'
   | 'excerpt'
   | 'tag'
+  | 'section'
 
 export interface SearchFilters {
   bookId?: string
   sourceId?: string
   chapterId?: string
   tag?: string
+  /** Research entry kind. Applies to the research category. */
+  researchKind?: ResearchKind
+  /** Related research entry id. Applies to the research category. */
+  relation?: string
 }
 
 export interface SearchMatchOptions {
@@ -77,6 +83,8 @@ export interface SearchHit {
   ocr?: boolean
   conceptId?: string
   noteId?: string
+  entryId?: string
+  researchKind?: ResearchKind
   tags?: string[]
   /** Total literal occurrences in this block or entry (may exceed matches.length if capped). */
   matchCount: number
@@ -113,6 +121,13 @@ export interface SearchFacetChapter {
   title: string
 }
 
+export interface SearchResearchFacet {
+  id: string
+  title: string
+  kind: ResearchKind
+  bookIds: string[]
+}
+
 export interface SearchFacets {
   books: SearchFacetBook[]
   sources: SearchFacetSource[]
@@ -120,6 +135,9 @@ export interface SearchFacets {
   tags: string[]
   hasConcepts: boolean
   noteCount: number
+  /** False for legacy groups that have no published research archive. */
+  hasResearch: boolean
+  researchEntries: SearchResearchFacet[]
 }
 
 export type SearchEngineMode = 'scan' | 'fts5' | 'fallback-scan'
@@ -156,11 +174,12 @@ export interface SearchErrorBody {
   revision?: string
 }
 
-export const SEARCH_CATEGORIES: readonly SearchCategory[] = ['concept', 'reader', 'note', 'source'] as const
+export const SEARCH_CATEGORIES: readonly SearchCategory[] = ['concept', 'research', 'reader', 'note', 'source'] as const
 
 export const SEARCH_CATEGORY_LABELS: Record<SearchCategory, string> = {
   reader: '读本',
   source: '原著',
   concept: '概念',
   note: '笔记',
+  research: '研究资料',
 }

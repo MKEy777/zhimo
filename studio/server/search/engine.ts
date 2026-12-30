@@ -26,6 +26,8 @@ import {
   type NormalizedOptions,
 } from './normalize.js'
 import { encodeCursor } from './revision.js'
+import { RESEARCH_KIND_LABELS } from '../../shared/archive.js'
+import type { ResearchSearchDocument } from './research.js'
 
 const CHUNK_SIZE = 512
 const SECTION_HEAD_SIZE = 5
@@ -44,6 +46,8 @@ export interface DynamicSearchSnapshot {
   chapters: Chapter[]
   concepts: Concept[]
   notes: NoteSearchRow[]
+  /** Omitted by legacy callers. An empty list keeps research out of the result. */
+  research?: ResearchSearchDocument[]
   facets: SearchFacets
   revision: string
 }
@@ -129,11 +133,19 @@ interface NoteCandidatePayload {
   matches: { field: 'body' | 'excerpt' | 'tag'; text: string; normText: string }[]
 }
 
+interface ResearchCandidatePayload {
+  kind: 'research'
+  index: number
+  doc: ResearchSearchDocument
+  matches: { field: SearchMatchField; text: string; normText: string; label: string }[]
+}
+
 type AnyCandidatePayload =
   | SourceCandidatePayload
   | ReaderCandidatePayload
   | ConceptCandidatePayload
   | NoteCandidatePayload
+  | ResearchCandidatePayload
 
 function checkCancelled(isCancelled?: () => boolean) {
   if (isCancelled?.()) throw new SearchAbortedError()
@@ -336,18 +348,24 @@ export class SearchEngine {
     const hasSourceFilter = Boolean(filters.sourceId)
     const hasChapterFilter = Boolean(filters.chapterId)
     const hasTagFilter = Boolean(filters.tag)
+    const hasKindFilter = Boolean(filters.researchKind)
+    const hasRelationFilter = Boolean(filters.relation)
+    const researchOnly = hasKindFilter || hasRelationFilter
 
     const allowReader =
-      (scope === 'all' || scope === 'reader') && !hasBookFilter && !hasSourceFilter && !hasTagFilter
+      (scope === 'all' || scope === 'reader') && !hasBookFilter && !hasSourceFilter && !hasTagFilter && !researchOnly
     const allowSource =
-      (scope === 'all' || scope === 'source') && !hasChapterFilter && !hasTagFilter
+      (scope === 'all' || scope === 'source') && !hasChapterFilter && !hasTagFilter && !researchOnly
     const allowConcept =
-      (scope === 'all' || scope === 'concept') && !hasSourceFilter && !hasChapterFilter && !hasTagFilter
+      (scope === 'all' || scope === 'concept') && !hasSourceFilter && !hasChapterFilter && !hasTagFilter && !researchOnly
     const allowNote =
-      (scope === 'all' || scope === 'note') && !hasBookFilter && !hasSourceFilter && !hasChapterFilter
+      (scope === 'all' || scope === 'note') && !hasBookFilter && !hasSourceFilter && !hasChapterFilter && !researchOnly
+    const allowResearch =
+      (scope === 'all' || scope === 'research') && !hasSourceFilter && !hasChapterFilter && !hasTagFilter
 
     const counts: Record<SearchCategory, SearchCategoryCount> = {
       concept: { blocks: 0, matches: 0 },
+      research: { blocks: 0, matches: 0 },
       reader: { blocks: 0, matches: 0 },
       note: { blocks: 0, matches: 0 },
       source: { blocks: 0, matches: 0 },
@@ -394,6 +412,57 @@ export class SearchEngine {
         }
       }
       conceptCandidates.sort(compareRanked)
+    }
+
+    checkCancelled(isCancelled)
+
+    // 1b. Published research archive. Empty for legacy groups.
+    const researchCandidates: RankedCandidate<ResearchCandidatePayload>[] = []
+    const researchDocs = dynamic.research ?? []
+    if (allowResearch && researchDocs.length > 0) {
+      for (let i = 0; i < researchDocs.length; i++) {
+        if ((i & 255) === 0) checkCancelled(isCancelled)
+        const doc = researchDocs[i]
+        if (filters.bookId && !doc.bookIds.includes(filters.bookId)) continue
+        if (filters.researchKind && doc.kind !== filters.researchKind) continue
+        if (filters.relation && !doc.related.includes(filters.relation)) continue
+
+        let bestTier = 99
+        let totalCount = 0
+        const matchedFields: ResearchCandidatePayload['matches'] = []
+        const testField = (
+          field: SearchMatchField,
+          text: string,
+          label: string,
+          exactTier: number,
+          subTier: number,
+        ) => {
+          if (!text) return
+          const normText = exactMode ? text : normalizeText(text, options)
+          const count = countOccurrencesInText(normText, normQuery, exactMode)
+          if (count <= 0) return
+          totalCount += count
+          const tier = normText === normQuery ? exactTier : subTier
+          if (tier < bestTier) bestTier = tier
+          matchedFields.push({ field, text, normText, label })
+        }
+        for (const field of doc.fields) {
+          if (field.field === 'title') testField('title', field.text, field.label, 0, 2)
+          else if (field.field === 'section') testField('section', field.text, field.label, 1, 3)
+          else testField('body', field.text, field.label, 4, 4)
+        }
+        if (totalCount > 0) {
+          counts.research.blocks++
+          counts.research.matches += totalCount
+          researchCandidates.push({
+            tier: bestTier,
+            order: i,
+            matchCount: totalCount,
+            payload: { kind: 'research', index: i, doc, matches: matchedFields },
+          })
+        }
+      }
+      researchCandidates.sort(compareRanked)
     }
 
     checkCancelled(isCancelled)
@@ -606,6 +675,7 @@ export class SearchEngine {
     if (scope === 'all') {
       const buckets: RankedCandidate<AnyCandidatePayload>[][] = [
         conceptCandidates,
+        researchCandidates,
         readerCandidates,
         noteCandidates,
         sourceCandidates,
@@ -620,6 +690,8 @@ export class SearchEngine {
       }
     } else if (scope === 'concept') {
       ordered = conceptCandidates
+    } else if (scope === 'research') {
+      ordered = researchCandidates
     } else if (scope === 'reader') {
       ordered = readerCandidates
     } else if (scope === 'note') {
@@ -630,7 +702,7 @@ export class SearchEngine {
 
     const totalBlocks = ordered.length
     const totalMatches =
-      counts.concept.matches + counts.reader.matches + counts.note.matches + counts.source.matches
+      counts.concept.matches + counts.research.matches + counts.reader.matches + counts.note.matches + counts.source.matches
 
     const safeOffset = Math.min(offset, totalBlocks)
     const sliceEnd = Math.min(safeOffset + limit, totalBlocks)
@@ -833,6 +905,63 @@ export class SearchEngine {
         bookTitle: book?.title,
         bookAuthor: book?.author,
         conceptId: concept.id,
+        matchCount: totalCount,
+        matchesTruncated: truncated || undefined,
+        mapped: primary.mapped,
+        snippet: primary.snippet,
+        highlightFrom: primary.highlightFrom,
+        highlightTo: primary.highlightTo,
+        target,
+        matches,
+      }
+    }
+
+    if (payload.kind === 'research') {
+      const { doc } = payload
+      const matches: SearchMatch[] = []
+      let totalCount = 0
+      let truncated = false
+      const target: ReadingTarget = { kind: 'research', entryId: doc.id, researchKind: doc.kind }
+      let primaryLabel = RESEARCH_KIND_LABELS[doc.kind]
+      for (const entry of payload.matches) {
+        const remaining = Math.max(0, SEARCH_MAX_MATCHES_PER_BLOCK - matches.length)
+        const res = findBlockMatches(entry.text, entry.normText, normQuery, options, remaining || 1)
+        totalCount += res.totalCount
+        if (remaining === 0 || res.truncated) truncated = true
+        if (remaining > 0) {
+          for (const m of res.matches) {
+            if (matches.length === 0) primaryLabel = entry.label
+            matches.push({
+              from: m.from,
+              to: m.to,
+              text: m.text,
+              mapped: m.mapped,
+              snippet: m.snippet,
+              highlightFrom: m.highlightFrom,
+              highlightTo: m.highlightTo,
+              field: entry.field,
+              target,
+            })
+          }
+        }
+      }
+      if (matches.length === 0) return null
+      const primary = matches[0]
+      const bookTitles = doc.bookIds.map(id => bookMap.get(id)?.title).filter(Boolean)
+      const subtitle = [
+        RESEARCH_KIND_LABELS[doc.kind],
+        bookTitles.length ? bookTitles.map(title => `《${title}》`).join('、') : undefined,
+        primaryLabel,
+      ].filter(Boolean).join(' · ')
+      return {
+        id: `research:${doc.id}`,
+        category: 'research',
+        title: doc.title,
+        subtitle,
+        bookId: doc.bookIds.length === 1 ? doc.bookIds[0] : undefined,
+        bookTitle: doc.bookIds.length === 1 ? bookMap.get(doc.bookIds[0])?.title : undefined,
+        entryId: doc.id,
+        researchKind: doc.kind,
         matchCount: totalCount,
         matchesTruncated: truncated || undefined,
         mapped: primary.mapped,

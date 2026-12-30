@@ -104,6 +104,11 @@ const readingTargetSchema = z.discriminatedUnion('kind', [
   conceptTargetSchema,
   blockTargetSchema,
   noteTargetRefSchema,
+  z.object({
+    kind: z.literal('research'),
+    entryId: idSchema,
+    researchKind: z.enum(['book', 'concept', 'topic', 'overview']),
+  }).strict(),
 ])
 
 const sourceImageRefSchema = z
@@ -200,6 +205,12 @@ export function isOrdinaryActiveNote(db: DatabaseSync, groupId: string, noteId: 
 }
 
 function validateReadingTarget(db: DatabaseSync, bundle: ReadingBundle, target: ReadingTarget): void {
+  if (target.kind === 'research') {
+    if (!bundle.researchArchive?.entries.some(entry => entry.id === target.entryId && entry.kind === target.researchKind)) {
+      throw new AgentProblem(422, '展示对象引用的研究资料不在当前书组。')
+    }
+    return
+  }
   if (target.kind === 'note') {
     if (!isOrdinaryActiveNote(db, bundle.group.id, target.id)) {
       throw new AgentProblem(422, '展示对象节点引用了当前书组中不可访问的笔记。')
