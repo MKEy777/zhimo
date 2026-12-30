@@ -14,7 +14,7 @@ def check(condition: bool, description: str) -> None:
         raise SystemExit("未通过 · " + description)
 
 
-def verify_capital(reader: Path, data: dict, bundle: str) -> None:
+def verify_lexicon(reader: Path, data: dict, bundle: str) -> None:
     sys.path.insert(0, str(reader.parent))
     from reader.backend.catalog import Catalog
     from reader.lexicon_check import audit
@@ -25,29 +25,35 @@ def verify_capital(reader: Path, data: dict, bundle: str) -> None:
         # A copy of this folder can have different filesystem timestamps.
         if k != "revision":
             check(current[k] == value, "词库指标不一致 " + k)
-    for item in data["sources"]:
+    sources = {item["path"]: item for item in data["sources"]}
+    for item in data.get("sourceUpdates", []):
+        check(item["path"] in sources, "源文件更新缺少原始记录 " + item["path"])
+        sources[item["path"]] = item
+    for item in sources.values():
         file = reader / item["path"]
-        check(file.is_file() and hashlib.sha256(file.read_bytes()).hexdigest() == item["sha256"],
+        check(file.is_file() and file.stat().st_size == item["bytes"]
+              and hashlib.sha256(file.read_bytes()).hexdigest() == item["sha256"],
               "源文件变化 " + item["path"])
-    entries = [t for t in catalog.terms if t.meta["book"] == "b02"]
+    entries = catalog.terms
     volumes = {p["doc"] for t in entries for p in t.meta["citations"]}
     manuscripts = {catalog.docs[v].path for v in volumes}
     lines = {path: path.read_text(encoding="utf-8-sig").splitlines() for path in manuscripts}
-    check(len(entries) == len(data["capitalIndex"]), "《资本论》词条数变化")
-    check(len({p["quote"] for t in entries for p in t.meta["citations"]}) == data["distinctCapitalQuotes"],
-          "《资本论》去重引文数变化")
+    check(len(entries) == len(data["termIndex"]), "独立概念数量变化")
+    check(len({p["quote"] for t in entries for p in t.meta["citations"]}) == data["distinctQuotes"],
+          "去重引文数变化")
     for term in entries:
         citations = term.meta["citations"]
         locations = [[p["doc"], p["i"], p["line"]] for p in citations]
-        check(data["capitalIndex"].get(term.id) == {"title":term.title,"locations":locations},
-              "《资本论》词条或定位变化 " + term.title)
+        check(data["termIndex"].get(term.id) == {"title":term.title,"locations":locations},
+              "词条或定位变化 " + term.title)
         for p in citations:
             raw = lines[catalog.docs[p["doc"]].path]
             check(0 < p["line"] <= len(raw) and p["quote"] in raw[p["line"]-1],
                   "引文与书稿行不符 " + term.title)
     for key in ("citations", "reading", "performance", "knowledge", "claims", "localSearch"):
         result = data[key]
-        check(result["bundle"] == bundle and not result.get("errors") and not result.get("failures"),
+        check(result["bundle"] == bundle and result.get("passed", True)
+              and not result.get("errors") and not result.get("failures"),
               "实测构建或结果不一致 " + key)
     loc = data["citations"]
     check(loc["entries"] == current["terms"] and loc["expected"] == loc["checked"] == current["citations"],
@@ -72,12 +78,12 @@ def verify_capital(reader: Path, data: dict, bundle: str) -> None:
         check(max(data["performance"]["timings"][key]) <= limit, key)
     check(all(x["passed"] and x["failed"] == x["skipped"] == 0 for x in data["tests"].values()),
           "存在未通过或跳过的自动测试")
-    print(f'《资本论》阶段核对通过 · {bundle.rsplit("/", 1)[-1]} · {current["books"]["b02"]} 个马克思词条 · '
-          f'含读本对照共 {loc["checked"]} 处原文')
+    print(f'第一批核对通过 · {bundle.rsplit("/", 1)[-1]} · {len(entries)} 个概念 · '
+          f'{loc["checked"]} 个引文链接 · {current["routes"]} 组阅读顺序 · {current["cases"]} 个案例')
 
 
 def verify(reader: Path) -> None:
-    current = reader / "资本论验收.json"
+    current = reader / "第一批验收.json"
     data = json.loads((current if current.is_file() else reader / "验收数据.json").read_text(encoding="utf8"))
     dist = reader / "frontend" / "dist"
     expected = {item["path"]: item for item in data["assets"]}
@@ -93,7 +99,7 @@ def verify(reader: Path) -> None:
     bundle = entry[1]
     check(bundle[1:] in files and "ZHIMO_LOCAL_TOKEN" in html, "页面入口或会话标记不完整")
     if current.is_file():
-        return verify_capital(reader, data, bundle)
+        return verify_lexicon(reader, data, bundle)
     for name in ("claims", "zoom", "localSearch", "localModel", "queryCancellation", "shutdown", "stress", "knowledge"):
         evidence = data[name]
         check(evidence["bundle"] == bundle, "版本不一致 " + name)

@@ -34,6 +34,7 @@ export interface Doc {
   terms?: string[]
   topics?: string[]
   senses?: string[]
+  senseBook?: string
   example?: string
   distinction?: string
   question?: string
@@ -92,8 +93,18 @@ export interface Place {
 export type Destination = Place & { serial: number }
 export type Group = { title: string; ids: string[] }
 export type Round = { name: string; groups: Group[] }
+export type StudyRoute = { title:string; steps:string[] }
+export type StudyCase = {
+  id:string
+  label:string
+  question:string
+  situation:string
+  readings:{terms:string[]; explanation:string}[]
+  conclusion:string
+}
 export interface Library {
   termCount: number
+  study?: {routes:StudyRoute[]; cases:StudyCase[]}
   lexiconProblems: string[]
   revision: string
   docs: Record<string, Doc>
@@ -184,7 +195,7 @@ export const timeLabel = (seconds: number) => seconds >= 3600
   ? Math.floor(seconds/3600)+' 小时 '+ Math.floor(seconds%3600/60)+' 分钟'
   : seconds > 0 && seconds < 60 ? '不足 1 分钟' : Math.floor(seconds/60)+' 分钟'
 export const titleOf = (doc?: Doc) => doc?.kind === 'note' ? doc.title+' · 单书笔记'
-  : doc?.kind==='term' && doc.senses?.length ? doc.title+' · '+doc.author : doc?.title || '未定位资料'
+  : doc?.kind==='term' && doc.senses?.length ? doc.title+' · '+(doc.senseBook || doc.author) : doc?.title || '未定位资料'
 export const sectionAt = (doc: Doc, i: number) => doc.toc.findLast(s => s.i <= i)?.title || ''
 export const getBook = (lib: Library, id?: string) => lib.books.find(b => b.id === id)
 export const estimate = (chars: number, speed=350) => Math.max(1, Math.round(chars/speed))

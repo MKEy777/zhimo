@@ -129,9 +129,9 @@ function blockText(box:HTMLElement, termEnabled:boolean, collectRuns:boolean) {
   return {value,nodes,runs}
 }
 
-function newSection(doc:Doc, block:Block, sections:Set<number>, unit?:string) {
+function newSection(doc:Doc, block:Block, sections:Set<number>, terms:boolean, unit?:string) {
   return sections.has(block.i) || /^h[2-6]$/.test(block.kind) ||
-    (!!automaticTermBooks(doc) && termSubheading(doc,block)) ||
+    (terms && termSubheading(doc,block)) ||
     (!!block.unit && unit!==undefined && unit!==block.unit)
 }
 
@@ -139,11 +139,11 @@ const termBlockCache = new WeakMap<Library,WeakMap<Block[],TermBlock[]>>()
 
 export async function readingBlocksFor(doc:Doc, from:number, lib:Library):Promise<TermBlock[]> {
   const blocks=await blocksFor(doc,from)
-  const allowed=automaticTermBooks(doc)
+  const allowed=automaticTermBooks(lib,doc)
   const first=blocks[0]
   if (!allowed || !from || !first || first.sectionStart===from) return blocks
   const sections=new Set(doc.toc.map(item=>item.i))
-  if (newSection(doc,first,sections)) return blocks
+  if (newSection(doc,first,sections,true)) return blocks
   let cache=termBlockCache.get(lib)
   if (!cache) {
     cache=new WeakMap()
@@ -161,7 +161,7 @@ export async function readingBlocksFor(doc:Doc, from:number, lib:Library):Promis
   const loaded=await Promise.allSettled(loads)
   const prefix=loaded.flatMap(part=>part.status==='fulfilled' ? part.value : [])
     .filter(block=>block.i>=fromContext && block.i<from)
-  const start=prefix.findLastIndex((block,i)=>newSection(doc,block,sections,prefix[i-1]?.unit))
+  const start=prefix.findLastIndex((block,i)=>newSection(doc,block,sections,true,prefix[i-1]?.unit))
   const seen:TermSeen={terms:new Set(start<0 ? (first as TermBlock).priorTerms : []),concepts:new Set()}
   const previous=loaded[0]
   if (start<0 && previous?.status==='fulfilled' && previous.value[0]?.i===fromContext &&
@@ -170,7 +170,7 @@ export async function readingBlocksFor(doc:Doc, from:number, lib:Library):Promis
   }
   const box=document.createElement('div')
   for (const block of prefix.slice(Math.max(0,start))) {
-    if (block.footnote || newSection(doc,block,sections)) continue
+    if (block.footnote || termSubheading(doc,block)) continue
     fillBlock(box,block)
     const {value,runs}=blockText(box,true,true)
     matchAnnotations(lib,doc,block,value,runs,seen,allowed)
@@ -184,11 +184,11 @@ export function renderBlocks(doc:Doc, blocks:TermBlock[], lib:Library, notes:Not
   const seen:TermSeen={terms:new Set(),concepts:new Set()}
   const dated = notes.filter(n => n.doc === doc.id && isMarked(n))
   const sections = new Set(doc.toc.map(item=>item.i))
-  const allowed=automaticTermBooks(doc)
+  const allowed=automaticTermBooks(lib,doc)
   let unit:string|undefined
   const box = document.createElement('div')
   return blocks.map(block => {
-    if (newSection(doc,block,sections,unit)) {
+    if (newSection(doc,block,sections,!!allowed,unit)) {
       seen.terms.clear()
       seen.concepts.clear()
     }
@@ -216,7 +216,7 @@ export function renderBlocks(doc:Doc, blocks:TermBlock[], lib:Library, notes:Not
     }
     const terms=block.footnote ? undefined : allowed
     const heading=!!terms && termSubheading(doc,block)
-    const {value,nodes,runs}=blockText(box,!!terms,tips && !heading)
+    const {value,nodes,runs}=blockText(box,!!terms,tips && !heading && !block.footnote)
     if(target?.i === block.i && target.quote) {
       const i=quoteOffset(value,target)
       if (i >= 0) spans.push({from:i,to:i+target.quote.length,className:'found-text'})

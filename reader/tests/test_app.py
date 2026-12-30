@@ -155,6 +155,7 @@ def test_catalog_refresh_only_reparses_changed_book(app, monkeypatch):
 
     previous = app.state.catalog
     baseline = previous.signature()
+    term_links = [list(c.get('terms', [])) for c in previous.claims]
     changed = previous.docs['b07'].path
     stamp = module.file_version
     monkeypatch.setattr(module, 'file_version', lambda path: stamp(path) + ('-new' if path == changed else ''))
@@ -171,6 +172,8 @@ def test_catalog_refresh_only_reparses_changed_book(app, monkeypatch):
     assert fresh.docs['b02-1'].blocks is previous.docs['b02-1'].blocks
     assert fresh.docs['b02-1'].meta is not previous.docs['b02-1'].meta
     assert fresh.claims == previous.claims
+    assert [c.get('terms', []) for c in fresh.claims] == term_links
+    assert fresh.study == previous.study
     assert fresh.info()['docs'] == previous.info()['docs']
     assert fresh.signature() == fresh.revision
 

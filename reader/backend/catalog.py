@@ -117,6 +117,9 @@ def _visible(body: str, kind: str, books: list[dict]) -> str:
 def _markdown_blocks(doc: Document, body: str, offset: int) -> None:
     env = {}
     tokens = MARKDOWN.parse(body, env)
+    navigation = NAVIGATION.get(doc.id, [])
+    if navigation and any(token.type == "heading_open" and token.tag in ("h2", "h3") for token in tokens):
+        navigation = []
     i = 0
     while i < len(tokens):
         first = tokens[i]
@@ -141,7 +144,7 @@ def _markdown_blocks(doc: Document, body: str, offset: int) -> None:
             block["html"] = fragment
         if tag in ("h2", "h3") and len(text) < 100:
             doc.toc.append(dict(i=len(doc.blocks), title=text, level=int(tag[1])))
-        for prefix, title in NAVIGATION.get(doc.id, []):
+        for prefix, title in navigation:
             if text.startswith(prefix):
                 doc.toc.append(dict(i=len(doc.blocks), title=title, level=2))
         doc.blocks.append(block)
@@ -260,7 +263,9 @@ class Catalog:
         chapters = sorted((self.root / READER).glob("[0-9][0-9]-*.md"))
         if len(chapters) != 14:
             raise ValueError("读本需要 00 到 13 共 14 篇")
-        questions = read(chapters[-1]).split("## 读完应能回答的问题")[1].split("## 明确留空的问题")[0]
+        question_section = re.split(r"(?m)^## (?:各章的核心问题|读完应能回答的问题)$",
+                                    read(chapters[-1]), maxsplit=1)[1]
+        questions = re.split(r"(?m)^## ", question_section, maxsplit=1)[0]
         tests = [s for s in questions.split("\n\n") if s.strip()]
         for n, path in enumerate(chapters):
             label = read(path).splitlines()[0].lstrip("# ")
@@ -432,6 +437,8 @@ class Catalog:
         excerpts = {doc.id: "\n".join(b["text"] for b in doc.blocks) for doc in self.concepts}
         for c in self.claims:
             c["concepts"] = []
+            # Never append the refreshed terms to a list shared with the previous catalog.
+            c.pop("terms", None)
             for doc in self.concepts:
                 if c["book"] not in doc.meta["books"]:
                     continue
@@ -478,14 +485,15 @@ class Catalog:
             prefix = "\n".join(b["text"] for b in doc.blocks[begin:start]).lower()
             seen = sorted({ident for alias, ident in self._topic_aliases if alias in prefix})
             rows[0] = {**rows[0], "priorTips": seen, "sectionStart":begin}
-            if doc.meta.get("book") == "b02" and start - begin > 60:
-                rows[0]["priorTerms"] = self.section_terms.seen(doc.blocks[begin:start-60])
+            terms = self.section_terms.get(doc.meta["book"])
+            if terms and start - begin > 60:
+                rows[0]["priorTerms"] = terms.seen(doc.blocks[begin:start-60])
         else:
             rows[0] = {**rows[0], "sectionStart":start}
         return rows
 
     def info(self) -> dict:
         return dict(revision=self.revision, rounds=self.rounds, books=self.books, termCount=len(self.terms),
-                    lexiconProblems=self.lexicon_problems,
+                    lexiconProblems=self.lexicon_problems, study=self.study,
                     docs={k: d.info() for k, d in self.docs.items()},
                     claimCount=len(self.claims), anchorCount=len(self.anchors))

@@ -10,7 +10,7 @@ import {
 export const notice = (message: string) => window.dispatchEvent(new CustomEvent('reader-notice', { detail: message }))
 export const fail = (e: unknown) => notice(e instanceof Error ? e.message : '操作未完成，请稍后重试。')
 type IndexView = {
-  word?: string; matrix?: number
+  word?: string; matrix?: number; caseId?:string
   tab:string; term:string; level:string; section:string; source:string; theme:string; scroll:number
   graph?:{center:string;depth:string;filter:string;topic:string;books:boolean}
 }

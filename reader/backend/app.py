@@ -176,7 +176,7 @@ def make_app(data: Path, *, root: Path = ROOT, stop=None) -> FastAPI:
 
     @app.get("/api/health")
     async def health():
-        return {"product":"zhimo", "version":"2.0"}
+        return {"product":"zhimo", "version":"2.1"}
 
     @app.get("/api/plan")
     async def plan():

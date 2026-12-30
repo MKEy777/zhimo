@@ -9,6 +9,7 @@ import re
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .types import Document
+from .study import load_study
 
 
 class Relation(BaseModel):
@@ -128,8 +129,11 @@ class SectionTerms:
     """Prior mentions for long, single-author book sections beyond the client window."""
     def __init__(self, terms):
         self.names = {}
+        manual = {"需要", "生产", "社会", "个人", "具体", "抽象"}
         for term in terms:
             for name in term.meta["aliases"]:
+                if name in manual or term.title in manual:
+                    continue
                 if not 2 <= len(name) <= 50 or name != term.title and re.fullmatch(r"[\u3400-\u9fff]{2}", name):
                     continue
                 self.names[name.lower()] = term.id
@@ -147,7 +151,7 @@ class SectionTerms:
         for b in blocks:
             if b.get("footnote") or b["kind"].startswith("h"):
                 continue
-            body = re.sub(r"〔注[:：][^〕]+〕|\[\d{1,3}\]|\$[^$\n]+\$", " ", b["text"])
+            body = re.sub(r"〔注[:：][^〕]+〕|\[\d{1,3}\]|\$[^$\n]+\$|《[^》\n]+》", " ", b["text"])
             hits.update(self.names[m[0].lower()] for m in self.pattern.finditer(body)
                         if m[0].lower() in self.names)
         return sorted(hits)
@@ -202,6 +206,8 @@ def install(catalog):
     for doc in catalog.terms:
         doc.meta["senses"] = list(dict.fromkeys(peer for name in doc.meta["aliases"]
             for peer in names[name.casefold()] if peer != doc.id))
+        if any(catalog.docs[peer].meta["author"] == doc.meta["author"] for peer in doc.meta["senses"]):
+            doc.meta["senseBook"] = books[doc.meta["book"]]["title"]
     policy_path = folder / "alias-policy.json"
     policies = {}
     if policy_path.is_file():
@@ -243,4 +249,8 @@ def install(catalog):
         if link not in catalog.docs[start].meta["links"]:
             catalog.docs[start].meta["links"].append(link)
     catalog.term_index = names
-    catalog.section_terms = SectionTerms(d for d in catalog.terms if d.meta["book"] == "b02")
+    by_book = defaultdict(list)
+    for term in catalog.terms:
+        by_book[term.meta["book"]].append(term)
+    catalog.section_terms = {key: SectionTerms(rows) for key, rows in by_book.items()}
+    catalog.study = load_study(catalog, folder / "study.json")

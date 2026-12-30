@@ -1,7 +1,32 @@
 {
+  "cb9064a3021": {
+    "terms": ["production of socially determined individuals", "一定社会发展阶段上的生产", "socially determined production"],
+    "keywords": ["生产一般与历史差别"]
+  },
+  "c0bf055c17f": {
+    "terms": ["生产的支配地位", "production as the dominant moment"],
+    "keywords": ["生产分配交换消费", "总体的各个环节", "moments of production distribution exchange consumption"]
+  },
   "c9c4769838d": {
-    "synonyms": ["ascent from the abstract to the concrete", "abstract to concrete method"],
-    "keywords": ["抽象规定导致具体再现", "思维中的具体"]
+    "terms": ["ascent from the abstract to the concrete", "abstract to concrete method", "思维中的具体"],
+    "propositions": ["抽象规定导致具体再现"]
+  },
+  "c4a4217134d": {
+    "terms": ["prevailing light", "dominant form of production", "determining production"],
+    "keywords": ["支配一切的经济权力", "特殊的以太"]
+  },
+  "c310f92f135": {
+    "terms": ["uneven development of art", "物质生产与艺术不平衡", "uneven relation of art to material production"],
+    "keywords": ["希腊艺术难题"]
+  },
+  "cc562237c7a": {
+    "synonyms": ["经济结构与上层建筑", "base and superstructure", "economic structure and superstructure"],
+    "propositions": ["社会存在决定意识", "生产方式制约社会生活"]
+  },
+  "cde30ffe8ed": {
+    "keywords": ["生产力与生产关系", "forces and relations of production"],
+    "terms": ["社会革命时代", "fetters on the productive forces"],
+    "propositions": ["发展形式变成桎梏"]
   },
   "c6f965c1a8f": {
     "terms": ["一般利润率", "生产价格", "average profit", "price of production", "general rate of profit"],
@@ -41,7 +66,30 @@
     "keywords": ["MU×n", "最后一度效用"]
   },
   "c965f73ed44": {
-    "synonyms": ["natural value", "natürliche Wert"],
+    "terms": ["natural value", "natürliche Wert"],
     "keywords": ["共产主义国家里的价值", "数量与效用的社会关系"]
+  },
+  "c290ab8f61a": {
+    "synonyms": ["purchasing-power factor in exchange value"],
+    "terms": ["客观交换价值", "边际买主"],
+    "keywords": ["边际效用加购买力", "price as social fact not social estimate"]
+  },
+  "c095f2b4133": {
+    "terms": ["imputation", "Zurechnung", "归属", "生产贡献"],
+    "keywords": ["收益分配与收入分配"]
+  },
+  "c8fb7bc38fc": {
+    "synonyms": ["natural value of productive factors"],
+    "terms": ["生产财物价值", "土地资本化"],
+    "keywords": ["资本贴现与利息", "一般地租入成本"]
+  },
+  "cb7004d1e50": {
+    "terms": ["law of costs", "成本财物"],
+    "propositions": ["使用价值制约成本价值"],
+    "keywords": ["机会牺牲成本"]
+  },
+  "cf4d04b089e": {
+    "terms": ["law of collective valuation", "国民经济估价", "公共估价"],
+    "keywords": ["赋税作为价值理论"]
   }
 }

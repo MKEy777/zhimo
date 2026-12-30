@@ -19,17 +19,23 @@ def audit(catalog, *, pilot=False, full=False):
     issues = list(catalog.lexicon_problems)
     folder = catalog.root / "reader" / "lexicon"
     policy = json.loads((folder / "alias-policy.json").read_text(encoding="utf-8-sig"))
-    check_books = {b["id"] for b in catalog.books if not b["ref"] and b["id"] <= "b10"} if full else {"b02", "b03"}
-    topics = [d for d in catalog.concepts if full or d.meta["parent"] == "ch02" or
-              not pilot and "b02" in d.meta["books"]]
+    check_books = {"b01", "b02", "b03"}
+    if full:
+        check_books = {b["id"] for b in catalog.books if not b["ref"] and b["id"] <= "b10"}
+    elif pilot:
+        check_books = {"b02", "b03"}
+    topics = [d for d in catalog.concepts if check_books.intersection(d.meta["books"])]
+    if pilot:
+        topics = [d for d in topics if d.meta["parent"] == "ch02"]
     aliases = Counter()
     for d in topics:
         if d.id not in policy:
             issues.append(f"未分类 · {d.title}")
         for name, words in policy.get(d.id, {}).items():
             aliases[name] += len(words)
-        if not d.meta.get("terms") and (full or d.meta["books"] in (["b02"],["b03"])):
-            issues.append(f"尚无独立概念 · {d.title}")
+        covered = {catalog.docs[k].meta["book"] for k in d.meta.get("terms", [])}
+        for book in sorted(check_books.intersection(d.meta["books"]) - covered):
+            issues.append(f"{book} · 尚无独立概念 · {d.title}")
     raw = sum(len(json.loads(p.read_text(encoding="utf-8-sig"))) for p in folder.glob("b[0-9][0-9].json"))
     terms = catalog.terms
     if raw != len(terms):
@@ -59,9 +65,18 @@ def audit(catalog, *, pilot=False, full=False):
         if count > 1:
             issues.append(f"{b} · 同一著作词头重复 {title}")
     primary = Counter(t.meta["citations"][0]["doc"] for t in terms if t.meta["citations"])
+    routes = catalog.study["routes"]
+    cases = catalog.study["cases"]
+    if not pilot:
+        assigned = {key for route in routes for key in route["steps"]}
+        for t in terms:
+            if t.meta["book"] in check_books and t.id not in assigned:
+                issues.append(f"{t.title} · 缺建议阅读顺序")
+        if not cases:
+            issues.append("缺跨书案例")
     return dict(revision=catalog.revision, terms=len(terms), books=dict(sorted(by_book.items())), byVolume=dict(locations),
                 primaryVolumes=dict(primary),
-                topics=len(topics), aliases=dict(aliases), sensePairs=len(pairs),
+                topics=len(topics), aliases=dict(aliases), sensePairs=len(pairs), routes=len(routes), cases=len(cases),
                 links=sum(len(t.meta["links"]) for t in terms),
                 citations=sum(len(t.meta["citations"]) for t in terms),
                 claimsWithTerms=sum(bool(c.get("terms")) for c in catalog.claims), problems=issues)

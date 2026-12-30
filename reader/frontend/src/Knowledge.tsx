@@ -2,13 +2,13 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import { ArrowUpRight, BookOpen, ChevronRight, Columns2, FileQuestion, History, LibraryBig, Network, Search } from 'lucide-react'
 import { useReader, fail } from './state'
 import { send } from './api'
-import { blocksFor, getBook, idsOf, kinds, titleOf, type Block, type Hit, type Place } from './model'
+import { blocksFor, getBook, idsOf, kinds, titleOf, type Block, type Hit, type Place, type StudyCase } from './model'
 import { ClaimRow } from './Lookup'
 import { StepIcon } from './Course'
 
 const Graph = lazy(()=>import('./Graph'))
 
-function CompareSenses() {
+function CompareSenses({onCase}:{onCase:(id:string)=>void}) {
   const m=useReader()
   const options=useMemo(()=>{
     const rows=new Map<string, string[]>()
@@ -25,15 +25,20 @@ function CompareSenses() {
   const [word,setWord]=useState(m.indexView.current?.word || (options.has('价值')?'价值':Array.from(options.keys())[0]))
   useEffect(()=>{if(m.indexView.current)m.indexView.current.word=word},[word,m.indexView])
   if(!word) return null
+  const ids=options.get(word) || []
+  const example=m.lib.study?.cases.find(item=>item.readings.filter(r=>r.terms.some(id=>ids.includes(id))).length>=2)
   return <section className="sense-matrix">
     <div className="button-row">
-      <h3>同词辨析</h3>
-      <select aria-label="选择要对照的词" value={word} onChange={e=>setWord(e.target.value)}>
+      <label htmlFor="compare-word">对照词</label>
+      <select id="compare-word" aria-label="选择要对照的词" value={word} onChange={e=>setWord(e.target.value)}>
         {[...options].map(([term,ids])=><option key={term} value={term}>{term} · {ids.length} 种用法</option>)}
       </select>
+      {example && <button className="text-action" onClick={()=>onCase(example.id)}>
+        对读案例 · {example.label}<ChevronRight size={14}/>
+      </button>}
     </div>
     <div className="sense-columns">
-      {options.get(word)?.map(id=>{
+      {ids.map(id=>{
         const d=m.lib.docs[id],source=d.citations?.[0]
         return <div key={id}>
           <span className="mini-label">{d.author} · {getBook(m.lib,d.book)?.title}</span>
@@ -46,6 +51,35 @@ function CompareSenses() {
       })}
     </div>
   </section>
+}
+
+function CaseComparison({item}:{item:StudyCase}) {
+  const m=useReader()
+  return <article className="case-comparison" data-case={item.id}>
+    <header>
+      <span className="mini-label">假设情境 · 知识库编写</span>
+      <h3>{item.question}</h3>
+      <p>{item.situation}</p>
+    </header>
+    <div className="case-readings">
+      {item.readings.map(reading=>{
+        const terms=reading.terms.map(id=>m.lib.docs[id])
+        const book=getBook(m.lib,terms[0].book)!
+        return <section key={book.id} data-reading={book.id}>
+          <div className="mini-label">{book.author} · {book.title}</div>
+          <p>{reading.explanation}</p>
+          {terms.map(term=><div className="case-reference" key={term.id}>
+            <button className="text-action" onClick={()=>m.inspect({doc:term.id,i:0})}>
+              {term.title}<ChevronRight size={14}/>
+            </button>
+            <button data-case-source={term.id} aria-label={'核对原文 · '+term.title+' · '+book.title}
+              onClick={()=>m.inspect(term.citations![0])}>原文<ArrowUpRight size={13}/></button>
+          </div>)}
+        </section>
+      })}
+    </div>
+    <p className="boundary"><strong>辨析</strong>　{item.conclusion}</p>
+  </article>
 }
 
 const themes = [
@@ -75,14 +109,30 @@ const themes = [
     ]},
 ]
 
-function Matrix() {
+function Matrix({start}:{start?:string}) {
   const m=useReader()
+  const cases=m.lib.study?.cases || []
+  const [caseId,setCaseId]=useState(m.indexView.current?.caseId ?? start ?? '')
+  const selected=cases.find(c=>c.id===caseId)
   const initial=m.lib.rounds[1].groups.findIndex(g=>g.title===m.doc.group)
   const [tab,setTab]=useState(m.indexView.current?.matrix ?? Math.max(0,initial))
-  useEffect(()=>{if(m.indexView.current)m.indexView.current.matrix=tab},[tab,m.indexView])
+  useEffect(()=>{
+    if(m.indexView.current) Object.assign(m.indexView.current,{matrix:tab,caseId})
+  },[tab,caseId,m.indexView])
   const active=themes[tab]
   return <div>
-    <CompareSenses/>
+    {cases.length>0 && <div className="button-row comparison-tools">
+      <div className="segments">
+        <button aria-pressed={!selected} className={selected?'':'on'} onClick={()=>setCaseId('')}>同词辨析</button>
+        <button aria-pressed={!!selected} className={selected?'on':''}
+          onClick={()=>setCaseId(selected?.id || cases[0].id)}>案例对读</button>
+      </div>
+      {selected && <select aria-label="选择对读案例" value={caseId} onChange={e=>setCaseId(e.target.value)}>
+        {cases.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}
+      </select>}
+    </div>}
+    {selected ? <CaseComparison item={selected}/> : <>
+    <CompareSenses onCase={setCaseId}/>
     <div className="chiplist">{themes.map((t,n)=><button className={'chip '+(tab===n?'on':'')} key={n} onClick={()=>setTab(n)}>{t.title}</button>)}</div>
     <div className="wide-table">
       <table>
@@ -111,6 +161,7 @@ function Matrix() {
       const claim=m.claims.find(c=>c.book===b && c.id===id)
       return claim ? <ClaimRow key={b} claim={claim}/> : null
     })}
+    </>}
   </div>
 }
 
@@ -201,7 +252,7 @@ export function Knowledge() {
       <button className={tab==='graph'?'on':''} onClick={()=>setTab('graph')}><Network size={16}/>关系图</button>
       <button className={tab==='questions'?'on':''} onClick={()=>setTab('questions')}><FileQuestion size={16}/>未决问题</button>
     </div>
-    {tab==='matrix' && <Matrix/>}
+    {tab==='matrix' && <Matrix start={type==='matrix'?param:undefined}/>}
     {tab==='claims' && <ClaimIndex/>}
     {tab==='graph' && <Suspense fallback={<div className="empty">正在整理关系…</div>}><Graph start={type==='graph'?param:''}/></Suspense>}
     {tab==='questions' && <OpenQuestions/>}
@@ -323,12 +374,19 @@ export function SearchPage() {
     const rank=(key:string)=>order.includes(key)?order.indexOf(key):order.length
     return Array.from(groups.entries()).sort(([a],[b])=>rank(a)-rank(b))
   },[scope,hits])
-  const exact=hits.find(h=>h.kind==='term' && !h.i && (h.exactTerm || m.lib.docs[h.doc]?.aliases?.some(a=>a.toLowerCase()===last.toLowerCase())))
-  const focus=exact && m.lib.docs[exact.doc]
-  const related=focus && Array.from(new Set([...(focus.senses||[]),...(focus.links||[]).filter(l=>/区别|对照|辨析|易混|区分/.test(l.type)).map(l=>l.to),
-    ...Object.values(m.lib.docs).filter(d=>d.links?.some(l=>l.to===focus.id && /区别|对照|辨析|易混|区分/.test(l.type))).map(d=>d.id)]))
-  const claims=focus && m.claims.filter(c=>c.terms?.includes(focus.id))
-  const personal=last && scope==='all' && m.notes.filter(n=>!n.deleted && (n.doc===focus?.id || [n.text,n.quote,n.title].join(' ').includes(last)))
+  const matches=hits.filter(h=>h.kind==='term' && !h.i && h.exactTerm).map(h=>m.lib.docs[h.doc]).filter(Boolean)
+  const matchedIds=new Set(matches.map(d=>d.id))
+  const topics=Array.from(new Set(matches.flatMap(d=>d.topics||[])))
+  const contrast=/区别|对照|辨析|易混|区分/
+  const related=new Set(matches.flatMap(d=>[...(d.senses||[]),...(d.links||[]).filter(l=>contrast.test(l.type)).map(l=>l.to)]))
+  if(matches.length){
+    for(const d of Object.values(m.lib.docs)){
+      if(d.links?.some(l=>matchedIds.has(l.to) && contrast.test(l.type))) related.add(d.id)
+    }
+    for(const id of matchedIds) related.delete(id)
+  }
+  const claims=m.claims.filter(c=>c.terms?.some(id=>matchedIds.has(id)))
+  const personal=last && scope==='all' && m.notes.filter(n=>!n.deleted && (matchedIds.has(n.doc) || [n.text,n.quote,n.title].join(' ').includes(last)))
   return <div className="search-page">
     <form className="filters" onSubmit={e=>{e.preventDefault();void run()}}>
       <input type="search" aria-label="搜索词" autoFocus ref={input} value={term} onChange={e=>setTerm(e.target.value)}
@@ -362,15 +420,16 @@ export function SearchPage() {
       <h3>{kind} · {items.length}</h3>
       {items.map((h,n)=><div key={n} className="hit" data-source={h.doc} data-start={h.i}>
         <button onClick={()=>follow(h)}>
-          <strong>{h.title}</strong> <span className="small muted">{h.unit}</span>
+          <strong>{h.title}</strong> <span className="small muted">{h.unit}
+            {h.kind==='term' && !h.i && ' · '+getBook(m.lib,m.lib.docs[h.doc]?.book)?.title}</span>
           <p><Highlight text={h.text} query={h.text.toLowerCase().includes(last.toLowerCase())?last:h.quote || last}/></p>
         </button>
         <button title="在主栏打开" aria-label="在主栏打开" onClick={()=>follow(h,true)}><ArrowUpRight size={17}/></button>
       </div>)}
-      {kind==='独立概念' && focus && <div className="search-connections">
-        {!!focus.topics?.length && <div className="chiplist"><span className="mini-label">所属主题</span>{focus.topics.map(id=>
+      {kind==='独立概念' && matches.length>0 && <div className="search-connections">
+        {!!topics.length && <div className="chiplist"><span className="mini-label">所属主题</span>{topics.map(id=>
           <button key={id} className="chip" onClick={()=>follow({doc:id,i:0,title:m.lib.docs[id].title,text:'',kind:'concept'})}>{titleOf(m.lib.docs[id])}</button>)}</div>}
-        {!!related?.length && <div className="chiplist"><span className="mini-label">对照与辨析</span>{related.map(id=>
+        {!!related.size && <div className="chiplist"><span className="mini-label">对照与辨析</span>{[...related].map(id=>
           <button key={id} className="chip" onClick={()=>follow({doc:id,i:0,title:m.lib.docs[id].title,text:'',kind:'term'})}>{titleOf(m.lib.docs[id])}</button>)}</div>}
         {!!claims?.length && <><h3>理论命题</h3>{claims.map(c=><ClaimRow key={c.book+c.id} claim={c} onSource={p=>follow({...p,kind:'book',text:'',title:''})}/>)}</>}
       </div>}

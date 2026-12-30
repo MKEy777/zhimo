@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
-import { ArrowUpRight, BookOpen, ChevronDown, CircleCheck, MessagesSquare, Network, RotateCcw, SquarePen } from 'lucide-react'
+import { ArrowUpRight, BookOpen, ChevronDown, ChevronRight, CircleCheck, MessagesSquare, Network, RotateCcw, SquarePen } from 'lucide-react'
 import { StudyControls } from './Article'
 import { getBook, newNote, sectionAt, type Doc, type Place } from './model'
 import { NoteList } from './Notes'
@@ -14,12 +14,12 @@ export function TermLinks({ids=[],title='关联术语',authors=false,onSource}:{
     <h3>{title}{authors && <span className="small muted">　已掌握 {terms.filter(t=>m.progress[t.id]?.mastery==='已经掌握').length} / {terms.length}</span>}</h3>
     <div className="chiplist">{terms.map(term=><button className="chip" key={term.id} data-term-link={term.id}
       onClick={()=>onSource?onSource({doc:term.id,i:0}):m.inspect({doc:term.id,i:0,snippet:m.preview?.snippet})}>
-      {term.title}{authors && term.author && <span>{term.author}</span>}
+      {term.title}{authors && term.author && <span>{term.senseBook || term.author}</span>}
     </button>)}</div>
   </section>
 }
 
-export type TermView = { top:number; answerOpen:boolean }
+export type TermView = { top:number; answerOpen:boolean; routeOpen:boolean }
 
 export function TermCard({doc,autoFocus=false,view,onView}:{
   doc:Doc;autoFocus?:boolean;view?:TermView;onView?:(view:TermView)=>void
@@ -28,6 +28,7 @@ export function TermCard({doc,autoFocus=false,view,onView}:{
   const body=useRef<HTMLDivElement>(null)
   const heading=useRef<HTMLHeadingElement>(null)
   const answer=useRef<HTMLDetailsElement>(null)
+  const routeList=useRef<HTMLDetailsElement>(null)
   const initialView=useRef(view)
   const book=getBook(m.lib,doc.book)
   const byline=[doc.author || book?.author,book?.title].filter(Boolean).join(' · ')
@@ -41,16 +42,20 @@ export function TermCard({doc,autoFocus=false,view,onView}:{
   const claims=m.claims.filter(c=>c.terms?.includes(doc.id))
   const practice=m.progress[doc.id]?.needsPractice
   const snippet=m.preview?.doc===doc.id ? m.preview.snippet : undefined
+  const route=m.lib.study?.routes.find(group=>group.steps.includes(doc.id))
+  const step=route?.steps.indexOf(doc.id) ?? -1
+  const examples=m.lib.study?.cases.filter(item=>item.readings.some(r=>r.terms.includes(doc.id)))
 
   useLayoutEffect(()=>{
     const previous=initialView.current
     if (answer.current && previous) answer.current.open=previous.answerOpen
+    if (routeList.current && previous) routeList.current.open=previous.routeOpen
     if (body.current && previous) body.current.scrollTop=previous.top
     if (autoFocus) (previous?.top ? body.current : heading.current)?.focus({preventScroll:true})
   },[autoFocus])
 
   function saveView() {
-    if (body.current) onView?.({top:body.current.scrollTop,answerOpen:!!answer.current?.open})
+    if (body.current) onView?.({top:body.current.scrollTop,answerOpen:!!answer.current?.open,routeOpen:!!routeList.current?.open})
   }
 
   function open(id:string) {
@@ -84,6 +89,10 @@ export function TermCard({doc,autoFocus=false,view,onView}:{
     {(doc.example || doc.distinction) && <div className="term-explanation">
       {doc.example && <section><h3>例子</h3><p>{doc.example}</p></section>}
       {doc.distinction && <section><h3>易混辨析</h3><p>{doc.distinction}</p></section>}
+      {examples?.map(item=><button className="text-action term-case-link" key={item.id}
+        data-case-link={item.id} onClick={()=>{saveView();m.open('knowledge','matrix:'+item.id)}}>
+        案例对读 · {item.label}<ChevronRight size={15}/>
+      </button>)}
     </div>}
 
     {!!doc.citations?.length && <section className="term-card-section">
@@ -104,8 +113,29 @@ export function TermCard({doc,autoFocus=false,view,onView}:{
       })}</div>
     </section>}
 
+    {route && <section className="term-card-section study-route">
+      <h3>建议阅读顺序</h3>
+      <p>{route.title}</p>
+      <div className="route-neighbors">
+        {step>0 && <button data-route="previous" onClick={()=>open(route.steps[step-1])}>
+          <small>先读</small>{m.lib.docs[route.steps[step-1]].title}
+        </button>}
+        {step+1<route.steps.length && <button data-route="next" onClick={()=>open(route.steps[step+1])}>
+          <small>接着读</small>{m.lib.docs[route.steps[step+1]].title}
+        </button>}
+      </div>
+      <details ref={routeList} onToggle={saveView}>
+        <summary>本组概念 · 第 {step+1} / {route.steps.length} 项</summary>
+        <ol>{route.steps.map(id=><li key={id}>
+          <button onClick={()=>open(id)} disabled={id===doc.id} aria-current={id===doc.id?'step':undefined}>
+            {m.lib.docs[id].title}<small>{m.progress[id]?.mastery || '未评价'}</small>
+          </button>
+        </li>)}</ol>
+      </details>
+    </section>}
+
     {!!senses.length && <section className="term-card-section">
-      <h3>同词异义</h3>
+      <h3>同词辨析</h3>
       {senses.map(sense=>{
         const other=getBook(m.lib,sense.book)
         const source=[sense.author || other?.author,other?.title].filter(Boolean).join(' · ')

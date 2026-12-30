@@ -74,11 +74,11 @@ def test_capital_all_volumes_and_distinct_senses(catalog):
     assert by_title["价值尺度"].id not in by_title["价格标准"].meta["senses"]
     assert set(catalog.term_index["社会必要劳动时间"]) == {"t02-social-time"}
     for topic in catalog.concepts:
-        if "b02" not in topic.meta["books"] and topic.meta["parent"] != "ch02":
+        if not {"b01", "b02", "b03"}.intersection(topic.meta["books"]):
             assert topic.meta["aliases"] == topic.meta["keywords"], topic.title
     # Same section, far beyond the frontend's bounded scan. Longest match wins.
     rows = [{"kind":"p", "text":"资本主义社会的资本家所关心的社会必要劳动时间。"}]
-    prior = catalog.section_terms.seen(rows)
+    prior = catalog.section_terms["b02"].seen(rows)
     assert prior == ["t02-social-time"]
     raw = catalog.docs["b02-1"].path.read_text(encoding="utf-8-sig").splitlines()
     for entry in by_title.values():
@@ -107,6 +107,56 @@ def test_term_retrieval_and_preview(catalog, monkeypatch):
         assert hits[0]["doc"] == doc and hits[1]["kind"] == "book"
         assert other in {h["doc"] for h in hits}
     assert all(h["kind"] == "book" for h in lookup.query("价值", 10, "book:b03", False)["hits"])
+
+
+def test_first_batch_sources_routes_and_senses(catalog):
+    from reader.lexicon_check import audit
+
+    report = audit(catalog)
+    assert not report["problems"], report["problems"]
+    assert report["topics"] == 21
+    assert 25 <= report["books"]["b01"] and 40 <= report["books"]["b03"]
+    steps = [k for group in catalog.study["routes"] for k in group["steps"]]
+    assert len(steps) == len(set(steps))
+    assert set(steps) == {t.id for t in catalog.terms}
+    cases = {item["id"]: item for item in catalog.study["cases"]}
+    assert {"machine", "distribution", "value", "price", "cost", "interest", "rent", "surplus"} <= cases.keys()
+    assert [r["terms"][0] for r in cases["cost"]["readings"]] == ["t02-cost-price", "t03-cost"]
+    assert "t02-cost-price" not in catalog.term_index["成本"]
+    lookup = retrieval.Retrieval(catalog)
+    for label, books in [("生产关系", {"b01", "b02"}), ("价格", {"b02", "b03"}),
+                         ("利息", {"b02", "b03"}), ("地租", {"b02", "b03"})]:
+        hits = lookup.query(label, 8, "concepts", False)["hits"]
+        assert {h["book"] for h in hits if h.get("exactTerm")} == books
+    for label, book in [("生产一般", "b01"), ("思维中的具体", "b01"),
+                        ("边际买主", "b03"), ("成本财物", "b03")]:
+        hit = lookup.query(label, 8, "concepts", False)["hits"][0]
+        assert hit["kind"] == "term" and hit["book"] == book and hit["exactTerm"]
+    for book in ("b01", "b03"):
+        manuscript = catalog.docs[book].path.read_text(encoding="utf-8-sig").splitlines()
+        for t in catalog.terms:
+            if t.meta["book"] == book:
+                for loc in t.meta["citations"]:
+                    assert loc["doc"] == book and loc["quote"] in manuscript[loc["line"]-1], (t.id, loc)
+    sample = [{"kind":"p", "text":"《自然价值》讲边际买主。生产关系。需要。"}]
+    assert catalog.section_terms["b03"].seen(sample) == ["t03-marginal-buyer"]
+    assert "t01-relations-of-production" in catalog.section_terms["b01"].seen(sample)
+
+
+def test_invalid_study_links_do_not_replace_valid_groups(tmp_path, catalog):
+    from reader.backend.study import load_study
+    from types import SimpleNamespace
+
+    valid = catalog.study["routes"][0]
+    damaged = {"title":"错误词条", "steps":["t01-absent", "t02-capital"]}
+    case = catalog.study["cases"][0]
+    data = {"routes":[valid, damaged, valid], "cases":[case, {**case, "id":"bad",
+            "readings":[case["readings"][0], case["readings"][0]]}]}
+    path = tmp_path / "study.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    testlib = SimpleNamespace(terms=catalog.terms, files=set(), lexicon_problems=[])
+    assert load_study(testlib, path) == {"routes":[valid], "cases":[case]}
+    assert len(testlib.lexicon_problems) == 3
 
 
 def test_legacy_progress_and_term_records_are_separate(tmp_path):

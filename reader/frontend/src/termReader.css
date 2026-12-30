@@ -99,3 +99,14 @@
 .term-practice details p {margin-top:6px;}
 .term-study .study-controls {padding:9px 0 0;}
 .term-study .note-list {margin-top:8px;}
+.term-explanation .term-case-link {justify-self:start;font-size:13px;padding:2px 0;}
+.study-route p {font-family:var(--serif);font-size:16px;}
+.route-neighbors {display:flex;gap:8px;margin:10px 0;}
+.route-neighbors button {flex:1;min-width:0;display:block;border:1px solid var(--line);padding:8px 10px;text-align:left;}
+.study-route small {display:block;font-size:12px;color:var(--muted);}
+.study-route summary {color:var(--accent);font-size:13px;}
+.study-route ol {margin:6px 0 0;padding-left:24px;}
+.study-route li::marker {color:var(--muted);font-size:12px;}
+.study-route li button {width:100%;justify-content:space-between;text-align:left;padding:5px;}
+.study-route li small {flex:none;}
+.study-route [aria-current=step] {background:var(--tint);color:var(--accent);opacity:1;}

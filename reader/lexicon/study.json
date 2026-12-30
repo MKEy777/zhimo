@@ -1,0 +1,233 @@
+{
+  "routes": [
+    {"title": "谁在怎样的社会条件下生产？", "steps": ["t01-social-production", "t01-robinsonade", "t01-production-in-general", "t01-appropriation", "t01-capital-specificity"]},
+    {"title": "生产与消费怎样互相影响？", "steps": ["t01-productive-consumption", "t01-consumptive-production", "t01-production-of-need", "t01-reciprocal-action", "t01-production-primacy"]},
+    {"title": "分配发生在生产的哪一步？", "steps": ["t01-distribution-of-production", "t01-product-distribution", "t01-exchange"]},
+    {"title": "如何从抽象的规定理解具体社会？", "steps": ["t01-abstract-labor", "t01-concrete-in-thought", "t01-abstract-to-concrete", "t01-dominant-production", "t01-category-order"]},
+    {"title": "从生产关系怎样理解社会结构？", "steps": ["t01-civil-society", "t01-productive-forces", "t01-relations-of-production", "t01-mode-of-production", "t01-economic-base", "t01-superstructure", "t01-social-being", "t01-ideological-forms"]},
+    {"title": "生产关系在什么条件下会发生变革？", "steps": ["t01-fetters", "t01-material-conditions", "t01-social-revolution"]},
+    {"title": "古希腊艺术为何至今仍有魅力？", "steps": ["t01-uneven-art", "t01-mythology", "t01-lasting-art"]},
+    {"title": "怎样分析商品的两种属性？", "steps": ["t02-power-of-abstraction", "t02-commodity", "t02-use-value", "t02-exchange-value", "t02-value", "t02-commodity-fetishism"]},
+    {"title": "劳动怎样决定商品的价值量？", "steps": ["t02-concrete-labor", "t02-abstract-labor", "t02-dual-character", "t02-value-substance", "t02-value-magnitude", "t02-individual-time", "t02-social-time", "t02-productivity"]},
+    {"title": "商品怎样用货币表示价值？", "steps": ["t02-relative-value-form", "t02-equivalent-form", "t02-universal-equivalent", "t02-money", "t02-measure-of-value", "t02-price-standard", "t02-price"]},
+    {"title": "货币在流通中起哪些作用？", "steps": ["t02-simple-circulation", "t02-medium-of-circulation", "t02-hoard", "t02-means-of-payment", "t02-world-money"]},
+    {"title": "货币在什么条件下转化为资本？", "steps": ["t02-capital", "t02-capital-formula", "t02-labour-power", "t02-labour-power-value", "t02-wages", "t02-surplus-value"]},
+    {"title": "怎样区分资本的构成与剩余劳动？", "steps": ["t02-constant-capital", "t02-variable-capital", "t02-working-day", "t02-necessary-time", "t02-surplus-labor-time", "t02-surplus-rate"]},
+    {"title": "资本家怎样增加剩余价值？", "steps": ["t02-absolute-surplus-value", "t02-relative-surplus-value", "t02-extra-surplus-value"]},
+    {"title": "资本积累如何影响就业？", "steps": ["t02-primitive-accumulation", "t02-accumulation", "t02-organic-composition", "t02-relative-surplus-population"]},
+    {"title": "产业资本依次采取哪些形式？", "steps": ["t02-capital-circuit", "t02-money-capital", "t02-productive-capital", "t02-commodity-capital"]},
+    {"title": "从不同起点如何观察同一循环？", "steps": ["t02-money-circuit", "t02-productive-circuit", "t02-commodity-circuit", "t02-three-circuits"]},
+    {"title": "资本周转一次要多久？", "steps": ["t02-capital-turnover", "t02-production-time", "t02-working-period", "t02-circulation-time", "t02-fixed-capital", "t02-circulating-capital", "t02-renewal-cycle", "t02-annual-surplus-rate"]},
+    {"title": "哪些费用会增加商品价值？", "steps": ["t02-pure-circulation-costs", "t02-transport-cost"]},
+    {"title": "社会生产怎样在下一期继续？", "steps": ["t02-social-reproduction", "t02-two-departments", "t02-department-one", "t02-department-two", "t02-value-and-material-replacement", "t02-simple-reproduction", "t02-expanded-reproduction"]},
+    {"title": "各部门的利润怎样转化为平均利润？", "steps": ["t02-cost-price", "t02-profit", "t02-profit-rate", "t02-general-profit-rate", "t02-average-profit", "t02-production-price"]},
+    {"title": "同一市场中为什么会出现超额利润？", "steps": ["t02-market-value", "t02-market-price", "t02-extra-profit"]},
+    {"title": "资本积累可能遇到哪些障碍？", "steps": ["t02-profit-rate-tendency", "t02-capitalist-crisis"]},
+    {"title": "商业资本怎样取得利润？", "steps": ["t02-commercial-capital", "t02-commercial-profit"]},
+    {"title": "资本所有者和经营者怎样分割利润？", "steps": ["t02-interest-bearing-capital", "t02-interest", "t02-profit-of-enterprise", "t02-credit"]},
+    {"title": "未来收入如何表现为今天的资本额？", "steps": ["t02-joint-stock-company", "t02-income-capitalization", "t02-fictitious-capital"]},
+    {"title": "土地所有者凭什么取得地租？", "steps": ["t02-landed-property", "t02-ground-rent", "t02-differential-rent", "t02-differential-rent-one", "t02-differential-rent-two", "t02-absolute-rent"]},
+    {"title": "工资、利润与地租体现哪些社会关系？", "steps": ["t02-production-relations", "t02-distribution-relations", "t02-trinity-formula", "t02-three-classes"]},
+    {"title": "为什么有用的东西未必稀缺？", "steps": ["t03-need", "t03-utility", "t03-scarcity", "t03-free-goods", "t03-economic-goods", "t03-value", "t03-use-value"]},
+    {"title": "再少一件财物会影响哪一种需要？", "steps": ["t03-saturation", "t03-saturation-scale", "t03-satiation-law", "t03-marginal", "t03-law-of-marginal-utility", "t03-bulk-valuation", "t03-surplus-value"]},
+    {"title": "买方的最高出价怎样影响成交价格？", "steps": ["t03-subjective-exchange-value", "t03-money-equivalent", "t03-marginal-buyer", "t03-price", "t03-exchange-value", "t03-purchasing-power", "t03-natural-value"]},
+    {"title": "共同生产的收益怎样归给各项要素？", "steps": ["t03-productive-goods", "t03-productive-value", "t03-imputation", "t03-productive-contribution", "t03-marginal-contribution", "t03-return-distribution", "t03-income-distribution", "t03-labor-value"]},
+    {"title": "土地的收益怎样影响地价？", "steps": ["t03-monopoly-goods", "t03-rent", "t03-differential-rent", "t03-general-rent", "t03-land-value", "t03-capitalization"]},
+    {"title": "预期收益怎样折算成今天的资本价值？", "steps": ["t03-capital-net-return", "t03-capital-interest", "t03-discounting", "t03-capital-value"]},
+    {"title": "一项投入有多种用途时如何估算成本？", "steps": ["t03-cost-goods", "t03-cost", "t03-cost-value", "t03-common-origin-products", "t03-law-of-costs", "t03-socially-necessary-cost"]},
+    {"title": "公共支出如何权衡不同人的需要？", "steps": ["t03-quasi-free-goods", "t03-collective-valuation", "t03-law-of-collective-valuation"]}
+  ],
+  "cases": [
+    {
+      "id": "machine",
+      "label": "一台织机 · 资本",
+      "question": "同一台织机，换了使用方式，经济作用也会变吗？",
+      "situation": "织工原先用自家的织机为家人织布。后来他卖掉织机，受雇于买下织机的工厂。工厂把织出的布卖掉，取得的收入超过了预付的资本。",
+      "readings": [
+        {
+          "terms": [
+            "t01-capital-specificity",
+            "t01-production-in-general"
+          ],
+          "explanation": "织机在两种场合都充当生产工具。要说明它在第二种场合怎样成为资本，还得交代谁支配机器、谁出卖劳动力，以及谁占有产品。"
+        },
+        {
+          "terms": [
+            "t02-capital",
+            "t02-labour-power"
+          ],
+          "explanation": "工厂主购买劳动力，让织工用工厂的设备生产商品。沿着货币的支出、生产和商品的出售，可以追问预付的价值怎样增殖。"
+        }
+      ],
+      "conclusion": "先写下织机能做什么，再写下工厂主与织工各自能支配什么。后一组事实解释了同一件工具为何会承担不同的社会职能。"
+    },
+    {
+      "id": "distribution",
+      "label": "一间作坊 · 生产关系",
+      "question": "分配从卖掉产品那一刻才开始吗？",
+      "situation": "一家制鞋作坊由业主提供设备、原料和厂房。工人按合同领取工资。年底，业主把部分利润留给作坊添置设备。",
+      "readings": [
+        {
+          "terms": [
+            "t01-distribution-of-production",
+            "t01-relations-of-production"
+          ],
+          "explanation": "开工之前，机器归谁、谁能使用机器、谁必须靠受雇参加生产，已经涉及生产条件的分配。它影响人们以什么身份参加生产。"
+        },
+        {
+          "terms": [
+            "t02-distribution-relations",
+            "t02-production-relations"
+          ],
+          "explanation": "产品售出后，哪些人领取工资，哪些人取得利润？要解释收入采取这些形式的原因，可以回到业主和工人在生产中的地位。"
+        },
+        {
+          "terms": [
+            "t03-return-distribution",
+            "t03-income-distribution"
+          ],
+          "explanation": "估算设备和劳动各自对制鞋收益的贡献，是一道归属问题。工人和业主最终各拿到多少钱，还要看他们的权利和约定。"
+        }
+      ],
+      "conclusion": "假定设备和工艺都照旧，业主从利润中拿出一笔钱给工人发奖金。工人的收入增加了。仅凭这笔奖金，还无法断定设备对制鞋收益的贡献有了变化。"
+    },
+    {
+      "id": "value",
+      "label": "一批面包 · 价值",
+      "question": "面包的做法相同，最后一条对谁更重要？",
+      "situation": "面包房按相同的工序烤出一批面包，每条分量相同。甲家买的刚好够全家吃，乙家还留了一条喂鸡。假定两家都优先满足自己最迫切的需要。",
+      "readings": [
+        {
+          "terms": [
+            "t02-social-time",
+            "t02-value"
+          ],
+          "explanation": "把面包作为同种商品来考察，决定单位价值量的尺度是社会正常生产条件下所需的劳动时间。面包卖给哪一家，改变不了烤制同类面包的社会生产条件。"
+        },
+        {
+          "terms": [
+            "t03-marginal",
+            "t03-value"
+          ],
+          "explanation": "如果每家都少一条面包，甲家得减少家人的口粮，乙家还可以少喂一次鸡。对每家人来说，一条面包有多重要，取决于少了它就得放弃哪项用途。"
+        }
+      ],
+      "conclusion": "先假设面包房普遍改用更省工的烤炉，再假设只有甲家多买了一条面包。这两种变化分别怎样影响生产一条面包所需的劳动时间和甲家最后一条面包的用途？"
+    },
+    {
+      "id": "price",
+      "label": "一筐梨 · 价格",
+      "question": "多运来一筐梨，成交价会怎样变？",
+      "situation": "摊主按统一价格卖梨，每筐分量和品质相同，当天必须卖完。四位买主各买一筐就够了，他们最多愿意付的钱依次是 40 元、35 元、28 元和 20 元。摊主原来有两筐梨，现在又运来一筐。",
+      "readings": [
+        {
+          "terms": [
+            "t02-price",
+            "t02-market-price"
+          ],
+          "explanation": "用货币表示的价格可以偏离商品的价值。即使今天梨的成交价下降，也要另查果园的生产条件，才能判断生产同样一筐梨所需的社会劳动是否减少。"
+        },
+        {
+          "terms": [
+            "t03-marginal-buyer",
+            "t03-price"
+          ],
+          "explanation": "每筐超过 35 元，最多只有一位买主愿意买，第二筐就卖不掉。要卖完三筐，还得让第三位买主也愿意买，他最多愿付 28 元。"
+        }
+      ],
+      "conclusion": "卖两筐时，每筐售价不能超过 35 元。卖三筐时，上限降到 28 元。仅凭四位买主各自愿付的最高价，还推不出实际成交价。"
+    },
+    {
+      "id": "cost",
+      "label": "一块木料 · 成本",
+      "question": "家具厂用这块木料做桌子，放弃了什么？",
+      "situation": "一家家具厂雇木匠做家具。一块木料既能做一张桌子，也能做两把椅子。两种产品都有销路，厂主决定用它做桌子。",
+      "readings": [
+        {
+          "terms": [
+            "t02-cost-price",
+            "t02-constant-capital"
+          ],
+          "explanation": "核算这张桌子的成本价格，先算用掉的木料值多少钱、工具因磨损损失了多少价值，再加上厂主为制作这张桌子而购买劳动力的支出。"
+        },
+        {
+          "terms": [
+            "t03-cost",
+            "t03-cost-value"
+          ],
+          "explanation": "木料还有做椅子的用途。把它用来做桌子，就得放弃另一种用途带来的满足。要估计这项牺牲，还须考虑可用木料的数量和它在其他用途上的边际效用。"
+        }
+      ],
+      "conclusion": "先算家具厂要补回多少耗费，再问放弃的用途有多重要。两把椅子的销售收入还包含其他投入，不能直接拿它给木料定价。"
+    },
+    {
+      "id": "interest",
+      "label": "一笔借款 · 利息",
+      "question": "磨坊主付给出借人的钱来自哪里？",
+      "situation": "磨坊主借钱购入磨机，经营后取得利润。他按约定把其中一部分付给出借人。设想磨坊改由一个共同体自有自营，磨机带来的实物净收益仍然存在。",
+      "readings": [
+        {
+          "terms": [
+            "t02-interest",
+            "t02-profit-of-enterprise"
+          ],
+          "explanation": "在借款经营的情形中，磨坊主兼任经营者和借款人。利润在出借人和经营者之间分割，归出借人的部分采取利息形式。"
+        },
+        {
+          "terms": [
+            "t03-capital-interest",
+            "t03-capital-net-return"
+          ],
+          "explanation": "即使共同体自己拥有磨机，也可以追问补回所耗资本之后，能归给资本的净收益有多少。维塞尔据此讨论生产资本的自然利息。"
+        }
+      ],
+      "conclusion": "共同体自有自营的假设去掉了借贷合同。比较两种解释时，要分清付给某个人的款项与估价时归给生产要素的收益。"
+    },
+    {
+      "id": "rent",
+      "label": "两块麦田 · 地租",
+      "question": "两块田收成不同，谁得到多出来的收益？",
+      "situation": "两户经营者各租一块同样大的田，投入等量的资本和劳动，按同样的价格卖麦。肥田收成较高。租约到期时，地主打算提高肥田的租金。",
+      "readings": [
+        {
+          "terms": [
+            "t02-differential-rent",
+            "t02-ground-rent"
+          ],
+          "explanation": "先看肥田能否持续带来超额利润，再看土地所有者能否在续租时取得这笔超额利润。后一步决定这部分收益能否转化为级差地租。"
+        },
+        {
+          "terms": [
+            "t03-rent",
+            "t03-differential-rent"
+          ],
+          "explanation": "在优等地有限的条件下，比较各块田的收益。扣除按贡献归给资本和劳动的份额后，还可以追问有多少收益应归给土地。"
+        }
+      ],
+      "conclusion": "肥田多产的麦子、估价时归给土地的份额、租约写明的租金，分别回答了三个问题。只知道多收了几袋麦子，还算不出租金。"
+    },
+    {
+      "id": "surplus",
+      "label": "三件棉衣 · 剩余价值",
+      "question": "两本书里说的“剩余价值”能用同一道算式求出吗？",
+      "situation": "制衣厂雇工缝制棉衣。一家人买了三件同样的棉衣，依次用来御寒、替换和备用。为便于演算，假设这三项用途给这家人带来的效用分别为 9、6、3。",
+      "readings": [
+        {
+          "terms": [
+            "t02-surplus-value",
+            "t02-labour-power-value"
+          ],
+          "explanation": "回到工厂，考察雇佣劳动创造的新价值中，有多少超过了劳动力的价值。这需要生产方面的资料，家庭给三件棉衣打的分数无法提供这些资料。"
+        },
+        {
+          "terms": [
+            "t03-surplus-value",
+            "t03-bulk-valuation"
+          ],
+          "explanation": "三项用途的效用合计 18。少一件棉衣，家里就没有备用的了。按备用这项用途的效用给每件棉衣估价，每件算 3，三件合计 9。总效用比整批估价多出的 9，就是维塞尔在这里说的“剩余价值”。"
+        }
+      ],
+      "conclusion": "一边要看工人在生产中创造的价值，另一边要看同类财物的总效用与整批估价的差额。后者的 9 是例题中的效用单位。"
+    }
+  ]
+}
