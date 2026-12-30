@@ -11,7 +11,7 @@ description: 把一本或多本原著研读成有出处的系统读本。全文�
 
 1. [拟定计划](references/plan.md)，明确卷册、主辅材料与阅读范围。用户确认一次后，按新发现自行安排补证和修正。
 2. [逐段通读和复读](references/read.md)，回到原文解决争点，记录空白和遗漏。
-3. [逐书归纳](references/synthesis.md)，保留关键判断的前提、论证、边界和原句。
-4. [概念与比较](references/concepts.md)，辨别同词异义，逐侧核对依据。
+3. [逐书归纳](references/synthesis.md)，为每部主著形成独立笔记，核实论证链和遗漏。
+4. [概念与比较](references/concepts.md)，按来源重建概念体系，编书前跨章节检验共同问题，逐侧核对依据。
 5. [编排与写作](references/book.md)，从问题推进到机制，照顾初学者。
 6. [独立编审](references/check.md)，发现缺口时定向回查或撤下，保留可读的其他部分。

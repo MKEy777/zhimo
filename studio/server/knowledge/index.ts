@@ -5,6 +5,7 @@ import { ask, batches, batchSize, clip, coversCitation, editorialNotation, evide
 import type { BookPack, Claim, ReadingResult, ResearchRun } from '../research/contract.js'
 
 export interface Knowledge {
+  archive?: import('../../shared/archive.js').ResearchArchive
   claims: Claim[]
   concepts: Concept[]
   citations: Map<string, Citation>
@@ -263,7 +264,7 @@ export async function extractKnowledge(run: ResearchRun, reading: ReadingResult)
         fallbackConcept(seed, `${unitId}-seed-${order + 1}`, book.id, citations) ?? [])
       const result = await recover<LexicalBatch>(run, { id: unitId, role: 'lexicographer', stage: 'link', label: `析词《${book.title}》第 ${index + 1} 批`,
         bookId: book.id, input: { entries: batch.map(row => 'seed' in row ? row.seed.id : row.claim.id), selector: 'from' },
-        dependsOn: [`read-pack-${book.id}`] }, async ctx => {
+        dependsOn: [`read-pack-${book.id}`, ...(reading.coverage.coreOnly ? ['note-book-' + book.id] : [])] }, async ctx => {
         const keys = new ModelIds()
         const input = { book: { id: keys.show('book', book.id), title: clip(book.title, 85), author: clip(book.author, 55) },
           entries: batch.map(row => lexicalCard(row, keys, budget(ctx) < 6500, seedById)) }

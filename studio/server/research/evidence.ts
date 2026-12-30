@@ -155,7 +155,7 @@ function correctionSpeaker(book: Book, target: RecheckTarget, voice: Claim['voic
   return speaker
 }
 
-function citationFor(book: Book, reference: z.infer<typeof anchor>, exposed: Passage[], sources: Map<string, EvidenceSource>) {
+export function citationFor(book: Book, reference: z.infer<typeof anchor>, exposed: Passage[], sources: Map<string, EvidenceSource>) {
   if (!reference.quote.trim()) return
   if (!reference.sourceId && new Set(exposed.map(row => row.sourceId)).size > 1) return
   const visible = exposed.filter(row => row.block === reference.block &&

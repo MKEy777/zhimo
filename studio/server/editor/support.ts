@@ -138,6 +138,17 @@ export async function ask<T>(ctx: CompositionContext, operation: string, instruc
   return result
 }
 
+/** In review loops every malformed response consumes one of the allotted rounds. */
+export async function askOnce<T>(ctx: CompositionContext, operation: string, instruction: string, input: object,
+  schema: z.ZodType<T>) {
+  try {
+    return await ask(ctx, operation, instruction, input, schema)
+  } catch (error) {
+    if (!(error instanceof InvalidReply)) throw error
+    return null
+  }
+}
+
 export function toolsReply(data: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(data) }], details: undefined }
 }

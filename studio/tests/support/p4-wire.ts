@@ -39,6 +39,25 @@ export function deepReply(raw: Record<string, unknown>) {
       notes: Array.from({ length: 6 }, () => ({ text: '确认问题所在。', refs })) }
   }
   switch (input.operation) {
+    case 'note-omissions':
+      return { missing: [] }
+    case 'note-core':
+      return { rows: input.rows!.map((_, i) => ({ n: i + 1, premises: ['学习中遇到困难。'],
+        argument: '辨别具体困惑才便于核对理解。', scope: '求学遇到疑问时', inferred: true,
+        method: '先指出疑问，再试着解释做法。' })) }
+    case 'note-review':
+      return { decisions: input.rows!.map((_, i) => ({ n: i + 1, accept: true })) }
+    case 'cluster-sense':
+    case 'cluster-issue':
+      return { groups: [{ title: '理解与练习', items: (raw.items as { n: number }[]).map(row => row.n) }] }
+    case 'sense-synthesis':
+      return { synthesis: '从疑问到练习。', common: '检查自己学会了什么。', difference: '发现疑问和解题检验的区别。' }
+    case 'global-compare':
+      return { relations: [{ left: 1, right: 2, leftQuote: 1, rightQuote: 1,
+        type: '延伸', explanation: '一处讲发现问题，另一处讲检验理解。' }],
+        independent: input.rows!.slice(2).map((_, i) => i + 3), open: [] }
+    case 'global-review':
+      return { decisions: [{ n: 1, accept: true }] }
     case 'lexicon':
       return { concepts: input.entries!.flatMap(({ seed }) => seed ? [{ ...seed, seedId: seed.id, aliases: [],
         example: '假设小明有一道题做错了。', distinction: '这里讨论学习者的判断。' }] : []) }
