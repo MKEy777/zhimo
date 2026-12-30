@@ -356,6 +356,46 @@ test('重度委托通过真实 Pi 会话调用本机模型，编排中断后复�
   assert.deepEqual(await read(), group)
 })
 
+test('深度读本复核把本节选段误当成全书的过渡段，修订两轮仍误报时仅撤下该段', async t => {
+  const misread = '现有材料没有提供《劝学》中借舟渡河的原句，也没有提供《师说》关于传道、授业、解惑及“有惑不从师”的原句。因此无法据两书原文安排三项双书对读，或判断借助外物与请教老师如何相互补充。'
+  const corrected = '本节所给材料没有提供练习次数的原句。怎样用练习检验理解？'
+  const limit = '现有原句不足以说明哪一种学习方法更有效。'
+  const repairs = new Map<string, number>()
+  const api = await fixture(t, input => {
+    if (input.operation === 'repair') {
+      const rows = input.rows as { id: string; reason: string }[]
+      assert.equal(rows.length, 1)
+      assert.match(rows[0].reason, /分配到的证据/)
+      const title = String(input.title)
+      repairs.set(title, (repairs.get(title) ?? 0) + 1)
+      const target = rows[0].id
+      return { patches: [repairs.size === 1 ? { target, action: 'replace', row: { text: corrected } }
+        : { target, action: 'keep' }] }
+    }
+    const reply = deepReply(input)
+    if (input.operation === 'write' && (input.section as { mode: string }).mode === 'body') {
+      const draft = reply as { rows: { purpose: string; text: string }[] }
+      draft.rows.find(row => row.purpose === 'bridge')!.text = misread
+      draft.rows.find(row => row.purpose === 'example')!.text = limit
+    }
+    return reply
+  })
+  await api.upload('提问.txt', Buffer.from('提问之前要先说清楚自己在哪里遇到了困难。'))
+  await api.upload('练习.txt', Buffer.from('练习能检验学生在请教之后是否理解了解答。'))
+  await api.wait('draft')
+  await api.action({ action: 'outline', mode: 'deep', question: '何时需要请教？' })
+  const plan = await api.wait('needs_confirmation')
+  await api.action({ action: 'confirm', outlineVersion: plan.outlineVersion! })
+  const published = await api.wait('published')
+  assert.deepEqual([...repairs.values()], [1, 2])
+  assert.ok(published.gaps?.some(gap => gap.includes('1 段') && gap.includes('撤下')))
+  const group = (await api.app().inject('/api/groups/' + plan.id)).json<ReaderGroup>()
+  const blocks = group.chapters.flatMap(chapter => chapter.blocks)
+  assert.ok(blocks.some(row => row.text === corrected && row.revised))
+  assert.ok(blocks.some(row => row.text === limit))
+  assert.ok(blocks.every(row => !row.text.includes('现有材料没有提供')))
+})
+
 test('复用合订的主稿和辅稿时逐份保留署名，无名辅稿不套用主书作者', async t => {
   const api = await fixture(t, answer)
   for (const title of ['正篇', '注疏', '附录']) {

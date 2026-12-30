@@ -293,8 +293,10 @@ export async function writeSection(run: ResearchRun, outline: Outline, reading: 
       [...input.relations.flatMap(row => [row.leftRef, row.rightRef]), ...input.claims.flatMap(claim => claim.citations.slice(0, 1)),
         ...(input.conclusions?.flatMap(row => row.refs) ?? [])],
       refs, keys)
+    const scope = knowledge.archive && section.mode === 'body'
+      ? '本节只分到部分证据。过渡段承接本节论点，不能据此推断整组缺少原文或无法完成读者的委托。' : ''
     const reply = await ask(ctx, 'write', `给初学者写相连的短段落，通常4–7段，每段约60–150字。返回 {rows,title?}。${rowFormat}
-${mode} 题目、分工和命题是查证线索，解释与它们冲突时依原句改正。先看 evidence，需补上下文才用工具。原话用 quote。正文用白话转述，只在结构字段写编号。分开写作者所说和编者的应用。不要替人物补动机或把例子推成规定。`, inline, draftSchema, tools)
+${mode}${scope} 题目、分工和命题是查证线索，解释与它们冲突时依原句改正。先看 evidence，需补上下文才用工具。原话用 quote。正文用白话转述，只在结构字段写编号。分开写作者所说和编者的应用。不要替人物补动机或把例子推成规定。`, inline, draftSchema, tools)
     const allowed = new Set(refs)
     const rows: Row[] = []
     const withdrawn: SectionDraft['withdrawn'] = []
@@ -379,6 +381,10 @@ function booksForRefs(reading: ReadingResult, knowledge: Knowledge, refs: string
   }))
 }
 
+// Match standalone claims about the source set, not a limitation explicitly
+// qualified by "本节" or a description of one particular excerpt.
+const missingSourceClaim = /(?:^|[。！？\n])\s*(?:现有|所给|提供的|给定的?|当前)(?:材料|资料|书稿)(?:中|里)?(?:并)?(?:没有|未能?|不曾)(?:提供|给出|收录|包含|见到)[^。！？\n]{0,100}(?:原文|原句|引文)/u
+
 async function reviewSection(run: ResearchRun, reading: ReadingResult, knowledge: Knowledge, input: SectionInput,
   draft: SectionDraft, revision: number, dependsOn: string, previous: Issue[] = []): Promise<Issue[]> {
   // The first pass covers the complete section. A follow-up checks just the
@@ -386,7 +392,7 @@ async function reviewSection(run: ResearchRun, reading: ReadingResult, knowledge
   const rows = revision ? draft.rows.filter(row => previous.some(p => p.target === row.id)) : draft.rows
   if (!rows.length) return []
   const sectionId = draft.plan.id
-  return recover(run, { id: `edit-review-${sectionId}-${revision}`, role: 'reviewer', stage: 'verify', sectionId,
+  const issues = await recover(run, { id: `edit-review-${sectionId}-${revision}`, role: 'reviewer', stage: 'verify', sectionId,
     label: (revision ? '复核修改：' : '审校：') + draft.title, input: { rows: draft.rows, previous },
     toolRounds: revision ? 1 : 2, dependsOn: [dependsOn] }, async ctx => {
     const keys = new ModelIds()
@@ -411,6 +417,13 @@ quote 已由原著回填。paraphrases 是改作转述的词句，检查转述�
       ...evidenceTools(ctx, reading, knowledge.citations, allowedRefs(input, knowledge), keys)])
     return readIssues(reply, keys, rows.map(row => row.id), knowledge)
   }, () => rows.map(row => ({ target: row.id, reason: '本段的独立审校未能完成。' })))
+  if (!knowledge.archive || input.plan.mode !== 'body') return issues
+  // A section sees only its assigned evidence. Recheck scope after a keep or
+  // replacement too, even if the model accepted its own limited evidence set.
+  const scopeIssues = rows.filter(row => row.kind !== 'quote' && !row.refs.length &&
+    (row.purpose === 'lead' || row.purpose === 'bridge') && missingSourceClaim.test(row.text))
+  return mergeIssues([...issues, ...scopeIssues.map(row => ({ target: row.id,
+    reason: '本节仅能查阅分配到的证据，不能据此断言全部材料缺少原句。请据本节论点重新衔接，无法核实时撤下。' }))])
 }
 
 export async function initialReview(run: ResearchRun, reading: ReadingResult, knowledge: Knowledge,
