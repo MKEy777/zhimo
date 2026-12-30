@@ -1,5 +1,6 @@
 // Local stand-in for P9 link and compare calls. It reads only the payload already
 // built in this process and never opens a network client.
+import assert from 'node:assert/strict'
 import { globalStudy } from '../../server/knowledge/global.ts'
 import { synthesizeConcepts } from '../../server/knowledge/synthesize.ts'
 import { InvalidReply } from '../../server/composition/schema.ts'
@@ -133,7 +134,7 @@ function localRun(index, leaks, options) {
         try {
           return await execute({
             ...run.ctx,
-            complete: async (_system, prompt) => {
+            complete: async (system, prompt) => {
               observed.localRequests++
               const payload = JSON.parse(prompt)
               observed.operations.push(payload.operation)
@@ -147,6 +148,12 @@ function localRun(index, leaks, options) {
                 return JSON.stringify(clusterReply(payload.items, index))
               }
               if (payload.operation === 'global-compare') {
+                if (payload.cross) {
+                  assert.match(system, /每条关系的两侧必须来自不同书/)
+                  assert.doesNotMatch(system, /前提|因果|辨析/)
+                } else {
+                  assert.match(system, /这是同书批次.*前提、因果、辨析/)
+                }
                 if (options.matrix) {
                   const first = payload.rows[0]
                   const second = payload.rows.find(row => row.book !== first.book) ?? payload.rows[1]

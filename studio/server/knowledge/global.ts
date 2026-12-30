@@ -47,6 +47,9 @@ async function checkBatch(run: ResearchRun, reading: ReadingResult, knowledge: K
   const result: Transfer = { findings: [], checked: [], open: [], gaps: [], units: [] }
   const label = '《' + title + '》第 ' + (serial + 1) + ' 组'
   const cross = new Set(batch.map(row => row.bookId)).size > 1
+  const relationRule = cross
+    ? '这是跨书批次。每条关系的两侧必须来自不同书，只能使用支持、修正、冲突、延伸、不可比、未决。只有同书关联或找不到对方命题的编号放入 independent。'
+    : '这是同书批次，可使用前提、因果、辨析、未决，也可以说明支持、修正、冲突、延伸或不可比。'
   let issues: string[] = []
   for (let round = 0; round <= 2; round++) {
     const id = 'global-' + topicId + '-' + serial + '-' + round
@@ -67,11 +70,14 @@ async function checkBatch(run: ResearchRun, reading: ReadingResult, knowledge: K
     })
     const payload = { title, cross, rows, issues: issues.slice(0, 3).map(msg => clip(msg, 100)) }
     const spec = { id, stage: 'link' as const, role: 'comparator' as const, label: (round ? '回查双方原文 · ' : '全局对照 · ') + label,
-      input: [batch.map(c => c.id), payload], toolRounds: 0 }
+      input: [batch.map(c => c.id), payload, relationRule], toolRounds: 0 }
     result.units.push(id)
     const reply = await recover(run, spec, async ctx => {
       if (JSON.stringify(payload).length + 630 > budget(ctx)) return null
-      return askOnce(ctx, 'global-compare', '逐项分析同题命题。返回 {relations:[{left:1,right:2,leftQuote:1,rightQuote:1,type,explanation}],independent:[3],open:[]}。两侧填材料 n，Quote 字段分别填该侧 evidence.n。每批最多四组。跨书用支持、修正、冲突、延伸、不可比、未决，同书可用前提、因果、辨析、未决。解释须点明双方作者或书名、对象、条件、差异与判断依据，不写编号。不相关的填入 independent。所有编号须有着落。open 只列原著仍未解的问题。', payload, analysis)
+      return askOnce(ctx, 'global-compare',
+        '逐项分析同题命题。返回 {relations:[{left:1,right:2,leftQuote:1,rightQuote:1,type,explanation}],independent:[3],open:[]}。两侧填材料 n，Quote 字段分别填该侧 evidence.n。每批最多四组。' +
+        relationRule + '解释须点明双方作者或书名、对象、条件、差异与判断依据，不写编号。不相关的填入 independent。所有编号须有着落。open 只列原著仍未解的问题。',
+        payload, analysis)
     }, () => undefined)
     issues = []
     if (!reply) { issues.push('对照回复无法核实。'); continue }
