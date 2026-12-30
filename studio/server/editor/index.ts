@@ -4,6 +4,7 @@ import type { ResearchCoverage, TopicLocation } from '../../shared/research.js'
 import type { Concept, Paragraph, ReadingBundle } from '../../shared/types.js'
 import { attachRelations, compare, extractKnowledge, type Knowledge } from '../knowledge/index.js'
 import { validateReferences } from '../library/index.js'
+import { buildArchive, finalizeArchive, researchRelations } from '../knowledge/archive.js'
 import { UnitExhausted, type ReadingResult, type ResearchResult, type ResearchRun } from '../research/contract.js'
 import { auditBook, closingInput, finishSection, initialReview, writeSection, type SectionDraft, type SectionInput } from './draft.js'
 import { planReader, type SectionPlan } from './plan.js'
@@ -42,7 +43,8 @@ function coverageOf(reading: ReadingResult, knowledge: Knowledge, covered: Set<s
   const books = reading.books.map(book => {
     const baseline = reading.coverage.books.find(item => item.bookId === book.id)
     const core = knowledge.claims.filter(claim => claim.bookId === book.id && claim.core)
-    const count = reading.packs.find(pack => pack.book.id === book.id)?.claims.filter(claim => claim.core).length ?? 0
+    const count = knowledge.archive && baseline ? baseline.claims :
+      reading.packs.find(pack => pack.book.id === book.id)?.claims.filter(claim => claim.core).length ?? 0
     const available = core.filter(claim => covered.has(claim.id)).length
     const gaps = unique([...(baseline?.gaps ?? []), ...knowledge.gaps.filter(gap => gap.bookId === book.id).map(gap => gap.message)])
     if (finished && count > available) gaps.push(`《${book.title}》仍有 ${count - available} 条核心命题未写入已核验正文。`)
@@ -121,13 +123,22 @@ function render(draft: SectionDraft, input: SectionInput, knowledge: Knowledge,
 }
 
 /** Compose the approved edition from logically mapped source files and their anchored reading packs. */
-export async function compileReader(run: ResearchRun, outline: Outline, reading: ReadingResult): Promise<ResearchResult> {
+export async function compileReader(run: ResearchRun, outline: Outline, original: ReadingResult,
+  archiveVersion?: 1): Promise<ResearchResult> {
   run.signal.throwIfAborted()
+  const analysis = archiveVersion ? await import('../research/deep-notes.js').then(m => m.deepenBooks(run, original)) : undefined
+  const reading = analysis?.reading ?? original
   const knowledge = await extractKnowledge(run, reading)
+  const prepared = analysis && await buildArchive(run, reading, outline, knowledge, analysis)
+  knowledge.archive = prepared?.archive
   const covered = new Set<string>()
   const progress = (gaps: string[], finished = false, topics?: TopicLocation[]) => {
     run.signal.throwIfAborted()
-    const snapshot = coverageOf(reading, knowledge, covered, gaps, finished)
+    const snapshot = coverageOf(reading, knowledge, covered, [...prepared?.gaps ?? [], ...gaps], finished)
+    if (prepared) {
+      snapshot.distillation = { ...prepared.archive.coverage,
+        written: knowledge.claims.filter(c => c.core && covered.has(c.id)).length }
+    }
     if (topics) snapshot.topics = topics
     run.coverage(snapshot)
     return snapshot
@@ -142,13 +153,17 @@ export async function compileReader(run: ResearchRun, outline: Outline, reading:
   const claimById = new Map(knowledge.claims.map(claim => [claim.id, claim]))
   const produce = async (section: SectionPlan, foundations: SectionDraft[] = []) => {
     const claims = [...section.claimIds, ...section.extraIds].map(id => claimById.get(id)!)
-    const compared = section.mode === 'body'
+    const local = section.mode === 'body'
       ? await compare(run, reading, knowledge, section.id, section.focus, claims, ['edit-plan-freeze'])
       : { relations: [], failed: false }
+    const global = section.mode === 'body' ? researchRelations(knowledge, claims.map(c => c.id)) : []
+    const compared = global.length ? { relations: [...global, ...local.relations.filter(r => !global.some(g =>
+      (r.leftRef === g.leftRef && r.rightRef === g.rightRef) || (r.leftRef === g.rightRef && r.rightRef === g.leftRef)))].slice(0, 3),
+      failed: false } : local
     const input: SectionInput = section.mode === 'conclusion'
       ? closingInput(section, foundations, knowledge)
       : { plan: section, claims, relations: compared.relations }
-    const dependsOn = ['edit-plan-freeze', ...(compared.relations.length ? [`edit-compare-${section.id}`] : []),
+    const dependsOn = ['edit-plan-freeze', ...(local.relations.length ? [`edit-compare-${section.id}`] : []),
       ...foundations.filter(draft => draft.rows.length).map(draft => `edit-write-${draft.plan.id}`)]
     const written = await writeSection(run, outline, reading, knowledge, input, plan, dependsOn, foundations)
     const draft = compared.failed ? { ...written, gaps: [...written.gaps, '本节仍有论证对照未能核实。'] } : written
@@ -198,24 +213,27 @@ export async function compileReader(run: ResearchRun, outline: Outline, reading:
     }),
   }))
   const usedRefs = unique([
+    ...Object.keys(prepared?.archive.citations ?? {}),
     ...chapters.flatMap(chapter => chapter.blocks.flatMap(block => block.citations)),
     ...concepts.flatMap(concept => [...concept.citations, ...concept.links.flatMap(link => link.citations ?? [])]),
   ])
+  const researchArchive = prepared && finalizeArchive(prepared.archive, plan, foundations, finalCoverage, published)
   const group: ReadingBundle['group'] = {
+    ...(researchArchive && { hasResearch: true }),
     id: run.ctx.id, title: outline.title, description: outline.question, sample: false, format: 'reader',
     books: reading.books, chapters, concepts, ...(topics && { topics }),
     citations: Object.fromEntries(usedRefs.map(ref => [ref, knowledge.citations.get(ref)!])),
     incomplete: finalCoverage.incomplete, gaps: finalCoverage.gaps,
   }
-  const digest = createHash('sha256').update(JSON.stringify(group)).digest('hex')
+  const digest = createHash('sha256').update(JSON.stringify(researchArchive ? [group, researchArchive] : group)).digest('hex')
   const final = await run.unit({
     id: 'edit-publish', role: 'editor', stage: 'publish', label: '校验读本终稿与来源',
     input: { digest, coverage: finalCoverage }, dependsOn: ['edit-plan-freeze'],
   }, async () => {
-    validateReferences({ group, sources: reading.sources })
+    validateReferences({ group, sources: reading.sources, researchArchive })
     return { group, coverage: finalCoverage }
   })
-  const bundle = { group: final.group, sources: reading.sources }
+  const bundle = { group: final.group, sources: reading.sources, ...(researchArchive && { researchArchive }) }
   validateReferences(bundle)
   return { bundle, coverage: final.coverage }
 }

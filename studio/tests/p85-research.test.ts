@@ -273,6 +273,18 @@ test('P8.6 缺证单书独立重试，编排回执丢失时暂停，重启重用
   validateReferences(bundle)
   assert.equal(bundle.group.format, 'reader')
   assert.ok(bundle.group.concepts.length > 0)
+  const archive = bundle.researchArchive
+  assert.ok(bundle.group.hasResearch && archive)
+  assert.equal(archive.entries.filter(e => e.kind === 'book').length, 2)
+  assert.ok(archive.entries.some(e => e.kind === 'concept' && e.bookIds.length === 2))
+  assert.ok(archive.findings.some(f => f.adopted && f.leftRef !== f.rightRef))
+  assert.deepEqual(archive.coverage, coverage.distillation)
+  assert.equal(archive.coverage.written, 2)
+  const tampered = structuredClone(bundle)
+  tampered.researchArchive!.findings[0].rightRef = archive.findings[0].leftRef
+  assert.throws(() => validateReferences(tampered), /研究资料/)
+  await api.restart()
+  assert.deepEqual(api.host().reader(done.id)?.researchArchive, archive)
 })
 
 test('P8.6 跳过缺证书保留范围与缺口，已读书不重复执行', async t => {

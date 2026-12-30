@@ -267,6 +267,8 @@ export async function planReader(run: ResearchRun, outline: Outline, reading: Re
   const checkpoints = outline.sections.map((row, index) => ({ number: index + 1, title: row.title,
     question: row.question, bookIds: row.bookIds?.filter(id => bookSet.has(id)) }))
   const layoutInput = {
+    ...(knowledge.archive && { research: knowledge.archive.entries.filter(entry => entry.kind === 'topic').slice(0, contextTight ? 3 : 12)
+      .map(entry => ({ title: clip(entry.title, 60), finding: clip(entry.sections[0].lines[0]?.text ?? '', contextTight ? 48 : 135) })) }),
     question: clip(outline.question, 350),
     requested: checkpoints.map(row => ({ ...row, title: clip(row.title, contextSmall ? 35 : 70),
       question: clip(row.question, contextSmall ? 68 : 140), bookIds: contextSmall ? row.bookIds?.slice(0, 4) : row.bookIds })),
@@ -278,7 +280,8 @@ export async function planReader(run: ResearchRun, outline: Outline, reading: Re
   }
   const layoutId = 'edit-plan-layout'
   const layout = await recover(run, { id: layoutId, role: 'planner', stage: 'write', label: '确定读本的机制与阅读路线',
-    input: layoutInput, dependsOn: reading.packs.map(pack => `read-pack-${pack.book.id}`) }, async ctx => {
+    input: layoutInput, dependsOn: [...reading.packs.map(pack => `read-pack-${pack.book.id}`),
+      ...(knowledge.archive ? ['archive-index'] : [])] }, async ctx => {
     const keys = new ModelIds()
     const roomPerBook = Math.max(0, budget(ctx) - JSON.stringify(layoutInput).length - 1100) / Math.max(1, catalog.length)
     const payload = { ...layoutInput, books: layoutInput.books.map((book, index) => {
@@ -410,8 +413,11 @@ export async function planReader(run: ResearchRun, outline: Outline, reading: Re
         const claimIds = claims.map(claim => claim.id)
         const requested = located ? located.get(`${index}:${offset}`) ?? [] :
           (confirmed.get(brief.id) ?? []).filter((_, index) => index % offered.length === offset)
-        const companion = new Set(claims.map(claim => claim.bookId)).size === 1
-          ? selectCompanion(claims, knowledge, used, large, requested, reading.books) : undefined
+        const comparison = knowledge.archive?.findings.find(f => f.type !== '未决' &&
+          claimIds.includes(f.left) !== claimIds.includes(f.right))
+        const partner = comparison && (claimIds.includes(comparison.left) ? comparison.right : comparison.left)
+        const companion = partner ?? (new Set(claims.map(claim => claim.bookId)).size === 1
+          ? selectCompanion(claims, knowledge, used, large, requested, reading.books) : undefined)
         if (companion) used.add(companion)
         const following = offered[offset + 1]?.[0].topic ??
           (restructure ? chapters[index + 1]?.title : chapters[index + 1]?.brief.question) ?? '卷末综合'

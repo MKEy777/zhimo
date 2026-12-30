@@ -65,7 +65,7 @@ export interface ResearchArchive {
   coverage: DistillationCoverage
 }
 export type ResearchIndex = Pick<ResearchArchive, 'version' | 'coverage'> & {
-  entries: Pick<ResearchEntry, 'id' | 'kind' | 'title' | 'bookIds' | 'related'>[]
+  entries: (Pick<ResearchEntry, 'id' | 'kind' | 'title' | 'bookIds' | 'related'> & { senseIds?: string[] })[]
   findings: CrossBookFinding[]
 }
 export interface ResearchDetail { entry: ResearchEntry; citations: Record<string, Citation> }

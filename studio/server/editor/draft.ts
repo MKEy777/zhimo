@@ -475,7 +475,7 @@ export async function finishSection(run: ResearchRun, reading: ReadingResult, kn
   // manuscript or count as reviewed, not even if the model says "keep".
   const explained = new Set(draft.rows.flatMap(row =>
     row.kind !== 'quote' && ['argument', 'comparison'].includes(row.purpose) ? row.claimIds : []))
-  const missing = draft.plan.mode === 'body' && draft.rows.length ? input.claims.filter(claim =>
+  const missing = draft.plan.mode === 'body' && (draft.rows.length || knowledge.archive) ? input.claims.filter(claim =>
     claim.core && draft.plan.claimIds.includes(claim.id) && !explained.has(claim.id)) : []
   const additions = missing.map((claim, index): Row => ({
     id: `${sectionId}-p${maxDraftRows + index + 1}`, kind: 'p', purpose: 'argument',

@@ -367,7 +367,7 @@ export class Runner {
       }
     }
     const { bundle, coverage } = reading
-      ? await import('../editor/index.js').then(editor => editor.compileReader(run, outline, reading))
+      ? await import('../editor/index.js').then(editor => editor.compileReader(run, outline, reading, work.archiveVersion))
       : await produceReport(run, outline)
     signal.throwIfAborted()
     if (bundle.group.id !== job.id || this.reader(job.id)) conflict('读本编号冲突。')

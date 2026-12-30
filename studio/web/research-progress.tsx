@@ -179,6 +179,14 @@ export function ResearchProgress({ commission }: { commission: Commission }) {
           {(status === 'published' || coverage.coreOnly) && ` · 词卡 ${number(book.concepts)} 张`}</p>
         {showGaps && !!book.gaps.length && <ul className="research-gap-list">{groupGaps(book.gaps, book.title)}</ul>}
       </li>)}</ul> : !failures.coverage && <p className="subtle">{coverage ? '暂无已统计的阅读覆盖。' : '正在读取阅读覆盖…'}</p>}
+      {coverage?.distillation && <div className="research-coverage" aria-label="深度归纳覆盖">
+        <strong>深度归纳</strong>
+        <p>核心论证已核实 {coverage.distillation.complete}/{coverage.distillation.core} 条，已入文 {coverage.distillation.written} 条，
+          已检查关联 {coverage.distillation.checked} 条。</p>
+        <p>已整理词义 {coverage.distillation.processed}/{coverage.distillation.candidates} 个，
+          双侧原文核验通过 {coverage.distillation.bilateral}/{coverage.distillation.findings} 组，
+          待核实 {coverage.distillation.unresolved} 项。</p>
+      </div>}
       <ResearchTopics topics={coverage?.topics} />
       {!!general.length && <ul className="research-gap-list">{general.map((gap, index) => <li key={index}>{gap}</li>)}</ul>}
     </section>}
