@@ -317,6 +317,9 @@ function buildCompactSummary(
   } else {
     gapLines.push('缺口：当前未记录明显缺口。')
   }
+  if (bundle.researchArchive?.version === 1 && group.format !== 'report') {
+    gapLines.push('研究整理稿：用 search_research 分页检索；读笔记、概念、专题或对照后，仍须 verify_citation 核对原著。')
+  }
 
   const sections = [headerBlock, bookLines.join('\n'), chapterLines.join('\n'), conceptLines.join('\n'), gapLines.join('\n')]
   let joined = sections.join('\n')

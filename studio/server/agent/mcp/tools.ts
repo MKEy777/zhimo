@@ -8,6 +8,7 @@ import type { Citation, ReadingBundle } from '../../../shared/types.js'
 import type { AgentAction, Artifact, EvidenceLink, RewritePreview } from '../../../shared/workbench.js'
 import type { SearchEngine } from '../../search/engine.js'
 import type { GroupMapCache } from '../../reading-agent/map.js'
+import { RESEARCH_TOOL_NAMES } from '../../reading-agent/research.js'
 import { buildP6ReadingTools, readGroupTaskStatus } from '../../reading-agent/tools.js'
 import { verifyCitationInBundle } from '../../reading-agent/search.js'
 import { createPrivacyTracker } from '../../reading-agent/privacy.js'
@@ -45,7 +46,7 @@ function invalid(message: string): never { throw new AgentProblem(422, message) 
 const identifier = str({ minLength: 1, maxLength: 256 })
 const exposed = new Set(['get_group_map', 'get_reading_progress', 'get_toc', 'read_paragraphs', 'find_source',
   'search_reader', 'read_paragraph', 'find_concept', 'find_concept_relations', 'search_sources',
-  'read_source_context', 'list_source_images', 'get_task_status'])
+  'read_source_context', 'list_source_images', 'get_task_status', ...RESEARCH_TOOL_NAMES])
 
 export function adapt(tool: ToolDefinition): StudioTool {
   return {
@@ -257,6 +258,7 @@ export function projectTools(context: ToolContext, turn?: ReadingTurnPlan) {
     instructions: [
       '你正在当前书组的精读对话中。技能有 close-reading、reader-rewrite、knowledge-capture。按需使用 read_skill。',
       '涉及原著时先用 get_group_map 认路，再检索、回查。引文须调用 verify_citation 逐字核验。',
+      bundle.researchArchive && '仅在本书组分页查阅研究资料。可用 search_research、read_book_note、read_concept_synthesis、read_topic_synthesis 和 trace_finding。返回的编号必须再经 verify_citation 才能写入证据。',
       '用户要求保存原句时调用 record_evidence，要求提交查证小结时调用 submit_research_result。以工具回执为准。',
       turn ? '选区、笔记和历史范围以本轮知墨核对结果为准。笔记只在授权的临时回合可读。' :
         '当前工具只能在本轮登记证据和小结。用户笔记、读本正文与研究进度由其他专用入口管理。',

@@ -40,6 +40,7 @@ import {
   type TurnIntentAnalysis,
   type ValidatedSelection,
 } from './selection.js'
+import { researchReadingTools } from './research.js'
 import { loadReadingSkills, READING_SKILL_NAMES } from './skills.js'
 
 const ok = (value: unknown): AgentToolResult => ({
@@ -291,6 +292,11 @@ export function buildP6ReadingTools(input: P6ReadingToolsInput): P6ReadingToolsR
         })
       },
     }))
+  }
+
+  // Research notes stay inside the current group and are never pre-verified.
+  if (effectiveLookup && bundle.researchArchive?.version === 1 && group.format !== 'report') {
+    tools.push(...researchReadingTools({ groupId, getBundle, lookupEnabled }))
   }
 
   // 2. Group cognitive map, progress, TOC, multi-paragraph read, full-source search & context, citation verification, concept relations, images, tasks, evidence, navigation
