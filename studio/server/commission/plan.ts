@@ -85,6 +85,12 @@ export async function refineProposal(run: ResearchRun, draft: Outline): Promise<
   }
 }
 
+function researchCalls(job: Job, books: number, windows: number, sections: number) {
+  if (!job.work.archiveVersion || job.mode !== 'deep') return 0
+  // Group-level comparison, sense alignment and book reviews run in batches.
+  return books * 3 + Math.max(1, Math.ceil(windows / 2)) * 3 + sections * 2
+}
+
 export function estimateMinutes(job: Job, outline: Outline): [number, number] {
   // Include targeted rereads, the concept map, editorial checks and tool
   // follow-ups. Chapter counts can grow as new claims emerge during reading.
@@ -92,7 +98,7 @@ export function estimateMinutes(job: Job, outline: Outline): [number, number] {
   const books = outline.books.length
   const sections = outline.sections.length
   const steps = job.mode === 'deep'
-    ? reads * 2 + books * 5 + (Math.max(sections, Math.ceil(reads / 2)) + 2) * 4 + 5
+    ? reads * 2 + books * 5 + (Math.max(sections, Math.ceil(reads / 2)) + 2) * 4 + 5 + researchCalls(job, books, reads, sections)
     : Math.ceil(books / 2) + sections * 3
   return [Math.max(1, Math.ceil(steps / 6)), Math.ceil(steps * 1.25)]
 }
@@ -108,7 +114,8 @@ export function updateEstimates(job: Job, outline: Outline) {
   const deep = job.mode === 'deep'
   const sections = deep ? Math.max(outline.sections.length, Math.ceil(windows / 2)) + 2 : outline.sections.length
   const source = deep ? volume : Math.min(volume, books * 12000)
-  const calls = deep ? windows + Math.ceil(windows / 2) + books * 3 + sections * 3 : books + sections * 2
+  const calls = deep ? windows + Math.ceil(windows / 2) + books * 3 + sections * 3
+    + researchCalls(job, books, windows, outline.sections.length) : books + sections * 2
   const lower = source * 0.5 + calls * 1500
   const upper = source * 2 + (calls + sections * 2 + (deep ? windows : books)) * 10000
   job.estimatedTokens = [Math.ceil(lower / 1000) * 1000, Math.ceil(upper / 1000) * 1000]

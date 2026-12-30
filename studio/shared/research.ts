@@ -66,6 +66,7 @@ export interface TopicLocation {
 }
 
 export interface ResearchCoverage {
+  distillation?: import('./archive.js').DistillationCoverage
   books: BookCoverage[]
   topics?: TopicLocation[]
   gaps: string[]

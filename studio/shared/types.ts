@@ -58,6 +58,7 @@ export interface ReadingPosition {
   relativeTop?: number
 }
 export interface GroupSummary {
+  hasResearch?: boolean
   id: string
   light?: boolean
   format?: 'report' | 'reader'
@@ -90,6 +91,7 @@ export interface SourcePage extends Omit<SourceDocument, 'blocks'> {
   blocks: SourceDocument['blocks']
 }
 export interface ReadingBundle {
+  researchArchive?: import('./archive.js').ResearchArchive
   group: ReaderGroup
   sources: SourceDocument[]
 }

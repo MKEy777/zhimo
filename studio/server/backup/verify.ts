@@ -4,6 +4,7 @@ import { lstat, readdir, readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
+import { validateArchive } from '../library/archive.js'
 import type {
   BrowserSettingsSnapshot,
   PausedOnRestoreInfo,
@@ -131,6 +132,8 @@ function validateBundleCompatible(bundle: ReadingBundle, sourceLabel: string) {
     throw new AgentProblem(422, `备份中的${sourceLabel}结构无效或字段缺失。`)
   }
   const { group, sources } = bundle
+  try { validateArchive(group, bundle.researchArchive) }
+  catch { throw new AgentProblem(422, '备份中研究资料的结构或证据关联无效。') }
   const books = uniqueMap(group.books, '书目')
   const originals = uniqueMap(sources, '原著')
   const concepts = uniqueMap(group.concepts, '概念词义')

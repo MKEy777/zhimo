@@ -11,6 +11,8 @@ import { checkpoint, edition, type Checkpoint } from '../../shared/tasks.js'
 export const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
 export interface Work {
+  /** Pinned when planning begins. Absent on already active P8 work. */
+  archiveVersion?: 1
   workspace?: string
   taskId: string
   sourceFingerprint: string

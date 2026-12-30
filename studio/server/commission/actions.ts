@@ -43,6 +43,7 @@ function start(job: Job, command: Extract<Action, { action: 'outline' }>, store:
   const snapshot = loadResearchSkill(job.mode)
   job.skill = snapshot.info
   job.work = initialWork()
+  if (job.mode === 'deep') job.work.archiveVersion = 1
   if (job.codex) {
     job.work.workspace = workspace
     job.work.profile = codexProfile(job).hash

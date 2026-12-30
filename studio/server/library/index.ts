@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { ReadingBundle } from '../../shared/types.js'
+import { validateArchive } from './archive.js'
 
 const id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_:-]*$/)
 const nonempty = z.string().min(1)
@@ -43,7 +44,8 @@ function index<T extends { id: string }>(items: T[], name: string) {
   return result
 }
 
-export function validateReferences({ group, sources }: ReadingBundle) {
+export function validateReferences({ group, sources, researchArchive }: ReadingBundle) {
+  validateArchive(group, researchArchive)
   const books = index(group.books, '书目')
   const originals = index(sources, '原著')
   const terms = index(group.concepts, '词义')
