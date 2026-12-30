@@ -69,6 +69,13 @@ articles.json
 backups/
 知墨笔记*.md
 知墨*.json
+资料/
+.zhimo-instance.json
+*.zmbak
+
+# Studio release archives copied outside the ignored build directory
+zhimo-*-source.zip
+zhimo-*-windows-x64.zip
 
 # Rebuilt from package-lock.json and frontend sources
 node_modules/
