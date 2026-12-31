@@ -4,7 +4,7 @@ import type { ResearchCoverage, TopicLocation } from '../../shared/research.js'
 import type { Concept, Paragraph, ReadingBundle } from '../../shared/types.js'
 import { attachRelations, compare, extractKnowledge, type Knowledge } from '../knowledge/index.js'
 import { validateReferences } from '../library/index.js'
-import { buildArchive, finalizeArchive, researchRelations } from '../knowledge/archive.js'
+import { archiveForWriting, buildArchive, finalizeArchive, researchRelations } from '../knowledge/archive.js'
 import { UnitExhausted, type ReadingResult, type ResearchResult, type ResearchRun } from '../research/contract.js'
 import { auditBook, closingInput, finishSection, initialReview, writeSection, type SectionDraft, type SectionInput } from './draft.js'
 import { planReader, type SectionPlan } from './plan.js'
@@ -130,7 +130,7 @@ export async function compileReader(run: ResearchRun, outline: Outline, original
   const reading = analysis?.reading ?? original
   const knowledge = await extractKnowledge(run, reading)
   const prepared = analysis && await buildArchive(run, reading, outline, knowledge, analysis)
-  knowledge.archive = prepared?.archive
+  knowledge.archive = prepared && archiveForWriting(prepared.archive)
   const covered = new Set<string>()
   const progress = (gaps: string[], finished = false, topics?: TopicLocation[]) => {
     run.signal.throwIfAborted()

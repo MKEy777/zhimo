@@ -6,6 +6,7 @@ import { test, type TestContext } from 'node:test'
 import type { CompositionContext, Outline } from '../shared/commission.js'
 import { planReader, type ReaderPlan } from '../server/editor/plan.js'
 import type { Knowledge } from '../server/knowledge/index.js'
+import { archiveForWriting, researchRelations } from '../server/knowledge/archive.js'
 import type { BookPack, Claim, ReadingResult, ResearchRun } from '../server/research/contract.js'
 
 const briefs = [
@@ -91,6 +92,30 @@ const unevenTopics: [number, string, number][] = [
   [1, '冷藏损耗', 14], [1, '仓储温差', 2],
   [0, '工序时机', 15], [1, '工序时机', 6],
 ]
+
+test('三条书内判断在前时仍给跨书判断预留写作位置，原专题顺序与采用标记保持原样', async t => {
+  const data = fixture([[0, '地块保水', 1], [0, '工序时机', 3], [1, '冷藏损耗', 1]])
+  const { knowledge, outline, reading } = data
+  const [left, ...partners] = knowledge.claims
+  const findings = partners.map((right, index) => ({
+    id: 'pair-' + index, left: left.id, right: right.id, topicId: 'topic',
+    leftRef: left.citations[0], rightRef: right.citations[0], type: '不可比' as const,
+    explanation: '两处论述分别讨论各自条件。', adopted: false,
+  }))
+  const citations = Object.fromEntries(knowledge.claims.map(c => [c.citations[0], {
+    id: c.citations[0], bookId: c.bookId, quote: c.proposition, block: 0, offset: 0, sourceId: c.bookId, label: c.topic,
+  }]))
+  knowledge.archive = archiveForWriting({ version: 1, entries: [], citations, findings,
+    coverage: { core: 5, complete: 5, written: 0, checked: 5, candidates: 0, processed: 0, findings: 1, bilateral: 1, unresolved: 0 } })
+  const fake = await fakeRun(t, data, topic => topic === '地块保水' ? 'ch01' : 'ch02')
+  const plan = await planReader(fake.run, outline, reading, knowledge)
+  const selected = chaptersOf(plan).flatMap(c => c.sections).find(section => section.claimIds.includes(left.id))!
+  assert.deepEqual(selected.extraIds, [partners[3].id])
+  const offered = researchRelations(knowledge, knowledge.claims.map(c => c.id)).slice(0, 3)
+  assert.deepEqual(offered.map(r => r.id), ['pair-3', 'pair-0', 'pair-1'])
+  assert.deepEqual(findings.map(f => f.id), ['pair-0', 'pair-1', 'pair-2', 'pair-3'])
+  assert.ok(findings.every(f => !f.adopted))
+})
 
 test('命题集中在同一大章时按主题拆分，保留其他章的依据和全部确认要点', async t => {
   const data = fixture(unevenTopics)

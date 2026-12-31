@@ -96,6 +96,18 @@ export async function buildArchive(run: ResearchRun, reading: ReadingResult, out
   return { archive, gaps }
 }
 
+/** Planning offers one companion and drafting offers at most three relations.
+ * Keep the published topic order intact, but give cross-book work a slot. */
+export function archiveForWriting(archive: ResearchArchive): ResearchArchive {
+  const cross = [], local = []
+  for (const finding of archive.findings) {
+    const left = archive.citations[finding.leftRef], right = archive.citations[finding.rightRef]
+    if (left.bookId !== right.bookId) cross.push(finding)
+    else local.push(finding)
+  }
+  return { ...archive, findings: [...cross, ...local] }
+}
+
 export function researchRelations(knowledge: Knowledge, ids: string[]) {
   const available = new Set(ids)
   return (knowledge.archive?.findings ?? []).filter(f => f.type !== '未决' &&

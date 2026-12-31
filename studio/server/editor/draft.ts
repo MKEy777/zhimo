@@ -294,7 +294,7 @@ export async function writeSection(run: ResearchRun, outline: Outline, reading: 
         ...(input.conclusions?.flatMap(row => row.refs) ?? [])],
       refs, keys)
     const scope = knowledge.archive && section.mode === 'body'
-      ? '优先逐条写清主命题，按各自原句解释，跨段论证要保留所有相关出处。主命题尽量单独成段，另段再对读。仅据本段引用写事实，避免未经证明的排他性断言。本节只分到部分证据。过渡段承接本节论点，不能据此推断整组缺少原文或无法完成读者的委托。' : ''
+      ? '优先逐条写清主命题，按各自原句解释，跨段论证要保留所有相关出处。主命题尽量单独成段，另段再对读。有切题的跨书关系时优先用 comparison 讲清双方依据与边界，relationIds 填实际采用的那一条，不能用书内关系代替。仅据本段引用写事实，避免未经证明的排他性断言。本节只分到部分证据。过渡段承接本节论点，不能据此推断整组缺少原文或无法完成读者的委托。' : ''
     const reply = await ask(ctx, 'write', `给初学者写相连的短段落，通常4–7段，每段约60–150字。返回 {rows,title?}。${rowFormat}
 ${mode}${scope} 题目、分工和命题是查证线索，解释与它们冲突时依原句改正。先看 evidence，需补上下文才用工具。原话用 quote。正文用白话转述，只在结构字段写编号。分开写作者所说和编者的应用。不要替人物补动机或把例子推成规定。`, inline, draftSchema, tools)
     const allowed = new Set(refs)
