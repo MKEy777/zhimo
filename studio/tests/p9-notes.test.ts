@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { sampleBundle } from '../server/sample.js'
 import { deepenBooks } from '../server/research/deep-notes.js'
+import { globalStudy } from '../server/knowledge/global.js'
 import type { ReadingResult, ResearchRun } from '../server/research/contract.js'
 import { deepReply } from './support/p4-wire.js'
 
@@ -40,6 +41,48 @@ function fixture(answer: (input: Record<string, unknown>) => unknown) {
   }
   return { run, reading, calls, searched }
 }
+
+test('单书分组遗漏已确认的对读时按问题补查，不能绕过双侧复核或强行建立关系', async () => {
+  const { group } = sampleBundle()
+  const question = '借助外物与从师解惑各能解决哪些困难？'
+  const books = group.books.map(b => ({ bookId: b.id, role: '主著' }))
+  for (const mode of ['approved', 'independent', 'rejected', 'single', 'unrelated', 'mixed']) {
+    const { run, reading, calls } = fixture(input => {
+      if (input.operation === 'cluster-issue') return { groups: [
+        { title: '积累', items: [1] }, ...(mode === 'mixed'
+          ? [{ title: '求学', items: [2, 3] }]
+          : [{ title: '从师', items: [2] }, { title: '外物', items: [3] }]),
+      ] }
+      if (input.operation === 'global-compare') {
+        assert.equal(input.cross, true)
+        if (mode === 'independent') return { relations: [], independent: [1, 2] }
+      }
+      if (input.operation === 'global-review' && mode === 'rejected') {
+        return { decisions: [{ n: 1, accept: false, reason: '两侧原文不支持' }] }
+      }
+    })
+    reading.books = group.books
+    const claim = reading.packs[0].claims[0]
+    const claims = [{ ...claim, id: 'steps', topic: '积累', proposition: '行程需要积累。', citations: ['steps'] },
+      claim, { ...claim, id: 'ask', bookId: group.books[1].id, topic: '从师解惑', proposition: '老师能解惑。', citations: ['ask'] }]
+    const knowledge = { claims, concepts: [], dependencies: [], gaps: [], citations: new Map(Object.entries(group.citations)) }
+    const focus = mode === 'unrelated' ? '仓储温度' : question
+    const outline = { title: focus, question: focus, books, sections: [
+      { title: focus, question: focus, bookIds: books.slice(0, mode === 'single' ? 1 : 2).map(b => b.bookId) },
+    ] }
+    const gaps: string[] = []
+    const result = await globalStudy(run, reading, knowledge, outline, [], [], gaps)
+    const expected = mode === 'single' || mode === 'unrelated' ? 0 : mode === 'rejected' ? 3 : 1
+    assert.equal(calls.filter(c => c === 'global-compare').length, expected, mode)
+    assert.equal(calls.filter(c => c === 'global-review').length, mode === 'independent' ? 0 : expected, mode)
+    assert.equal(result.findings.length, mode === 'approved' || mode === 'mixed' ? 1 : 0, mode)
+    assert.equal(gaps.length > 0, mode === 'rejected', mode)
+    for (const row of result.findings) {
+      assert.deepEqual([row.leftRef, row.rightRef].sort(), ['ask', 'help'])
+      assert.equal(row.adopted, false)
+    }
+  }
+})
 
 test('补读只检索本书，新增命题逐字定位且与初读一起复核', async () => {
   const { run, reading, searched } = fixture(input => {

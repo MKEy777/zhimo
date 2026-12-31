@@ -6,7 +6,7 @@ import type { Book } from '../../shared/types.js'
 import { budget } from '../composition/schema.js'
 import { relevantConcepts, type Knowledge } from '../knowledge/index.js'
 import type { Claim, ReadingResult, ResearchRun } from '../research/contract.js'
-import { ask, batches, batchSize, clip, editorialNotation, groupBy, ModelIds, optionalText, recover, settledMap, text, toolsReply, unique, valid } from './support.js'
+import { ask, batches, batchSize, clip, editorialNotation, groupBy, ModelIds, optionalText, recover, settledMap, text, topicTerms, toolsReply, unique, valid } from './support.js'
 
 const layoutReply = z.object({
   introduction: optionalText(200), conclusion: optionalText(200),
@@ -132,13 +132,6 @@ function interleave(claims: Claim[]) {
 
 function topicKey(value: string) {
   return value.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]+/gu, '')
-}
-
-function topicTerms(value: string) {
-  const words = value.normalize('NFKC').toLowerCase().match(/\p{Script=Han}+|[a-z0-9]{3,}/gu) ?? []
-  return new Set(words.flatMap(word => /\p{Script=Han}/u.test(word)
-    ? Array.from({ length: Math.max(0, word.length - 1) }, (_, index) => word.slice(index, index + 2))
-    : [word]))
 }
 
 function chapterParts(claims: Claim[], capacity: number) {

@@ -10,6 +10,13 @@ import { UnitExhausted, type ReadingResult, type ResearchRun, type UnitSpec } fr
 export const text = z.string().trim().min(1)
 export const ids = z.array(text).max(20)
 export const unique = <T>(items: T[]) => [...new Set(items)]
+export function topicTerms(value: string) {
+  const words = value.normalize('NFKC').toLowerCase().match(/\p{Script=Han}+|[a-z0-9]{3,}/gu) ?? []
+  return new Set(words.flatMap(word => /\p{Script=Han}/u.test(word)
+    ? Array.from({ length: Math.max(0, word.length - 1) }, (_, index) => word.slice(index, index + 2))
+    : [word]))
+}
+
 export const clip = (value: string, limit: number) => value.length > limit ? value.slice(0, limit - 1) + '…' : value
 export const optionalText = (limit: number) => z.string().nullish().transform(value => {
   const cleaned = value?.trim()

@@ -2,7 +2,7 @@ import { z } from 'zod'
 import type { Outline } from '../../shared/commission.js'
 import type { ConceptSynthesis, CrossBookFinding, ResearchLine, TopicSynthesis } from '../../shared/archive.js'
 import { budget } from '../composition/schema.js'
-import { askOnce, batches, clip, groupBy, recover, settledMap, text, unique } from '../editor/support.js'
+import { askOnce, batches, clip, groupBy, recover, settledMap, text, topicTerms, unique } from '../editor/support.js'
 import type { Claim, ReadingResult, ResearchRun } from '../research/contract.js'
 import type { Knowledge } from './index.js'
 import { cluster, line, section, type Cluster } from './synthesize.js'
@@ -133,6 +133,37 @@ async function checkBatch(run: ResearchRun, reading: ReadingResult, knowledge: K
   return result
 }
 
+// Clustering can keep every book separate even when the approved outline
+// explicitly asks for a comparison. Retrieve candidates for one such question.
+// Only checkBatch can turn those candidates into an audited finding.
+function requestedComparison(outline: Outline, claims: Claim[], knowledge: Knowledge): Cluster | undefined {
+  const sections = outline.sections.filter(s => (s.bookIds?.length ?? 0) > 1)
+  if (!sections.length) return
+  const candidates = claims.map(c => ({ id: c.id, book: c.bookId,
+    terms: topicTerms([c.topic, c.proposition, ...c.citations.map(id => knowledge.citations.get(id)!.quote)].join(' ')) }))
+  let best: Cluster | undefined
+  let score = 0
+  for (const section of sections) {
+    const prompt = section.title + ' ' + section.question
+    const wanted = topicTerms(prompt + ' ' + outline.question)
+    const local = topicTerms(prompt)
+    const chosen = new Map<string, { id: string; weight: number }>()
+    for (const { book, id, terms } of candidates) {
+      if (!section.bookIds!.includes(book)) continue
+      let weight = 0
+      for (const term of terms) if (wanted.has(term)) weight += local.has(term) ? 2 : 1
+      if (weight > (chosen.get(book)?.weight ?? 0)) chosen.set(book, { id, weight })
+    }
+    const rows = [...chosen.values()]
+    const total = rows.reduce((n, row) => n + row.weight, 0)
+    if (rows.length >= 2 && total > score) {
+      score = total
+      best = { title: clip(section.title + ' · 对读', 90), ids: rows.map(row => row.id) }
+    }
+  }
+  return best
+}
+
 export async function globalStudy(run: ResearchRun, reading: ReadingResult, knowledge: Knowledge, outline: Outline,
   concepts: ConceptSynthesis[], dependencies: string[], gaps: string[]) {
   const primary = knowledge.claims.filter(c => c.core)
@@ -154,6 +185,11 @@ export async function globalStudy(run: ResearchRun, reading: ReadingResult, know
     const key = JSON.stringify([...ids].sort())
     if (!pairs.has(key)) groups.push({ title: entry.title + '的不同用法', ids })
     pairs.add(key)
+  }
+  if (new Set(primary.map(c => c.bookId)).size > 1 &&
+    !groups.some(g => new Set(g.ids.map(id => byId.get(id)!.bookId)).size > 1)) {
+    const comparison = requestedComparison(outline, primary, knowledge)
+    if (comparison) groups.push(comparison)
   }
   const size = budget(run.ctx) < 8500 ? 2 : budget(run.ctx) < 16000 ? 3 : 5
   const tasks = groups.flatMap((g, index) => compareGroups(g.ids.map(id => byId.get(id)!), size)
