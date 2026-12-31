@@ -47,7 +47,7 @@ const response = z.preprocess(unwrap, z.object({
   questions: z.unknown().optional(), focus: z.unknown().optional(), gap: z.unknown().optional(),
 }).refine(item => Boolean(brief(item.summary, 280)) || list(item.claims, 1).length > 0 || 'correction' in item))
 
-const extraction = `读完 passages，限本次给出的原文。输出 {summary,claims:[{topic,proposition,voice,speaker,core,anchors:[{block,quote}]}]}，通常 1–3 条。过渡段可回空 claims 并说明作用。每条只需一处能支持命题的逐字短引，原标点，最多100字，block 抄原编号。单稿省 sourceId；多稿写物理 sourceId。唯一短引不要算 offset；重复时延长短引或给逐字 prefix。
+const extraction = `读完 passages，限本次给出的原文。输出 {summary,claims:[{topic,proposition,voice,speaker,core,anchors:[{block,quote}]}]}，通常 1–3 条。过渡段可回空 claims 并说明作用。每条只讲一个可核实的主张，跨段的前提、例证与结论分别列入 anchors，逐字短引保留原标点，每处最多100字，最多6处。删去缺证的细节，不写材料可用性或其他书的检索情况。block 抄原编号。单稿省 sourceId；多稿写物理 sourceId。唯一短引不要算 offset；重复时延长短引或给逐字 prefix。
 逐条判定 core。去掉该命题就无法理解已读主稿的主要主张、关键机制、证明步骤或叙事转折时填 true。仅作例证、过渡或补充时填 false，每段可以没有核心命题。voice 取 author（作者明说）、reported（他人、编译者或人物的说法，附 speaker）、gloss（研读者的推理与归纳）。明确归属，类比或推断不得充作作者原话。主稿外的观点不替代原著立场。
 可按需加 premises、argument、scope、counter；counter 只写原著给出的反例。可加 terms:[{title,definition,claim?,anchor?,aliases?}]。词义由已列命题的原句直接支撑时，claim 用从 1 起的命题编号。否则给这条词义自己的 anchor:{block,quote}，不能挂靠无关命题。questions 和 focus:{question,block,query?} 可省。只有看到明确缺页或不可辨识标记时才加 gap:{block,marker,reason}。只读到一段或节选本身不算缺口。遵循委托语言，保留原语引文。`
 const again = '先查已给出的相邻原文。用 search_source 或 read_passage 按物理稿补查必要处，一次打开足够上下文。核对待查命题的条件、限制和主体，只收原文可支持的结果。'

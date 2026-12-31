@@ -85,3 +85,53 @@ test('错偏移、跨书和畸形答复不能补齐核心命题', async () => {
   assert.equal((await deepenBooks(run, reading)).complete, 0)
   assert.equal(calls.filter(c => c === 'note-core').length, 3)
 })
+
+test('补读相邻段落后逐字定位，新增依据须与原命题一起独立复核', async () => {
+  const quote = '顺风而呼，声非加疾也，而闻者彰。'
+  const { run, reading, calls } = fixture(input => {
+    if (input.operation === 'note-core') {
+      const [row] = input.rows as { nearby?: { n: number; text: string }[] }[]
+      if (!row.nearby) return
+      const found = row.nearby.find(item => item.text.includes(quote))
+      assert.ok(found)
+      return { rows: [{ n: 1, premises: ['顺风而呼，声音并未变强。'], argument: '风使声音听得更清楚。',
+        scope: '顺风呼喊时', inferred: false, additional: [{ n: found.n, quote }] }] }
+    }
+    if (input.operation === 'note-review') {
+      const [row] = input.rows as { evidence: { quote: string }[]; nearby?: unknown }[]
+      assert.equal(row.nearby, undefined)
+      return { decisions: [{ n: 1, accept: row.evidence.some(item => item.quote === quote), reason: '缺顺风的例证' }] }
+    }
+  })
+  reading.packs[0].claims[0].proposition = '荀子用顺风而呼说明善于借助外物的作用。'
+  const result = await deepenBooks(run, reading)
+  assert.deepEqual([result.core, result.complete, result.gaps], [1, 1, []])
+  assert.equal(calls.filter(c => c === 'note-review').length, 2)
+  const pack = result.reading.packs[0]
+  const extra = pack.citations[1]
+  assert.equal(extra.block, 1)
+  assert.equal(extra.quote, quote)
+  assert.ok(reading.sources[0].blocks[1].text.startsWith(quote, extra.offset))
+  assert.deepEqual(pack.claims[0].citations, ['help', extra.id])
+  assert.deepEqual(result.notes[0].steps[0].citations, ['help', extra.id])
+  assert.equal(reading.packs[0].citations.length, 1)
+})
+
+test('跨书、错段、假引和未通过复核的相邻引文不能补入资料库', async () => {
+  for (const choice of [
+    { n: 1, quote: '师者，所以传道受业解惑也。' },
+    { n: 2, quote: '顺风而呼' },
+    { n: 1, quote: '顺风而呼，人人可闻。' },
+    { n: 1, quote: '顺风而呼' },
+  ]) {
+    const { run, reading, calls } = fixture(input => {
+      if (input.operation === 'note-core') return { rows: [{ n: 1, premises: ['有风'], argument: '风有助传播声音。',
+        scope: '顺风时', inferred: true, additional: [choice] }] }
+      if (input.operation === 'note-review') return { decisions: [{ n: 1, accept: false }] }
+    })
+    const result = await deepenBooks(run, reading)
+    assert.equal(result.complete, 0)
+    assert.deepEqual(result.reading.packs[0].citations, reading.packs[0].citations)
+    assert.equal(calls.filter(name => name === 'note-review').length, choice.n === 1 && choice.quote === '顺风而呼' ? 2 : 0)
+  }
+})

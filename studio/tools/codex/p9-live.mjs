@@ -11,13 +11,14 @@ import { parseArgs } from 'node:util'
 // A named run gets a fresh library. Reusing its name resumes that library
 // instead of creating a second paid commission after an interruption.
 const { values } = parseArgs({ options: {
-  run: { type: 'string' }, outline: { type: 'boolean' }, resume: { type: 'boolean' },
+  run: { type: 'string' }, outline: { type: 'boolean' }, resume: { type: 'boolean' }, effort: { type: 'string', default: 'low' },
 } })
 if (values.run !== undefined && !/^[a-z0-9][a-z0-9-]{0,39}$/i.test(values.run)) throw Error('Invalid run name')
+if (!['low', 'medium'].includes(values.effort)) throw Error('Expected --effort low or medium')
 const root = resolve('.runtime/p9', values.run ? 'public-pair-' + values.run : 'public-pair')
 const instance = randomUUID()
 const port = 19897
-const choice = { model: 'gpt-6-luna', effort: 'low' }
+const choice = { model: 'gpt-6-luna', effort: values.effort }
 const question = '一个人自学遇到困难时，借助外物和请教老师怎样相互补充？请把荀子《劝学》和韩愈《师说》各列为独立主著。围绕借舟渡河与从师解惑，安排三项研究要点，每项对照两书原文，以两侧原句为依据阐明概念间的关系，写成简明读本。'
 await mkdir(root, { recursive: true })
 const statePath = resolve(root, 'acceptance.json')

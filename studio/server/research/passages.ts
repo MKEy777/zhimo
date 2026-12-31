@@ -7,7 +7,7 @@ const navigation = /^(?:目\s*[录錄]|索引|(?:人名|地名|主题|主題|术
 const navigationRow = /(?:\.{2,}|[·…⋯]{2,}|\s)\s*(?:\d+|[ivxlcdm]+)\s*$|^\s*\[.+\]\(#.+\)\s*$/iu
 const sectionBoundary = /^(?:第\s*[一二三四五六七八九十百零\d]+\s*[卷篇章部]|(?:chapter|part|volume)\s+\w+)/iu
 
-function readingBlocks(source: Manuscript) {
+export function readingBlocks(source: Manuscript) {
   let nav = false
   return source.blocks.map(({ text, label, href }) => {
     const lines = text.trim().split(/\r?\n/u)

@@ -294,7 +294,7 @@ export async function writeSection(run: ResearchRun, outline: Outline, reading: 
         ...(input.conclusions?.flatMap(row => row.refs) ?? [])],
       refs, keys)
     const scope = knowledge.archive && section.mode === 'body'
-      ? '本节只分到部分证据。过渡段承接本节论点，不能据此推断整组缺少原文或无法完成读者的委托。' : ''
+      ? '优先逐条写清主命题，按各自原句解释，跨段论证要保留所有相关出处。主命题尽量单独成段，另段再对读。仅据本段引用写事实，避免未经证明的排他性断言。本节只分到部分证据。过渡段承接本节论点，不能据此推断整组缺少原文或无法完成读者的委托。' : ''
     const reply = await ask(ctx, 'write', `给初学者写相连的短段落，通常4–7段，每段约60–150字。返回 {rows,title?}。${rowFormat}
 ${mode}${scope} 题目、分工和命题是查证线索，解释与它们冲突时依原句改正。先看 evidence，需补上下文才用工具。原话用 quote。正文用白话转述，只在结构字段写编号。分开写作者所说和编者的应用。不要替人物补动机或把例子推成规定。`, inline, draftSchema, tools)
     const allowed = new Set(refs)
@@ -486,17 +486,22 @@ export async function finishSection(run: ResearchRun, reading: ReadingResult, kn
   // A usable first draft can still omit a scheduled core argument. Ask the
   // repairer for it under the same section allowance. Blanks never enter the
   // manuscript or count as reviewed, not even if the model says "keep".
-  const explained = new Set(draft.rows.flatMap(row =>
-    row.kind !== 'quote' && ['argument', 'comparison'].includes(row.purpose) ? row.claimIds : []))
-  const missing = draft.plan.mode === 'body' && (draft.rows.length || knowledge.archive) ? input.claims.filter(claim =>
-    claim.core && draft.plan.claimIds.includes(claim.id) && !explained.has(claim.id)) : []
-  const additions = missing.map((claim, index): Row => ({
-    id: `${sectionId}-p${maxDraftRows + index + 1}`, kind: 'p', purpose: 'argument',
-    text: '', claimIds: [claim.id], relationIds: [], refs: claim.citations,
-  }))
-  let issues = mergeIssues([...findings, ...additions.map(row => ({
-    target: row.id, reason: '本节还没讲到这条主张。请据原句补写一个短段，交代论证和条件。无法核实时撤下。',
-  }))])
+  const additions: Row[] = []
+  function missingArguments() {
+    if (draft.plan.mode !== 'body' || (!draft.rows.length && !knowledge.archive)) return []
+    const explained = new Set(current.rows.flatMap(row =>
+      row.kind !== 'quote' && ['argument', 'comparison'].includes(row.purpose) ? row.claimIds : []))
+    const issues: Issue[] = []
+    for (const claim of input.claims) {
+      if (!claim.core || !draft.plan.claimIds.includes(claim.id) || explained.has(claim.id) ||
+        additions.some(row => row.claimIds.includes(claim.id))) continue
+      const id = `${sectionId}-p${maxDraftRows + additions.length + 1}`
+      additions.push({ id, kind: 'p', purpose: 'argument', text: '', claimIds: [claim.id], relationIds: [], refs: claim.citations })
+      issues.push({ target: id, reason: '本节还没讲到这条主张。请据原句补写一个短段，交代论证和条件。无法核实时撤下。' })
+    }
+    return issues
+  }
+  let issues = mergeIssues([...findings, ...missingArguments()])
   for (let round = 1; round <= 2 && issues.length; round++) {
     const id = `edit-repair-${sectionId}-${round}`
     const targets = new Map(issues.map(issue => [issue.target, issue.reason]))
@@ -514,7 +519,8 @@ export async function finishSection(run: ResearchRun, reading: ReadingResult, kn
         relations: input.relations.map(relation => relationCard(relation, keys, tight ? 90 : 140)) }
       const reply = await ask(ctx, 'repair', `返回 {patches:[{target,action,row?}]}。只处理标记段落，action 为 replace、withdraw 或 keep。
 replace 的 row 只填变化字段，例如 {text:"改后的完整段落"}，省略的字段沿用原稿；删除原有编号时填空数组。quote 改引文只改 refs。
-空段须 replace 补写或 withdraw。原段经核对无误才 keep，无可用依据则 withdraw。能据所给 evidence 修正就直接回答，只有必须查上下文才用工具。不重抄原稿、不写改动理由。`,
+空段须 replace 补写或 withdraw。原段经核对无误才 keep，无可用依据则 withdraw。能据所给 evidence 修正就直接回答，只有必须查上下文才用工具。不重抄原稿、不写改动理由。
+保留原句能证明的核心判断，删去缺证的细节或例子。若问题是少引了某句，补全 refs 并逐项核对。不能用 claims 本身代替所引原句。`,
       withEvidence(ctx, payload, knowledge.citations, scoped.flatMap(row => row.refs), refs, keys), patchSchema,
       [checkRowsTool([current], knowledge, keys, tight ? 2 : 4),
         ...evidenceTools(ctx, reading, knowledge.citations, refs, keys)])
@@ -564,6 +570,9 @@ replace 的 row 只填变化字段，例如 {text:"改后的完整段落"}，省
     const outstanding = issues.filter(issue => !byId.has(issue.target))
     const rechecked = issues.filter(issue => byId.get(issue.target)?.row)
     issues = mergeIssues([...outstanding, ...await reviewSection(run, reading, knowledge, input, current, round, id, rechecked)])
+    // A withdrawal or narrower replacement can remove the only explanation.
+    // Use the remaining repair round for a new, independently reviewed paragraph.
+    if (knowledge.archive && round === 1) issues.push(...missingArguments())
   }
   const unverified = new Set(issues.map(issue => issue.target))
   return { ...current, rows: current.rows.filter(row => !unverified.has(row.id)),

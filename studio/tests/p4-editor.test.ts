@@ -7,6 +7,7 @@ import type { CompositionContext, Outline } from '../shared/commission.js'
 import type { ResearchCoverage } from '../shared/research.js'
 import { InvalidReply } from '../server/composition/schema.js'
 import { compileReader } from '../server/editor/index.js'
+import { finishSection, type SectionDraft } from '../server/editor/draft.js'
 import { extractKnowledge } from '../server/knowledge/index.js'
 import { validateReferences } from '../server/library/index.js'
 import { UnitExhausted, type BookPack, type ReadingResult, type ResearchRun, type UnitSpec } from '../server/research/contract.js'
@@ -450,6 +451,40 @@ test('补写空段不能被 keep、直引或外部编号冒充为正文', async 
     assert.ok(coverage.incomplete)
     assert.equal(fake.repairs.get('ch01-s1'), 2)
     assert.ok(bundle.group.chapters[1].blocks.every(row => row.text && !row.text.includes('未核实的论述')))
+  }
+})
+
+test('研究读本首次修订撤下唯一论证时，剩余一次机会仅补写缺失命题并独立复审', async t => {
+  for (const accept of [false, true]) {
+    const { reading } = fixture(1)
+    const [pack] = reading.packs
+    const [claim] = pack.claims
+    const plan = { id: 'ch01-s1', chapterId: 'ch01', mode: 'body' as const,
+      title: '生产设备', focus: '资产范围', bridge: '', claimIds: [claim.id], extraIds: [] }
+    const draft: SectionDraft = { plan, title: plan.title, gaps: [], withdrawn: [], rows: [{
+      id: 'ch01-s1-p1', purpose: 'argument', kind: 'p', text: '超出范围的断言。',
+      claimIds: [claim.id], relationIds: [], refs: claim.citations,
+    }] }
+    const fake = await fakeRun(t, reading, payload => {
+      const [row] = payload.rows
+      if (payload.operation === 'repair') {
+        if (row.text) return { patches: [{ target: row.id, action: 'withdraw' }] }
+        assert.deepEqual(row.claimIds, [claim.id])
+        return { patches: [{ target: row.id, action: 'replace', row: { text: '本书把生产设备视作资本。' } }] }
+      }
+      assert.equal(payload.operation, 'review')
+      assert.equal(row.text, '本书把生产设备视作资本。')
+      return { issues: accept ? [] : [{ target: row.id, reason: '未保留经营条件。' }] }
+    })
+    const knowledge = { claims: [claim], citations: new Map(pack.citations.map(c => [c.id, c])), concepts: [], gaps: [],
+      dependencies: [], archive: { version: 1 as const, entries: [], findings: [], citations: {},
+        coverage: { core: 1, complete: 1, written: 0, checked: 1, candidates: 0, processed: 0, findings: 0, bilateral: 0, unresolved: 0 } } }
+    const result = await finishSection(fake.run, reading, knowledge, { plan, claims: [claim], relations: [] }, draft,
+      [{ target: draft.rows[0].id, reason: '证据不足。' }])
+    assert.deepEqual(fake.calls.map(c => c.operation), ['repair', 'repair', 'review'])
+    assert.equal(result.rows.length, accept ? 1 : 0)
+    assert.equal(result.withdrawn[0].id, draft.rows[0].id)
+    if (accept) assert.deepEqual(result.rows[0].refs, claim.citations)
   }
 })
 

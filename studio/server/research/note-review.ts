@@ -4,7 +4,7 @@ import { budget, fit } from '../composition/schema.js'
 import { ask, askOnce, batches, clip, editorialNotation, recover, settledMap, text, unique } from '../editor/support.js'
 import type { BookPack, Claim, ReadingResult, ResearchRun } from './contract.js'
 import { citationFor, type EvidenceSource } from './evidence.js'
-import { partition, passage, type Passage } from './passages.js'
+import { partition, passage, readingBlocks, type Passage } from './passages.js'
 
 const position = z.number().int().positive()
 const omission = z.object({ query: text.max(80), reason: text.max(180) })
@@ -81,6 +81,7 @@ const detail = text.max(280)
 const revision = z.object({
   n: position, premises: z.array(detail).min(1).max(4), argument: detail, scope: detail,
   counter: detail.nullish(), inferred: z.boolean(), method: detail.nullish(),
+  additional: z.array(z.object({ n: position, quote: text.max(100) })).max(3).nullish(),
 })
 const report = z.object({ rows: z.array(z.unknown()) })
 const review = z.object({ decisions: z.array(z.object({ n: position, accept: z.boolean(), reason: text.nullish() })) })
@@ -98,6 +99,31 @@ export async function reviewCore(run: ResearchRun, reading: ReadingResult, pack:
   const compact = budget(run.ctx) < 7200
   const groups = batches(pack.claims.filter(c => c.core), compact ? 1 : 3)
   const sources = new Map(reading.sources.map(source => [source.id, source]))
+  const auxiliary = new Set(pack.coverage.sources?.filter(s => s.auxiliary).map(s => s.sourceId))
+  const manuscripts = new Map<string, EvidenceSource>()
+  // A longer window in the same block cannot recover a premise in another
+  // paragraph. Offer adjoining prose on a reread, scoped to the cited file.
+  function nearby(claim: Claim, distance: number) {
+    const windows = new Map<string, Passage>()
+    for (const key of claim.citations) {
+      const ref = refs.get(key)!
+      const source = sources.get(ref.sourceId)!
+      if (source.bookId !== bookId || auxiliary.has(source.id)) continue
+      if (!manuscripts.has(source.id)) {
+        manuscripts.set(source.id, { manuscript: source, flags: readingBlocks(source), auxiliary: false })
+      }
+      const { flags } = manuscripts.get(source.id)!
+      for (let step = 1; step <= distance; step++) {
+        for (const block of [ref.block - step, ref.block + step]) {
+          if (!flags[block]) continue
+          const length = source.blocks[block].text.length
+          const from = block < ref.block ? Math.max(0, length - 240) : 0
+          windows.set(source.id + ':' + block, passage(source, block, from, Math.min(length, from + 240)))
+        }
+      }
+    }
+    return [...windows.values()]
+  }
   const products = await settledMap(groups, 2, async (batch, index) => {
     const dependencies: string[] = []
     const approved = new Map<string, Reviewed>()
@@ -105,11 +131,12 @@ export async function reviewCore(run: ResearchRun, reading: ReadingResult, pack:
     for (let round = 0; round <= 2; round++) {
       const pending = batch.filter(c => !approved.has(c.id) && c.citations.length)
       if (!pending.length) break
+      const windows = pending.map(c => round ? nearby(c, round) : [])
       const rows = pending.map((c, i) => {
-        const evidence = c.citations.slice(0, compact ? 1 : 2).map(key => {
+        const evidence = c.citations.slice(0, 6).map(key => {
           const ref = refs.get(key)!
           const block = sources.get(ref.sourceId)!.blocks[ref.block]
-          const radius = compact ? 55 : 70 + 80 * round
+          const radius = Math.min(compact ? 55 : 70 + 80 * round, Math.floor(240 / c.citations.length))
           return { quote: ref.quote, context: block.text.slice(Math.max(0, ref.offset - radius), ref.offset + ref.quote.length + radius) }
         })
         return { n: i + 1, proposition: c.proposition, voice: c.voice, speaker: c.speaker,
@@ -117,7 +144,10 @@ export async function reviewCore(run: ResearchRun, reading: ReadingResult, pack:
       })
       const id = 'note-core-' + bookId + '-' + index + '-' + round
       const spec = { bookId, stage: 'evidence' as const, toolRounds: 0 }
-      const input = { title: clip(pack.book.title, 100), rows }
+      const title = clip(pack.book.title, 100)
+      const room = (budget(run.ctx) - JSON.stringify({ title, rows }).length - 850) / rows.length
+      const input = { title, rows: rows.map((row, i) => ({ ...row,
+        nearby: round ? fit(windows[i].map((p, j) => ({ n: j + 1, text: p.text })), room) : undefined })) }
       const label = input.title + ' · 第 ' + (index + 1) + ' 批'
       dependencies.push(id)
       const proposed = await recover(run, { ...spec, id, role: round ? 'rereader' : 'synthesizer',
@@ -125,7 +155,9 @@ export async function reviewCore(run: ResearchRun, reading: ReadingResult, pack:
         dependsOn: unique(pending.flatMap(c => c.sourceUnitIds)) }, async ctx => {
         if (JSON.stringify(input).length > budget(ctx) - 660) return []
         const reply = await askOnce(ctx, 'note-core',
-          '逐条回读原句。返回 {rows:[{n,premises:["前提"],argument:"从根据到结论的具体步骤",scope:"成立条件和边界",inferred:true,counter:null,method:null}]}。编者重建推理时 inferred 填 true。叙事写情境、转折及限度。反例只取原文，可复用方法写明步骤和限制，没有则填 null。每字段尽量在60字内。无法支持的条目省略。', input, report)
+          '逐条回读原句。返回 {rows:[{n,premises:["前提"],argument:"从根据到结论的具体步骤",scope:"成立条件和边界",inferred:true,counter:null,method:null}]}。编者重建推理时 inferred 填 true。叙事写情境、转折及限度。反例只取原文，可复用方法写明步骤和限制，没有则填 null。每字段尽量在60字内。' +
+          (round ? '按 issue 补证。缺少的依据若在本条 nearby 中，给该条加 additional:[{n,quote}]，n 取本条 nearby 编号，quote 是逐字短引，每处最多100字，最多3处。' : '') +
+          '无法支持的条目省略。', input, report)
         return (reply?.rows ?? []).flatMap(raw => {
           const row = revision.safeParse(raw)
           if (!row.success) return []
@@ -133,9 +165,24 @@ export async function reviewCore(run: ResearchRun, reading: ReadingResult, pack:
           return claim && usable(row.data, claim) ? [row.data] : []
         })
       }, () => [])
-      const candidates = proposed.filter(r => proposed.filter(other => other.n === r.n).length === 1)
+      const extras = new Map<number, Citation[]>()
+      const candidates = proposed.filter(candidate => {
+        if (proposed.filter(other => other.n === candidate.n).length !== 1) return false
+        const index = candidate.n - 1
+        const selected: Citation[] = []
+        for (const { n, quote } of candidate.additional ?? []) {
+          if (!input.rows[index].nearby?.some(row => row.n === n)) return false
+          const window = windows[index][n - 1]
+          const cite = citationFor(pack.book, { sourceId: window.sourceId, block: window.block, quote }, [window], manuscripts)
+          if (!cite || cite.quote !== quote) return false
+          selected.push(cite)
+        }
+        extras.set(candidate.n, selected)
+        return true
+      })
       if (!candidates.length) continue
-      const check = { ...input, candidates }
+      const check = { title, rows: rows.map(row => ({ ...row, evidence: [...row.evidence,
+        ...(extras.get(row.n) ?? []).map(ref => ({ quote: ref.quote }))] })), candidates }
       dependencies.push(id + '-review')
       const verdict = await recover(run, { ...spec, id: id + '-review', dependsOn: [id], role: 'reviewer',
         label: '复核核心论证 · ' + label, input: check }, async ctx => {
@@ -150,14 +197,24 @@ export async function reviewCore(run: ResearchRun, reading: ReadingResult, pack:
           continue
         }
         const { premises, argument, scope, counter, inferred, method } = candidate
-        approved.set(c.id, { claim: { ...c, premises, argument, scope, counter: counter ?? undefined,
+        const selected = extras.get(candidate.n)!
+        approved.set(c.id, { claim: { ...c, citations: unique([...c.citations, ...selected.map(ref => ref.id)]),
+          premises, argument, scope, counter: counter ?? undefined,
           sourceUnitIds: [...c.sourceUnitIds, id + '-review'] }, inferred, method: method ?? undefined })
+        for (const cite of selected) refs.set(cite.id, cite)
       }
     }
     const gaps = batch.filter(c => !approved.has(c.id)).map(c => '「' + c.topic + '」' +
       (feedback.get(c.id) ?? '核心论证或原句无法核实。'))
     return { dependencies, gaps, approved: [...approved.values()] }
   })
+  const seen = new Set(pack.citations.map(ref => ref.id))
+  for (const product of products) for (const { claim } of product.approved) {
+    for (const key of claim.citations) if (!seen.has(key)) {
+      pack.citations.push(refs.get(key)!)
+      seen.add(key)
+    }
+  }
   return { dependencies: products.flatMap(p => p.dependencies), gaps: products.flatMap(p => p.gaps),
     approved: products.flatMap(p => p.approved) }
 }
