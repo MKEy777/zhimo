@@ -161,6 +161,8 @@ async function setup(t: TestContext, reply: (wire: Wire, round: number, db: Data
 const toolNames = (wire: Wire) => wire.tools?.map(tool => tool.function.name) ?? []
 test('普通查证用完三轮工具后仅留下答复，不再请求查阅', async t => {
   const { ask, captured } = await setup(t, (wire, round) => {
+    assert.ok(!toolNames(wire).includes('read_skill'))
+    assert.doesNotMatch(JSON.stringify(wire.messages), /<available_skills>/)
     if (round < 4) return [['find_concept', { query: '概念甲' }]]
     assert.deepEqual(toolNames(wire), [])
     assert.match(JSON.stringify(wire.messages), /最后答复/)

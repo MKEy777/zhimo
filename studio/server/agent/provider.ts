@@ -1,4 +1,4 @@
-import type { AgentCatalog, AgentEvent, AgentSelection } from '../../shared/agent-provider.js'
+import type { AgentCatalog, AgentEvent, AgentSelection, ComputerMode, ComputerApproval } from '../../shared/agent-provider.js'
 import { z } from 'zod'
 
 export const codexSelection = z.object({
@@ -46,6 +46,9 @@ export interface AgentHistorySync {
 }
 
 export type AgentOpen = {
+  mode?: ComputerMode
+  fast?: boolean
+  approve?: (request: ComputerApproval) => Promise<boolean>
   selection: AgentSelection
   instructions: string
   title?: string
@@ -67,6 +70,8 @@ export interface AgentSession {
   verifyOwner?(): Promise<void>
   send(input: AgentInput, emit: (event: AgentEvent) => void, signal?: AbortSignal): Promise<void>
   steer(expectedTurnId: string, input: AgentInput): Promise<void>
+  updateSettings?(expectedTurnId: string, selection: AgentSelection, fast: boolean): Promise<boolean>
+  compact?(signal?: AbortSignal): Promise<void>
   interrupt(expectedTurnId: string): Promise<void>
   close(): Promise<void>
 }

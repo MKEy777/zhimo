@@ -130,7 +130,12 @@ export interface ModelCapabilities {
   defaultThinking: ThinkingLevel
   supportsImages: boolean
 }
-export interface ModelProfile extends ModelInfo, ModelCapabilities { id: string }
+export interface ModelProfile extends ModelInfo, ModelCapabilities {
+  id: string
+  /** Additional models use the service profile's connection and credential. */
+  serviceId?: string
+  serviceDefault?: boolean
+}
 export interface ModelCatalog { defaultId: string; profiles: ModelProfile[] }
 export interface ModelSelection { profileId: string; thinking: ThinkingLevel }
 export type OcrConfig =

@@ -5,11 +5,14 @@ import { api, change, configured, messageOf } from './api'
 import { Dialog, Trouble } from './ui'
 import { ModelProfiles } from './model-profiles'
 import { CodexSettings } from './codex-settings'
+import type { AgentSelection } from '../shared/agent-provider'
+import { readingWidth, type ReadingPreferencesSnapshot } from '../shared/backup'
 
-export interface Preferences { size: number; theme: 'paper' | 'white' | 'night' }
+export type Preferences = ReadingPreferencesSnapshot
 
 type ReadingProps = { prefs: Preferences; onPrefs: (prefs: Preferences) => void }
 export type SettingsProps = ReadingProps & {
+  codex?: { saved?: AgentSelection; issue?: string }
   main: ReturnType<typeof useSetting<ModelInfo>>
   models: ReturnType<typeof useSetting<ModelCatalog>>
   ocr: ReturnType<typeof useSetting<OcrInfo>>
@@ -41,6 +44,7 @@ export function SettingsButton({ onClick }: { onClick: () => void }) {
 }
 
 export function ReadingControls({ prefs, onPrefs }: ReadingProps) {
+  const width = prefs.widthPercent ?? readingWidth.default
   return <>
     <div className="size-setting">
       <span>正文字号</span>
@@ -48,6 +52,13 @@ export function ReadingControls({ prefs, onPrefs }: ReadingProps) {
       <output aria-label="当前字号">{prefs.size}</output>
       <button type="button" className="outline" aria-label="放大字号" disabled={prefs.size >= 28} onClick={() => onPrefs({ ...prefs, size: prefs.size + 1 })}>A+</button>
     </div>
+    <label className="width-setting">
+      正文行宽
+      <input type="range" aria-label="正文行宽" aria-valuetext={`${width}%`}
+        min={readingWidth.min} max={readingWidth.max} step={readingWidth.step} value={width}
+        onChange={event => onPrefs({ ...prefs, widthPercent: event.currentTarget.valueAsNumber })} />
+      <span aria-hidden="true">{width === 100 ? '全宽' : `${width}%`}</span>
+    </label>
     <div className="theme-setting" role="group" aria-label="阅读主题">
       {(['paper', 'white', 'night'] as const).map(theme =>
         <button type="button" key={theme} className={`theme-choice ${theme}`} aria-pressed={theme === prefs.theme} onClick={() => onPrefs({ ...prefs, theme })}>
@@ -59,8 +70,8 @@ export function ReadingControls({ prefs, onPrefs }: ReadingProps) {
 }
 
 const sections = [
-  { id: 'model', title: '模型服务', Icon: Sparkles },
   { id: 'codex', title: 'Codex', Icon: SquareTerminal },
+  { id: 'model', title: '模型服务', Icon: Sparkles },
   { id: 'ocr', title: 'OCR 识别', Icon: ScanText },
   { id: 'agent', title: 'Agent', Icon: Bot },
   { id: 'reading', title: '阅读与外观', Icon: Type },
@@ -68,17 +79,17 @@ const sections = [
 type Section = typeof sections[number]['id']
 type FormActions = { onEdit: () => void; onSaved: () => void }
 
-export function SettingsDialog({ prefs, onPrefs, main, models, ocr, agent, onClose, initial = 'model' }: SettingsProps & { onClose: () => void; initial?: Section }) {
+export function SettingsDialog({ prefs, onPrefs, main, models, ocr, agent, codex, onClose, initial = codex ? 'codex' : 'model' }: SettingsProps & { onClose: () => void; initial?: Section }) {
   const [section, setSection] = useState<Section>(initial)
   const [modified, setModified] = useState<Section[]>([])
   const selected = useRef(section)
   selected.current = section
   const states = {
-    codex: '本机登录与试读',
-    model: models.value?.profiles.find(profile => profile.id === models.value?.defaultId)?.name || '未配置',
+    codex: codex?.saved?.model || '本机登录与试读',
+    model: '自定义 API',
     ocr: ocr.value?.mode === 'custom' ? ocr.value.custom.model : ocr.value?.mode === 'shared' ? '复用模型服务' : '已关闭',
     agent: '回答与上下文',
-    reading: '字号与主题',
+    reading: '字号、行宽与主题',
   }
   function actions(id: Section): FormActions {
     return {
@@ -97,25 +108,26 @@ export function SettingsDialog({ prefs, onPrefs, main, models, ocr, agent, onClo
           <Icon size={17} /><span>{title}<small>{modified.includes(id) ? '待保存' : states[id]}</small></span>
         </button>)}
       </div>
-      <div className="settings-content" hidden={section !== 'model'}>
-        {models.value ? <ModelProfiles catalog={models.value} save={models.save} {...actions('model')}
+      {(section === 'model' || modified.includes('model')) && <div className="settings-content" hidden={section !== 'model'}>
+        {models.value ? <ModelProfiles catalog={models.value} save={models.save} onEdit={actions('model').onEdit}
+          onCancel={() => setModified(current => current.filter(item => item !== 'model'))}
           onSaved={() => { main.retry(); actions('model').onSaved() }} /> : <Loading {...models} />}
-      </div>
+      </div>}
       {section === 'codex' && <div className="settings-content"><CodexSettings onNavigate={onClose} /></div>}
       <div className="settings-content" hidden={section !== 'ocr'}>
         {ocr.value ? <OcrForm main={main} models={models} ocr={ocr} {...actions('ocr')} /> : <Loading {...ocr} />}
       </div>
       <div className="settings-content" hidden={section !== 'agent'}>
-        {agent.value ? <AgentForm initial={agent.value} save={agent.save} model={main.value} {...actions('agent')} /> : <Loading {...agent} />}
+        {agent.value ? <AgentForm initial={agent.value} save={agent.save} {...actions('agent')} /> : <Loading {...agent} />}
       </div>
       <div className="settings-content reading-options" hidden={section !== 'reading'}>
         <h3>阅读与外观</h3>
         <ReadingControls prefs={prefs} onPrefs={onPrefs} />
-        <figure className="reading-preview">
+        <figure className="reading-preview" style={{ width: `${prefs.widthPercent ?? readingWidth.default}%` }}>
           <blockquote style={{ fontSize: prefs.size }}>吾尝跂而望矣，不如登高之博见也。</blockquote>
           <figcaption>荀子《劝学》</figcaption>
         </figure>
-        <p className="subtle">字号和主题即时生效，随本机资料库保存。</p>
+        <p className="subtle">字号、行宽和主题即时生效，随本机资料库保存。</p>
       </div>
     </div>
   </Dialog>
@@ -213,8 +225,8 @@ function OcrForm({ main, models, ocr, onEdit, onSaved }: Pick<SettingsProps, 'ma
 
 export const answerStyles = { concise: '简明回答', example: '先举例再解释', steps: '逐步拆解' }
 
-function AgentForm({ initial, model, save, onEdit, onSaved }: FormActions & {
-  initial: AgentPreferences; model?: ModelInfo; save: (value: AgentPreferences) => Promise<void>
+function AgentForm({ initial, save, onEdit, onSaved }: FormActions & {
+  initial: AgentPreferences; save: (value: AgentPreferences) => Promise<void>
 }) {
   const [value, setValue] = useState(initial)
   const [busy, setBusy] = useState(false)
@@ -240,7 +252,7 @@ function AgentForm({ initial, model, save, onEdit, onSaved }: FormActions & {
   return <form className="settings-form" onSubmit={event => { event.preventDefault(); void submit() }}>
     <fieldset disabled={busy}>
       <h3>精读 Agent</h3>
-      <p className="subtle">{model?.model ? `新会话默认使用「${model.model}」。` : '可先设置偏好，稍后配置模型。'}以下设置适用于所有书组。</p>
+      <p className="subtle">以下设置适用于所有书组。</p>
       <div className="agent-choices">
         <label>回答方式<select value={value.style} onChange={event => edit({ style: event.target.value as AgentPreferences['style'] })}>
           {Object.entries(answerStyles).map(([style, title]) => <option key={style} value={style}>{title}</option>)}

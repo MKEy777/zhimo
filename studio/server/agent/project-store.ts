@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { withTransaction } from '../annotations/schema.js'
 import { hasSqlTable } from '../reading-agent/privacy.js'
 import type { ProjectResult, ProjectSession } from '../../shared/agent-provider.js'
-import { AgentProblem } from './problem.js'
+import { AgentProblem, CodexAccountChanged } from './problem.js'
 import type { AgentHistoryTurn } from './provider.js'
 
 export interface Workspace {
@@ -100,7 +100,7 @@ export function projectStore(db: DatabaseSync, environment: string) {
 
   function current(id: string, account: string) {
     const row = workspace.get(environment, account) as unknown as Workspace | undefined
-    if (!row || row.id !== id) throw new AgentProblem(409, '当前 Codex 登录与此知墨项目不匹配。请重新打开知墨项目。')
+    if (!row || row.id !== id) throw new CodexAccountChanged()
     return row
   }
   function detachThread(id: string) {
@@ -231,9 +231,10 @@ export function projectStore(db: DatabaseSync, environment: string) {
       }
       return () => { unlock.run(id, token) }
     },
-    recordLocal(id: string, request: string, userText: string, assistantText: string) {
+    recordLocal(id: string, request: string, userText: string, assistantText: string, guidance: string[] = []) {
       withTransaction(db, () => {
-        const messages = [{ role: 'user', text: userText }, ...(assistantText ? [{ role: 'assistant', text: assistantText }] : [])]
+        const messages = [userText, ...guidance].map(text => ({ role: 'user', text }))
+        if (assistantText) messages.push({ role: 'assistant', text: assistantText })
         add.run(id, 'local:' + request, JSON.stringify(messages))
         if (!finish.run('completed', id, request).changes) throw new AgentProblem(409, '本轮结果尚未核对，草稿已保留。请先同步会话。')
         saveDraft.run('', id)

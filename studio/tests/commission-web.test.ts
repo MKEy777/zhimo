@@ -23,7 +23,7 @@ const studio = fileURLToPath(new URL('../', import.meta.url))
 const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/Q0AAAAASUVORK5CYII=', 'base64')
 const model: ModelProfile = {
   id: 'mock-model', name: '测试主模型', model: 'no-network-fixture', baseUrl: 'http://127.0.0.1:1/v1',
-  hasKey: false, contextWindow: 200000, maxTokens: 4096, levels: { high: 'high' }, defaultThinking: 'off', supportsImages: true,
+  hasKey: false, contextWindow: 200000, maxTokens: 4096, levels: { high: 'high' }, defaultThinking: 'high', supportsImages: true,
 }
 const publication = {
   title: '合成材料读本', question: '如何理解公版素材？',
@@ -350,6 +350,11 @@ test('P8.4 窄屏对话同步、中文输入与委托材料异常分流', { time
     await page.reload()
     await expect(input).toHaveValue('未发送的书架草稿')
     await expect(button(page, '书架对话')).toBeVisible()
+    await expect(page.locator('.shelf-model')).toContainText('Codex')
+    await button(page, '新建书组').click()
+    await expect(dialog(page, '新建书组')).toContainText(codexTrialModel)
+    await expect(button(page, '切换到 API')).toHaveCount(0)
+    await page.keyboard.press('Escape')
     await input.fill('书架上有哪些读本？')
     await input.dispatchEvent('compositionstart')
     await input.press('Enter')
@@ -361,8 +366,9 @@ test('P8.4 窄屏对话同步、中文输入与委托材料异常分流', { time
     assert.equal(run.jobs.size, 0)
     await input.fill('配置 API 接口')
     await input.press('Enter')
-    await expect(page.getByRole('region', { name: '连接研究助手' }).getByLabel('API 密钥')).toBeVisible()
-    await button(page, '稍后配置').click()
+    await expect(dialog(page, '设置').getByLabel('API 密钥', { exact: true })).toBeVisible()
+    await expect(page.locator('.shelf-composer input[type=password]')).toHaveCount(0)
+    await button(page, '关闭设置').click()
     await input.fill('查看委托')
     await input.press('Enter')
     await expect(dialog(page, '编书委托')).toBeVisible()
@@ -396,7 +402,7 @@ test('本机 Codex 的选择随草稿保存，无 API 配置也可确认，关�
     await page.goto(base)
     await button(page, '新建书组').click()
     await button(page, '使用本机 Codex').click()
-    await expect(page.getByLabel('Codex 模型')).toHaveValue(codexTrialModel)
+    await expect(button(page, 'Codex · ' + codexTrialModel)).toBeVisible()
     await dialog(page, '新建书组').getByLabel('选择原著文件').setInputFiles(synth('公开样稿.txt'))
     const task = dialog(page, '编书委托')
     const propose = task.getByRole('button', { name: '拟定研究计划', exact: true })
@@ -482,9 +488,10 @@ test('从书架导入、预览、处理原著、修改研究要点、一次确�
     await expect(dialog(page, '设置').getByRole('button', { name: 'OCR 识别', exact: true })).toHaveAttribute('aria-pressed', 'true')
     await page.getByLabel('识别服务').selectOption('shared')
     await button(page, '保存设置').click()
-    await button(page, model.name).click()
-    await dialog(page, '研究模型').getByLabel('思考等级').selectOption('high')
-    await button(page, '使用此模型').click()
+    await button(page, model.model).click()
+    await button(page, 'API 设置').click()
+    await expect(dialog(page, '设置').locator('.api-service[data-active=true]')).toContainText(model.name)
+    await button(page, '关闭设置').click()
     await task.getByLabel('想读懂什么？（可选）').fill(publication.question)
     await button(page, '拟定研究计划').click()
     const plan = task.getByRole('region', { name: '研究计划' })

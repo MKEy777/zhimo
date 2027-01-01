@@ -209,6 +209,12 @@ test('P7 从示例或拖入原著走到一次确认，探测、保存及上传�
     state.failUpload = state.failProbe = state.failSave = source === 'drop'
     const { context, page } = await openPage(source === 'drop' ? 390 : 1366)
     try {
+      if (source === 'drop') {
+        await page.route('**/api/health', route => route.fulfill({ json: {
+          app: 'zhimo-studio', commissions: true, offlineReading: true, shelfCodex: true,
+        } }))
+        await page.route('**/api/agent/codex/selection', route => route.fulfill({ json: {} }))
+      }
       await page.goto(base)
       await expect(page.getByRole('link', { name: '开始试读' })).toBeVisible()
       await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -227,19 +233,23 @@ test('P7 从示例或拖入原著走到一次确认，探测、保存及上传�
       const task = dialog(page, '编书委托')
       const question = source === 'sample' ? '何时请教别人？' : '两篇如何对读？'
       await task.getByLabel('想读懂什么？（可选）').fill(question)
-      await task.getByRole('button', { name: '配置主模型' }).click()
-      const quick = dialog(page, '配置主模型')
-      await expect(quick.locator('input')).toHaveCount(3)
+      await task.getByRole('button', { name: '前往 API 设置' }).click()
+      const quick = dialog(page, '设置')
+      await expect(quick.getByRole('button', { name: '模型服务' })).toHaveAttribute('aria-pressed', 'true')
       await quick.getByLabel('接口地址').fill('http://127.0.0.1:1/v1')
       await quick.getByLabel('模型名称').fill('p7-fixture')
       await quick.getByLabel('API 密钥').fill('fixture-only')
-      await button(page, '测试并保存').click()
+      await button(page, '测试连接').click()
       if (source === 'drop') {
         await expect(quick.getByRole('alert')).toContainText('测试服务限流')
         assert.equal(state.save, 0)
-        await button(page, '测试并保存').click()
-        await expect(quick.getByRole('alert')).toContainText('连接通过，保存失败')
-        await button(page, '重试保存').click()
+        await button(page, '测试连接').click()
+      }
+      await expect(quick.getByRole('status')).toContainText('连接成功')
+      await button(page, '保存设置').click()
+      if (source === 'drop') {
+        await expect(quick.getByRole('alert')).toContainText('无法写入模型配置')
+        await button(page, '保存设置').click()
         assert.equal(state.probe, 2)
       }
       await expect(quick).toHaveCount(0)
@@ -251,6 +261,9 @@ test('P7 从示例或拖入原著走到一次确认，探测、保存及上传�
         await button(page, '重试上传（1）').click()
         await expect(task).toContainText('第二份.txt')
         assert.deepEqual(state.uploadNames, ['第一份.txt', '第二份.txt'])
+        await expect(button(page, '拟定研究计划')).toBeDisabled()
+        await button(page, '使用 API · p7-fixture').click()
+        await expect(task.getByLabel('API 密钥')).toHaveCount(0)
       }
       await expect(task.getByLabel('想读懂什么？（可选）')).toHaveValue(question)
       await expect(task).toContainText('短篇可能整篇发送')

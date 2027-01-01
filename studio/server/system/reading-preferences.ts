@@ -1,12 +1,13 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import type { BrowserSettingsSnapshot } from '../../shared/backup.js'
+import { readingWidth, type BrowserSettingsSnapshot } from '../../shared/backup.js'
 
 export const browserSettingsSchema = z.object({
   version: z.literal(1),
   readingPreferences: z.object({
     size: z.number().int().min(15).max(28),
+    widthPercent: z.number().int().min(readingWidth.min).max(readingWidth.max).multipleOf(readingWidth.step).optional(),
     theme: z.enum(['paper', 'white', 'night']),
   }).strict().optional(),
   recentGroup: z.string().max(200).optional(),

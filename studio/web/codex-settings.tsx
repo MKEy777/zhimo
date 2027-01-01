@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { RefreshCw, Square } from 'lucide-react'
 import { codexTrialModel, type AgentEvent, type AgentSelection, type AgentSettings } from '../shared/agent-provider'
-import { api, change, messageOf, streamEvents } from './api'
+import { change, messageOf, streamEvents } from './api'
+import { refreshCodexCatalog } from './codex-catalog'
 import { Trouble } from './ui'
 import { CodexProject, RestoredConversations } from './codex-project'
 
@@ -55,7 +56,7 @@ export function CodexSettings({ onNavigate }: { onNavigate?: () => void }) {
     setBusy('detect')
     setSettings(undefined)
     try {
-      const info = await api<AgentSettings>(path, { signal })
+      const info = await refreshCodexCatalog()
       if (signal.aborted) return
       setSettings(info)
       if (info.state !== 'ready') return

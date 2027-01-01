@@ -7,6 +7,7 @@ import { createCanvas, loadImage } from '@napi-rs/canvas'
 const studio = fileURLToPath(new URL('../../', import.meta.url))
 const sources = join(studio, 'launcher')
 const defaultOutput = join(studio, '.runtime', 'p7', 'launcher', '知墨.exe')
+const sourceOutput = join(studio, 'build', 'launcher', '知墨.exe')
 
 async function writeSealIcon(path) {
   const seal = await loadImage(join(studio, 'public', 'seal.svg'))
@@ -34,7 +35,7 @@ async function writeSealIcon(path) {
   await writeFile(path, Buffer.concat([directory, ...images]))
 }
 
-export async function buildLauncher(outputPath = defaultOutput) {
+export async function buildLauncher(outputPath = defaultOutput, {source = false} = {}) {
   if (process.platform !== 'win32') throw new Error('请在 Windows x64 上构建知墨启动器。')
   const csc = join(process.env.SystemRoot ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
   const output = resolve(outputPath)
@@ -44,7 +45,8 @@ export async function buildLauncher(outputPath = defaultOutput) {
     const icon = join(temp, 'seal.ico')
     const executable = join(temp, basename(output))
     await writeSealIcon(icon)
-    const files = (await readdir(sources)).filter(name => name.endsWith('.cs')).sort()
+    const files = source ? [join('source', 'SourceLauncher.cs'), 'Windows.cs'] :
+      (await readdir(sources)).filter(name => name.endsWith('.cs')).sort()
     const result = spawnSync(csc, [
       '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001',
       '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:System.Web.Extensions.dll',
@@ -60,7 +62,8 @@ export async function buildLauncher(outputPath = defaultOutput) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  buildLauncher(process.argv[2]).then(
+  const source = process.argv[2] === '--source'
+  buildLauncher(source ? process.argv[3] ?? sourceOutput : process.argv[2], {source}).then(
     output => console.log(output),
     error => {
       console.error(error)

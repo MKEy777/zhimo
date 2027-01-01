@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { ArrowRight, ArrowUpRight, Check, Info, LibraryBig, Plus, Sparkles, X } from 'lucide-react'
 import type { AgentPreferences, ModelCatalog, ModelInfo, OcrInfo, ReadingPosition } from '../shared/types'
 import type { Commission } from '../shared/commission'
+import type { AgentSelection } from '../shared/agent-provider'
 import { api, configured, messageOf } from './api'
 import { CommissionDialog, readerHref, type CommissionScreen } from './commission'
 import { CommissionContext, useCommissions } from './commission-api'
@@ -10,7 +11,6 @@ import { ShelfResearch } from './commission-summary'
 import { ShelfAgent, type ShelfInput } from './shelf-agent'
 import { allowBookDrop, filesFromDrop, type CommissionSeed } from './commission-files'
 import { GroupManager } from './group-manager'
-import { QuickModelDialog } from './quick-model'
 import { useReadingPreferences } from './reading/preferences'
 import { SettingsButton, SettingsDialog, useSetting } from './settings'
 import type { SettingsProps } from './settings'
@@ -55,9 +55,9 @@ function Shelf({ groups, loading, error, retry, settings, onAgent, onAbout, loca
   offline: boolean
   groups: LightGroup[]; loading: boolean; error: string; retry: () => void;
   settings: SettingsProps; onAgent: () => void; onAbout: () => void; local: boolean
-  commission?: { shelfCodex: boolean; library: ReturnType<typeof useCommissions>; count: number; start: (seed?: CommissionSeed) => void; tasks: () => void; manage: () => void }
+  commission?: { library: ReturnType<typeof useCommissions>; count: number; start: (seed?: CommissionSeed) => void; tasks: () => void; manage: () => void }
 }) {
-  const [settingsOpen, setSettingsOpen] = useState<'quick' | 'advanced'>()
+  const [settingsOpen, setSettingsOpen] = useState<'advanced' | 'model' | 'codex'>()
   const shelfInput = useRef<ShelfInput>(null)
   const [backup, setBackup] = useState(false)
   const model = settings.main.value
@@ -104,15 +104,16 @@ function Shelf({ groups, loading, error, retry, settings, onAgent, onAbout, loca
       })}</div>
       {!loading && !error && groups.length === 0 && <p className="dialog-empty">书架上暂无读本。</p>}
     </main>
-    {commission ? <ShelfAgent ref={shelfInput} settings={settings} library={commission.library} tasks={commission.tasks} shelfCodex={commission.shelfCodex}
-      onAdvanced={() => setSettingsOpen('advanced')} onAgent={groups.length ? onAgent : undefined} />
+    {commission ? <ShelfAgent ref={shelfInput} settings={settings} library={commission.library} tasks={commission.tasks}
+      onAdvanced={(section = 'model') => setSettingsOpen(section)} onAgent={groups.length ? onAgent : undefined} />
       : groups.length > 0 && <div className="shelf-agent-wrap"><div className="shelf-wrap"><aside className="shelf-agent">
       <span className="agent-symbol"><Sparkles size={20} /></span><div><h2>精读 Agent</h2><p>{configured(model) ? '可以讨论读本，也可以委托编书。' : '配置主模型后，可以就读本提问或改写选段。'}</p></div>
-      {!configured(model) && <button className="quiet shelf-config" onClick={() => setSettingsOpen('quick')}>配置主模型</button>}
+      {!configured(model) && <button className="quiet shelf-config" onClick={() => setSettingsOpen('model')}>前往 API 设置</button>}
       {groups.length > 0 && <button className="quiet shelf-agent-open" onClick={onAgent}>{configured(model) ? '打开对话' : '打开 Agent'}<ArrowRight size={17} /></button>}
     </aside></div></div>}
-    {settingsOpen === 'advanced' && <SettingsDialog {...settings} onClose={() => setSettingsOpen(undefined)} />}
-    {settingsOpen === 'quick' && <QuickModelDialog {...settings} onClose={() => setSettingsOpen(undefined)} onAdvanced={() => setSettingsOpen('advanced')} />}
+    {settingsOpen && <SettingsDialog {...settings}
+      initial={settingsOpen === 'advanced' ? undefined : settingsOpen} onClose={() => setSettingsOpen(undefined)} />}
+
     {backup && <Suspense fallback={<p role="status">正在打开数据与备份…</p>}><BackupDialog onClose={() => setBackup(false)} /></Suspense>}
   </div>
 }
@@ -127,7 +128,7 @@ function App() {
   const [retry, setRetry] = useState(0)
   const [local, setLocal] = useState(false)
   const [hasCommission, setHasCommission] = useState(false)
-  const [shelfCodex, setShelfCodex] = useState(false)
+  const [codex, setCodex] = useState<SettingsProps['codex']>({})
   const [offline, setOffline] = useState(false)
   const [commissionScreen, setCommissionScreen] = useState<CommissionScreen>()
   const [manage, setManage] = useState(false)
@@ -182,13 +183,28 @@ function App() {
     api<LightGroup[]>('/api/groups', options).then(setGroups)
       .catch(error => { if (!controller.signal.aborted) setLibraryError(messageOf(error)) })
       .finally(() => { if (!controller.signal.aborted) setLibraryLoading(false) })
-    api<{ app: string; commissions?: boolean; offlineReading?: boolean; shelfCodex?: boolean }>('/api/health', options).then(health => {
+    const preference = new AbortController()
+    function saved(event: Event) {
+      preference.abort()
+      setCodex({ saved: (event as CustomEvent<AgentSelection>).detail })
+    }
+    window.addEventListener('zhimo:codex-saved', saved)
+    api<{ app: string; commissions?: boolean; offlineReading?: boolean; shelfCodex?: boolean }>('/api/health', options).then(async health => {
+      if (health.shelfCodex) {
+        const choice = await api<{ saved?: AgentSelection }>('/api/agent/codex/selection', { signal: preference.signal })
+          .catch(() => ({ issue: '无法读取 Codex 选择，请重新连接。' }))
+        if (!preference.signal.aborted) setCodex(choice)
+      } else if (!preference.signal.aborted) setCodex(undefined)
+      if (controller.signal.aborted) return
       setLocal(health.app === 'zhimo-studio')
       setOffline(health.offlineReading === true)
       setHasCommission(health.commissions === true)
-      setShelfCodex(health.shelfCodex === true)
     }).catch(() => undefined)
-    return () => controller.abort()
+    return () => {
+      controller.abort()
+      preference.abort()
+      window.removeEventListener('zhimo:codex-saved', saved)
+    }
   }, [retry])
   const onProgress = useCallback((id: string, progress: ReadingPosition) => setGroups(items => items.map(group => group.id === id ? { ...group, progress } : group)), [])
   function openAgent() {
@@ -205,11 +221,10 @@ function App() {
     if (window.history.state?.fromReader === route.id) window.history.back()
     else { window.history.replaceState(null, '', readerHref(route.id)); setRoute({ id: route.id, work: false }) }
   }
-  const settings: SettingsProps = { main, models, ocr, agent, prefs, onPrefs: setPrefs }
+  const settings: SettingsProps = { main, models, ocr, agent, codex, prefs, onPrefs: setPrefs }
   const startCommission = (seed?: CommissionSeed) => setCommissionScreen({ kind: 'new', seed })
   const showTasks = () => setCommissionScreen({ kind: 'list' })
   const commission = hasCommission ? {
-    shelfCodex,
     library: commissioned,
     count: commissioned.items.filter(item => !['published', 'cancelled'].includes(item.status)).length,
     start: startCommission, tasks: showTasks, manage: () => setManage(true),

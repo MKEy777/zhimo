@@ -113,7 +113,7 @@ function Harness() {
     })
   }, [])
 
-  const state = useAgent('learning', prefs || undefined, catalog || undefined, true, Boolean(group?.workbench))
+  const state = useAgent('learning', prefs || undefined, catalog || undefined, Boolean(group?.workbench))
 
   const onVisit = useCallback(target => setVisited(prev => [...prev, target]), [])
   const onSource = useCallback(id => setSources(prev => [...prev, id]), [])

@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import type { AppDestination, RewritePreview, RewriteResult } from '../shared/workbench'
 import { ArrowLeft, ArrowUpRight, BookMarked, BookOpen, Check, ChevronRight, GitBranch, List, Network, PanelLeftClose, Send, Sparkles, Type, Undo2, NotebookPen, Search, Highlighter } from 'lucide-react'
 import type { Chapter, Paragraph, Passage, ReaderGroup, ReadingPosition } from '../shared/types'
+import { readingWidth } from '../shared/backup'
 import { useAgent } from './agent-state'
 import { api, change, groupApi, messageOf } from './api'
 import { ConceptIndex, ConceptPeek, SourceView } from './concepts'
@@ -149,11 +150,11 @@ export function ReaderSpace(props: ReaderProps) {
 function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onRead, onProgress, onCommission, onTasks, light, offline }:
   ReaderProps & { group: ReaderGroup & { light?: boolean }; setGroup: React.Dispatch<React.SetStateAction<(ReaderGroup & { light?: boolean }) | undefined>> }) {
   const { main, prefs, onPrefs } = settings
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState<'codex' | 'model'>()
   const [reportOpen, setReportOpen] = useState(false)
   const [backup, setBackup] = useState(false)
   const menu = useRef<HTMLDivElement>(null)
-  const agent = useAgent(id, settings.agent.value, settings.models.value, Boolean(onCommission))
+  const agent = useAgent(id, settings.agent.value, settings.models.value, Boolean(group.workbench), settings.codex)
   const [side, setSide] = useState(initialAgent || work)
   const [sideOpenOnMobile, setSideOpenOnMobile] = useState(initialAgent)
   const [toc, setToc] = useState(true)
@@ -695,14 +696,14 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
   const tocList = <nav className="chapter-nav" aria-label="正文目录">{group.chapters.map((item, index) => <button key={item.id} aria-current={active === item.id ? 'location' : undefined} onClick={() => chapter(item)}>
     {chapterNumber(index)}{item.title}</button>)}</nav>
   const changePrefs = (next: Preferences) => { keepLayout(); onPrefs(next) }
-  function openSettings() {
+  function openSettings(section: 'codex' | 'model' = settings.codex ? 'codex' : 'model') {
     if (frame.current) refreshPosition.current()
     setReaderPrefs(false)
     setPeek(undefined)
-    setSettingsOpen(true)
+    setSettingsOpen(section)
   }
   const toggleToc = () => { keepLayout(); setToc(value => !value) }
-  const commonAgent = { group, model: main.value, modelError: settings.models.error || main.error || settings.agent.error, state: agent, chapterId: active, onExpand: onWork, onSettings: openSettings, onSource: openSource, onReady: focusAgent,
+  const commonAgent = { group, refreshModels: settings.models.retry, model: main.value, modelError: settings.models.error || main.error || settings.agent.error, state: agent, chapterId: active, onExpand: onWork, onSettings: openSettings, onSource: openSource, onReady: focusAgent,
     onCommission: onCommission && ((seed: CommissionSeed) => { flush(); onCommission(seed) }),
     onTasks: onTasks && (() => { flush(); onTasks() }),
     onReplace: replace, onRead: (passage: Passage) => jump(passage, passage.from),
@@ -711,7 +712,10 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
       if (target.kind === 'note' && work) onRead()
       visit(target)
     } }
-  return <div className={`reader-screen${work ? ' work-mode' : ''}`} style={{ '--reading-size': `${prefs.size}px` } as React.CSSProperties}>
+  return <div className={`reader-screen${work ? ' work-mode' : ''}`} style={{
+    '--reading-size': `${prefs.size}px`,
+    '--reading-width': `${prefs.widthPercent ?? readingWidth.default}%`,
+  } as React.CSSProperties}>
     <div className="reader-frame" inert={work}>
       <header className="topbar reader-topbar">
         <div className="reader-breadcrumb"><Brand /><span className="crumb-divider" /><a className="quiet shelf-return" aria-label="书架" href="#" onClick={flush}><ArrowLeft size={16} /><span>书架</span></a><ChevronRight className="crumb-chevron" size={14} /><span className="crumb-title" title={group.title}>{group.title}</span></div>
@@ -734,7 +738,7 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
             </div>}
           </div>
           <button className="quiet agent-toggle" ref={agentTrigger} aria-label="打开精读 Agent" aria-expanded={side && !panel && (!narrow || sideOpenOnMobile)} onClick={() => !panel && side && (sideOpenOnMobile || !narrow) ? closeSide() : showAgent()}><Sparkles size={17} /><span>精读 Agent</span></button>
-          <SettingsButton onClick={openSettings} />
+          <SettingsButton onClick={() => openSettings()} />
         </div>
       </header>
       <div className={`reader-grid${toc ? ' has-toc' : ''}${side || panel ? ' has-agent' : ''}${preview ? ' is-preview' : ''}`}>
@@ -801,7 +805,7 @@ function Reader({ id, group, setGroup, work, initialAgent, settings, onWork, onR
       onSource={openSource} onClose={() => setReportOpen(false)}
       loadFrame={status => <Dialog title={graphTitle} onClose={() => setReportOpen(false)}>{status}</Dialog>} />}
     {backup && <Suspense fallback={<p role="status">正在打开数据与备份…</p>}><BackupDialog onClose={() => setBackup(false)} /></Suspense>}
-    {settingsOpen && <SettingsDialog {...settings} onPrefs={changePrefs} onClose={() => setSettingsOpen(false)} />}
+    {settingsOpen && <SettingsDialog {...settings} initial={settingsOpen} onPrefs={changePrefs} onClose={() => setSettingsOpen(undefined)} />}
     {!work && selected && (offline || selected.canSend) && !peek && !index && !citationId && !sourceHit &&
       <div ref={menu} className="selection-menu" onPointerDown={event => event.preventDefault()} style={{ visibility: 'hidden' }}>
         {offline && <>

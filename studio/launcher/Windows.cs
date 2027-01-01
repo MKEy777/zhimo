@@ -175,6 +175,18 @@ namespace Zhimo.Launcher
             public void Dispose() { handle.Dispose(); }
         }
 
+        internal static SafeFileHandle StartWithoutConsole(string executable, string arguments, string workingDirectory)
+        {
+            var startup = new StartupInfoEx();
+            startup.Info.Size = Marshal.SizeOf(typeof(StartupInfo));
+            var command = new StringBuilder(QuoteArgument(executable) + " " + arguments);
+            ProcessInfo process;
+            Check(CreateProcess(executable, command, IntPtr.Zero, IntPtr.Zero, false,
+                NoConsole, IntPtr.Zero, workingDirectory, ref startup, out process));
+            CloseHandle(process.Thread);
+            return new SafeFileHandle(process.Process, true);
+        }
+
         internal static int WaitForExit(SafeFileHandle process, uint milliseconds)
         {
             var result = WaitForSingleObject(process, milliseconds);

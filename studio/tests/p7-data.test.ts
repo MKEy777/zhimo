@@ -133,8 +133,14 @@ test('实际服务入口：移走便携目录后保留资料库身份和偏好�
   assert.ok(first.bootId)
   assert.equal(first.library, `${rootId}:original`)
   assert.deepEqual(await json(await api('/reading-preferences', first)), { version: 1 })
-  const preferences = { version: 1, readingPreferences: { size: 23, theme: 'night' }, recentGroup: 'learning' }
+  const legacy = { version: 1, readingPreferences: { size: 23, theme: 'night' }, recentGroup: 'learning' }
+  assert.deepEqual(await json(await write('/reading-preferences', first, legacy, 'PUT')), legacy)
+  const preferences = { ...legacy, readingPreferences: { ...legacy.readingPreferences, widthPercent: 95 } }
   assert.deepEqual(await json(await write('/reading-preferences', first, preferences, 'PUT')), preferences)
+  for (const widthPercent of [45, 92, 105]) {
+    const invalid = { ...preferences, readingPreferences: { ...preferences.readingPreferences, widthPercent } }
+    assert.equal((await write('/reading-preferences', first, invalid, 'PUT')).status, 422)
+  }
   assert.equal((await write('/reading-preferences', first, { ...preferences, readingPreferences: { size: 29, theme: 'night' } }, 'PUT')).status, 422)
 
   async function makeBackup(includeBrowserSettings: boolean) {

@@ -175,13 +175,13 @@ async function exercise(mode, browser) {
     step('inspectionMs')
     await creation.getByRole('radio',{name:deep?'深度精读':'轻量研究'}).check()
     await creation.getByLabel(/想读懂什么/).fill(question)
-    await creation.getByRole('button',{name:'配置主模型'}).click()
-    const quick = dialog('配置主模型')
+    await creation.getByRole('button',{name:'前往 API 设置'}).click()
+    const quick = dialog('设置')
     result.model = await configure(quick, fixture)
     if (fixture) assert.deepEqual(fixture.calls, [])
     const probe = page.waitForResponse(response =>
       response.url() === origin + '/api/models/test' && response.request().method() === 'POST')
-    await button('测试并保存').click()
+    await button('测试连接').click()
     const response = await probe
     if (!response.ok()) {
       // Only classify errors issued by Studio. Never log the request or credentials.
@@ -190,7 +190,10 @@ async function exercise(mode, browser) {
       const reason = reasons.find(label => typeof error === 'string' && error.includes(label))
       throw Error(`模型测试 HTTP ${response.status()} ${reason ?? '连接测试失败'}`)
     }
+    await expect(quick.getByRole('status')).toContainText('连接成功')
+    await button('保存设置').click()
     await quick.waitFor({state:'hidden',timeout:30000})
+    await creation.getByRole('button',{name:/使用 API · /}).click()
     step('configuredMs')
     await expect(creation.getByLabel(/想读懂什么/)).toHaveValue(question)
     if (fixture) assert.deepEqual(fixture.calls, ['probe'])

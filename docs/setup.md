@@ -9,10 +9,10 @@
 ```powershell
 npm.cmd --prefix studio ci --ignore-scripts
 npm.cmd --prefix studio run build
-.\启动知墨.cmd
+npm.cmd --prefix studio run build:source-launcher
 ```
 
-默认书架地址为 `http://127.0.0.1:18769/`。双击 [启动知墨.cmd](../启动知墨.cmd) 可再次打开书架。后台委托完成或暂停后，用 [关闭知墨.cmd](../关闭知墨.cmd) 退出。资料默认位于 `studio/.local/`。[Studio 使用与备份](../studio/README.md)
+双击 `studio/build/launcher/知墨.exe` 打开书架，默认地址为 `http://127.0.0.1:18769/`。后台委托完成或暂停后，用 [关闭知墨.cmd](../关闭知墨.cmd) 退出。资料默认位于 `studio/.local/`。[Studio 使用与备份](../studio/README.md)
 
 ## Reader 旧书库
 

@@ -8,17 +8,18 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chromium, expect } from '@playwright/test'
 import type { Browser, Locator, Page } from '@playwright/test'
 import react from '@vitejs/plugin-react'
-import Fastify from 'fastify'
+import Fastify, { type FastifyInstance } from 'fastify'
 import { createServer } from 'vite'
 import { registerReader } from '../server/reader.js'
 import { registerCodex } from '../server/agent/provider-routes.js'
+import { modelSettings } from '../server/agent/model.js'
 import type { AgentProvider } from '../server/agent/provider.js'
-import { codexTrialModel } from '../shared/agent-provider.js'
+import { codexAccountChanged, codexTrialModel, type AgentSelection, type ProjectEvent, type ProjectView } from '../shared/agent-provider.js'
 import { sampleBundle } from '../server/sample.js'
 import { loadLegacy } from '../server/library/index.js'
 import type { BrowserSettingsSnapshot } from '../shared/backup.js'
 import { defaultAgentPreferences, type AgentPreferences, type OcrConfig, type OcrInfo } from '../shared/types.js'
-import type { AgentEvent, AgentRequest, Message, ModelConfig, ModelCatalog, ModelInfo, ModelProfile,
+import type { AgentEvent, AgentRequest, Message, ModelConfig, ModelCatalog, ModelInfo,
   ModelSelection, Passage, ReadingBundle, ReadingPosition, Thread } from '../shared/types.js'
 
 const studio = fileURLToPath(new URL('../', import.meta.url))
@@ -37,7 +38,8 @@ after(async () => { await browser?.close() })
 
 async function shot(page: Page, name: string) { await page.screenshot({ path: resolve(evidence, `${name}.png`), animations: 'disabled' }) }
 
-async function session(sample = sampleBundle(), viewport = { width: 1440, height: 900 }, codex?: AgentProvider) {
+async function session(sample = sampleBundle(), viewport = { width: 1440, height: 900 }, codex?: AgentProvider,
+  extraRoutes?: (app: FastifyInstance) => void) {
   const context = await browser.newContext({ viewport })
   const app = Fastify()
   const db = new DatabaseSync(':memory:')
@@ -47,7 +49,8 @@ async function session(sample = sampleBundle(), viewport = { width: 1440, height
   const requests: AgentRequest[] = []
   const history = new Map<string, Thread[]>()
   let model = unconfigured
-  const catalog: ModelCatalog = { defaultId: '', profiles: [] }
+  let catalog: ModelCatalog = { defaultId: '', profiles: [] }
+  const modelStore = modelSettings(db)
   let preferences = defaultAgentPreferences
   let readingPreferences: BrowserSettingsSnapshot = { version: 1 }
   let ocr: OcrInfo = { mode: 'off', sharedModel: '', custom: unconfigured }
@@ -63,11 +66,9 @@ async function session(sample = sampleBundle(), viewport = { width: 1440, height
   })
   app.get('/api/model', async () => model)
   app.get('/api/models', async () => catalog)
-  app.put<{ Body: Omit<ModelProfile, 'hasKey'> & { key?: string; makeDefault?: boolean } }>('/api/models', async ({ body }) => {
-    const { key, makeDefault, ...fields } = body
-    const profile = { ...fields, hasKey: Boolean(key), id: body.id || `fixture-${catalog.profiles.length + 1}` }
-    catalog.profiles = [...catalog.profiles.filter(item => item.id !== profile.id), profile]
-    if (!catalog.defaultId || makeDefault) { catalog.defaultId = profile.id; model = profile }
+  app.put('/api/models', async ({ body }) => {
+    catalog = await modelStore.saveProfile(body)
+    model = modelStore.info()
     return catalog
   })
   app.get('/api/agent/preferences', async () => preferences)
@@ -138,6 +139,7 @@ async function session(sample = sampleBundle(), viewport = { width: 1440, height
     send({ type: 'done', message, contextUsage: thread.contextUsage })
     reply.raw.end()
   })
+  extraRoutes?.(app)
   const backend = await app.listen({ host: '127.0.0.1', port: 0 })
   const vite = await createServer({ root: studio, configFile: false, plugins: [react()], cacheDir: resolve(evidence, 'vite-cache'),
     optimizeDeps: { include: ['@assistant-ui/react', '@xyflow/react', '@dagrejs/dagre', 'streamdown/core', 'diff'] },
@@ -235,6 +237,55 @@ test('桌面书架与离线精读，包含目录、查词、图谱与原著往�
   } finally { await run.close() }
 })
 
+test('正文行宽可实时调节，保留阅读位置并在重载和窄窗口生效', { timeout: 60_000 }, async () => {
+  const run = await session()
+  const { page, base } = run
+  try {
+    await page.goto(base)
+    await page.getByRole('link', { name: '开始试读' }).click()
+    const article = page.locator('.reading-article')
+    const width = () => article.evaluate(node => node.getBoundingClientRect().width)
+    const anchor = page.locator('[data-reading-block="puzzle"]')
+    const top = () => anchor.evaluate(node => node.getBoundingClientRect().top)
+    await anchor.evaluate(node => {
+      const container = node.closest<HTMLElement>('.reading-scroll')!
+      container.scrollTop += node.getBoundingClientRect().top - container.getBoundingClientRect().top - 44
+    })
+    const before = await top()
+    const initial = await width()
+    assert.ok(initial > 758)
+    const slider = page.getByRole('slider', { name: '正文行宽' })
+    await page.getByRole('button', { name: '阅读设置' }).click()
+    await expect(slider).toHaveValue('90')
+    await slider.press('Home')
+    const narrow = await width()
+    assert.ok(Math.abs(before - await top()) < 2)
+    await slider.press('End')
+    const full = await width()
+    assert.ok(Math.abs(full - narrow * 2) < 1 && Math.abs(initial - full * .9) < 1)
+    assert.ok(Math.abs(before - await top()) < 2)
+    await shot(page, '正文行宽-全宽')
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '设置', exact: true }).click()
+    await page.getByRole('button', { name: '阅读与外观' }).click()
+    await expect(slider).toHaveValue('100')
+    const saved = page.waitForResponse(response => response.url().endsWith('/reading-preferences') &&
+      response.request().method() === 'PUT' && response.request().postDataJSON().readingPreferences?.widthPercent === 95)
+    await slider.press('ArrowLeft')
+    assert.ok((await saved).ok())
+    await page.reload()
+    await expect.poll(width).toBeCloseTo(full * .95, 0)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.getByRole('button', { name: '阅读设置' }).click()
+    await expect(slider).toHaveValue('95')
+    await slider.press('End')
+    await expect(page.locator('.read-settings')).toBeInViewport({ ratio: 1 })
+    assert.equal(await page.locator('.reading-scroll').evaluate(node => node.scrollWidth - node.clientWidth), 0)
+    await shot(page, '正文行宽-窄窗口')
+    assert.deepEqual(run.errors, [])
+  } finally { await run.close() }
+})
+
 test('窄窗口目录、主题、阅读位置与 0% 续读', { timeout: 60_000 }, async () => {
   const sample = sampleBundle()
   sample.group.progress = { chapterId: 'borrow', blockId: 'record', offset: 0, percent: 0 }
@@ -326,6 +377,7 @@ test('本机无密钥模型、流式选段、工作台共享、改写采纳撤�
     const placed = await paragraph.evaluate(node => node.getBoundingClientRect().top)
     await page.getByRole('button', { name: '展开 Agent 工作台' }).click()
     await page.getByRole('button', { name: '设置', exact: true }).click()
+    await page.getByRole('button', { name: '编辑 fixture-local' }).click()
     await expect(page.getByLabel('模型名称')).toHaveValue('fixture-local')
     await page.keyboard.press('Escape')
     await expect(page.getByLabel('Agent 工作台').locator('.draft-passage')).toContainText(passage)
@@ -562,8 +614,10 @@ test('Codex 项目在窄屏保留冲突草稿并同步跨端对话', { timeout: 
   } finally { await run.close() }
 })
 
-test('精读恢复 Codex 历史会话后，草稿和发送使用同一条会话', { timeout: 60_000 }, async () => {
-  const run = await session()
+test('精读默认使用 Codex，主动选择 API，恢复历史后在原会话发送，新会话首发才创建', { timeout: 60_000 }, async () => {
+  const fixture = sampleBundle()
+  fixture.group.workbench = true
+  const run = await session(fixture)
   const { page, base, sample } = run
   const reading = { id: 'restored-reading', title: '恢复的精读会话', kind: 'reading', scope: sample.group.id }
   const opened = { workspace: 'workspace', mode: 'directory', sessions: [reading], current: {
@@ -571,13 +625,41 @@ test('精读恢复 Codex 历史会话后，草稿和发送使用同一条会话'
   } }
   const draft: string[] = []
   const sent: string[] = []
+  let created = 0
+  let modelLoads = 0
+  let finishDiscovery = () => {}
+  let discovery = new Promise<void>(resolve => { finishDiscovery = resolve })
+  let otherModelLabel = 'Other'
   try {
+    await page.route('**/api/health', route => route.fulfill({ json: { app: 'zhimo-studio', shelfCodex: true, commissions: true } }))
+    await page.route('**/api/commissions', route => route.fulfill({ json: [] }))
+    const profile = { id: 'local', name: '自定义服务', model: 'custom-api', levels: {}, defaultThinking: 'off',
+      baseUrl: 'https://api.prod.adaptionlabs.ai/v1', hasKey: true, contextWindow: 8000, maxTokens: 1024 }
+    const extra = { ...profile, id: 'extra', model: 'second-model', name: 'second-model', serviceId: profile.id }
+    const qwen = { ...profile, id: 'qwen', name: 'Qwen Flash', model: 'qwen-flash', baseUrl: 'https://maas-api.antdigital.com/v1' }
+    const silicon = { ...profile, id: 'silicon', name: 'SiliconFlow', model: 'fixture-silicon', baseUrl: 'https://api.siliconflow.cn/v1' }
+    await page.route('**/api/models', route => route.fulfill({
+      json: { defaultId: profile.id, profiles: [profile, extra, qwen, silicon] },
+    }))
     await page.route(/\/api\/agent\/codex(?:\/|$)/, async route => {
       const request = route.request()
       const path = new URL(request.url()).pathname
+      if (path.endsWith('/codex')) {
+        modelLoads++
+        await discovery
+        return route.fulfill({ json: { state: 'ready', models: [
+          { id: codexTrialModel, label: 'GPT-6 Luna', efforts: ['low','medium','high'], defaultEffort: 'low', fast: true },
+          { id: 'other-model', label: otherModelLabel, efforts: ['low'], defaultEffort: 'low' },
+        ] } })
+      }
       if (path.endsWith('/selection')) return route.fulfill({ json: {
         saved: { model: codexTrialModel, effort: 'low' },
       } })
+      if (path.endsWith('/sessions') && request.method() === 'POST') {
+        created++
+        assert.deepEqual(request.postDataJSON(), { kind: 'reading', scope: sample.group.id })
+        return route.fulfill({ json: { ...opened, current: { ...reading, id: 'fresh', revision: 0, messages: [] } } })
+      }
       if (path.endsWith('/sessions')) return route.fulfill({ json: { sessions: [reading] } })
       if (path.endsWith('/draft')) {
         draft.push(path)
@@ -586,6 +668,10 @@ test('精读恢复 Codex 历史会话后，草稿和发送使用同一条会话'
       if (path.endsWith('/send')) {
         sent.push(path)
         const body = request.postDataJSON()
+        assert.equal(body.selection.model, codexTrialModel)
+        assert.equal(body.mode, path.includes('/restored-reading/') ? 'ask' : undefined)
+        assert.equal(body.fast, path.includes('/restored-reading/') ? true : undefined)
+        assert.equal(body.selection.effort, path.includes('/restored-reading/') ? 'medium' : 'low')
         const current = { ...opened.current, revision: 5, completedRequest: body.requestId }
         const events = [
           { type: 'message', item: 0, phase: 'answer', text: '新的精读回答' },
@@ -598,17 +684,433 @@ test('精读恢复 Codex 历史会话后，草稿和发送使用同一条会话'
     await page.goto(base + '/#read/' + sample.group.id)
     await page.getByRole('button', { name: '打开精读 Agent' }).click()
     const side = page.getByLabel('精读 Agent', { exact: true })
-    await expect(side.getByRole('button', { name: '改用 Codex' })).toBeVisible()
+    const composer = side.locator('.composer')
+    await expect(composer).toContainText(codexTrialModel)
+    await expect(composer).not.toContainText('自定义服务')
+    await expect(side.getByRole('button', { name: /改用原来|自定义 API/ })).toHaveCount(0)
+    await composer.screenshot({ path: resolve(evidence, 'reading-composer.png') })
+    const modelButton = composer.locator('.composer-model-button')
+    await expect(modelButton).toHaveAttribute('aria-label', /Codex/)
+    const tools = composer.getByRole('button', { name: '书组工具' })
+    await tools.click()
+    for (const name of ['添加原著附件', '书组地图', '偏好列表', '研究本书组']) {
+      await expect(composer.getByRole('menuitem', { name: new RegExp(name) })).toBeVisible()
+    }
+    await page.keyboard.press('Escape')
+    await expect(tools).toBeFocused()
+    const chooser = page.getByRole('dialog', { name: '选择模型' })
+    await modelButton.click()
+    await expect.poll(() => modelLoads).toBe(1)
+    await side.locator('.agent-title').click()
+    await expect(chooser).toBeHidden()
+    await modelButton.click()
+    await expect(chooser.getByText('正在读取模型…')).toBeVisible()
+    finishDiscovery()
+    await expect(chooser.getByRole('option', { name: 'GPT-6 Luna' })).toBeVisible()
+    assert.equal(modelLoads, 1)
+    discovery = new Promise<void>(resolve => { finishDiscovery = resolve })
+    await chooser.getByRole('button', { name: '刷新模型' }).click()
+    await expect.poll(() => modelLoads).toBe(2)
+    await expect(chooser.getByRole('option', { name: 'Other' })).toBeVisible()
+    await expect(chooser.getByText('正在读取模型…')).toHaveCount(0)
+    otherModelLabel = '已刷新模型'
+    finishDiscovery()
+    await expect(chooser.getByRole('option', { name: otherModelLabel })).toBeVisible()
+    await expect(chooser.getByRole('slider')).toHaveValue('0')
+    const services = chooser.getByRole('navigation', { name: '模型服务商' })
+    await expect(services.locator('button svg.switch-provider-icon path')).toHaveCount(4)
+    await chooser.screenshot({ path: resolve(evidence, 'models.png') })
+    await chooser.getByRole('button', { name: '自定义服务' }).click()
+    await expect(chooser.getByRole('option')).toHaveCount(2)
+    await chooser.getByRole('searchbox').fill('second')
+    await chooser.getByRole('searchbox').press('Enter')
+    await expect(modelButton).toContainText('second-model')
+    await expect(chooser.getByRole('option', { name: /second-model/ })).toHaveAttribute('aria-selected', 'true')
+    await chooser.getByRole('searchbox').fill('custom')
+    await chooser.getByRole('option', { name: /custom-api/ }).click()
+    await expect(chooser.getByRole('option', { name: /custom-api/ })).toHaveAttribute('aria-selected', 'true')
+    await page.keyboard.press('Escape')
+    await expect(chooser).toBeHidden()
+    await expect(modelButton).toBeFocused()
+    await expect(page.getByRole('dialog', { name: '使用自定义 API' })).toHaveCount(0)
+    await expect(modelButton).toContainText('自定义服务')
+    await side.getByRole('button', { name: '新会话' }).click()
+    await expect(modelButton).toContainText(codexTrialModel)
+    assert.equal(created, 0)
     await side.getByRole('button', { name: '历史会话' }).click()
     await side.getByRole('button', { name: /恢复的精读会话/ }).click()
     await expect(side.getByRole('textbox')).toHaveValue('备份草稿')
     await side.getByRole('textbox').fill('换一个例子')
     const path = '/api/agent/codex/project/workspace/sessions/restored-reading'
+    await modelButton.click()
+    const effort = chooser.getByRole('slider', { name: '思考等级' })
+    await effort.press('ArrowRight')
+    await expect(effort).toHaveValue('1')
+    await expect(modelButton).toHaveAttribute('aria-label', /中/)
+    const fastToggle = chooser.getByRole('button', { name: 'Fast', exact: true })
+    await fastToggle.click()
+    await expect(fastToggle).toHaveAttribute('aria-pressed', 'true')
+    await expect(modelButton).toHaveAttribute('aria-label', /Fast/)
+    await page.keyboard.press('Escape')
+    await side.getByRole('button', { name: '电脑权限：只读' }).click()
+    await page.getByRole('radio', { name: '请求批准', exact: true }).click()
     await expect.poll(() => draft.at(-1)).toBe(path + '/draft')
     await side.getByRole('button', { name: '发送消息' }).click()
     await expect(side).toContainText('新的精读回答')
     assert.deepEqual(sent, [path + '/send'])
+    await side.getByRole('button', { name: '新会话' }).click()
+    await expect(side.getByRole('textbox')).toHaveValue('')
+    assert.equal(created, 0)
+    await page.setViewportSize({ width: 360, height: 690 })
+    assert.equal(await composer.evaluate(el => el.scrollWidth > el.clientWidth), false)
+    await composer.screenshot({ path: resolve(evidence, 'reading-composer-narrow.png') })
+    await modelButton.click()
+    await expect(chooser.getByRole('option', { name: 'GPT-6 Luna' })).toBeVisible()
+    await expect(chooser).toBeInViewport({ ratio: 0.99 })
+    await chooser.screenshot({ path: resolve(evidence, 'narrow.png') })
+    await page.keyboard.press('Escape')
+    await side.getByRole('button', { name: /电脑权限/ }).click()
+    await page.getByRole('radio', { name: '完全访问' }).click()
+    await page.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(side.getByRole('button', { name: '电脑权限：只读' })).toBeVisible()
+    await side.getByRole('textbox').fill('/')
+    await page.getByRole('button', { name: /深度研究.*分章节/ }).click()
+    await expect(side.getByRole('button', { name: '另开委托' })).toBeVisible()
+    await side.getByRole('button', { name: '取消深度研究' }).click()
+    await side.getByRole('textbox').fill('第一次提问')
+    await side.getByRole('button', { name: '发送消息' }).click()
+    await expect(side).toContainText('新的精读回答')
+    assert.equal(created, 1)
+    assert.equal(sent.at(-1), '/api/agent/codex/project/workspace/sessions/fresh/send')
+    assert.equal(modelLoads, 2)
     assert.deepEqual(run.requests, [])
+    assert.deepEqual(run.errors, [])
+  } finally {
+    finishDiscovery()
+    await run.close()
+  }
+})
+
+test('Codex 命令、回合内引导和切换模型，队列按序发送并在刷新或切号后恢复', { timeout: 90_000 }, async () => {
+  const sample = sampleBundle()
+  const projectPath = '/api/agent/codex/project'
+  const sessionsPath = projectPath + '/:workspace/sessions'
+  const turnPath = sessionsPath + '/:session'
+  const firstModel = { model: codexTrialModel, effort: 'low' }
+  const nextModel = { model: 'second-codex', effort: 'high' }
+  const reading = { id: 'reading', title: '精读', kind: 'reading' as const, scope: sample.group.id }
+  const shelf = { id: 'shelf', title: '书架主对话', kind: 'shelf' as const }
+  const accounts = {
+    workspace: [shelf, reading],
+    other: [{ ...shelf, id: 'shelf-b' }, { ...reading, id: 'reading-b' }],
+  }
+  type Account = keyof typeof accounts
+  let account: Account = 'workspace'
+  const mismatch = { error: 'Codex 账号已变化。切回原账号可继续此会话。', code: codexAccountChanged }
+  const current: Record<string, ProjectView['current']> = Object.fromEntries(Object.values(accounts).flat().map(item => [item.id, {
+    ...item, revision: 0, messages: [], draft: '', pending: false,
+  }]))
+  const view = (workspace: Account, id: string): ProjectView => ({
+    workspace, mode: 'native', name: '知墨', otherAccount: workspace === 'other', sessions: accounts[workspace], current: current[id],
+  })
+  type Prompt = { text: string; requestId: string; revision: number; selection: AgentSelection; reading?: { passage?: Passage } }
+  type Control = { action: string; turnId: string; text?: string; selection?: AgentSelection; fast?: boolean }
+  type Params = { workspace: Account; session: string }
+  const sends: (Prompt & Params)[] = []
+  const controls: Control[] = []
+  const compacts: { selection: AgentSelection; revision: number }[] = []
+  const lostReceipts = new Set<string>()
+  const lockedSessions = new Set<string>()
+  const live = new Map<string, { id: string; finish(status: 'completed' | 'interrupted'): void }>()
+  let modelReads = 0
+  const run = await session(sample, undefined, undefined, app => {
+    app.get('/api/agent/codex/selection', async () => ({ saved: firstModel }))
+    app.get('/api/agent/codex', async () => {
+      modelReads++
+      return { state: 'ready', models: [
+        { id: firstModel.model, label: 'GPT-6 Luna', efforts: ['low'], defaultEffort: 'low' },
+        { id: nextModel.model, label: '第二个 Codex 模型', efforts: ['high'], defaultEffort: 'high' },
+      ] }
+    })
+    app.post(projectPath, async () => view(account, accounts[account][0].id))
+    app.post<{ Params: Pick<Params, 'workspace'> }>(sessionsPath, async ({ params }, reply) =>
+      params.workspace === account ? view(account, accounts[account][1].id) : reply.code(409).send(mismatch))
+    app.get<{ Params: Pick<Params, 'workspace'> }>(sessionsPath, async ({ params }, reply) =>
+      params.workspace === account ? { sessions: accounts[account] } : reply.code(409).send(mismatch))
+    app.put(turnPath + '/draft', async () => ({ saved: true }))
+    app.post<{ Params: Params }>(turnPath + '/sync', async ({ params }, reply) => {
+      if (params.workspace !== account) return reply.code(409).send(mismatch)
+      if (lockedSessions.has(params.session)) return reply.code(409).send({ error: '知墨正在处理此会话，请稍后重试。' })
+      return view(account, params.session)
+    })
+    app.post<{ Body: typeof compacts[number]; Params: Params }>(turnPath + '/compact', async ({ body, params }) => {
+      compacts.push(body)
+      return { compacted: true, revision: current[params.session].revision }
+    })
+    app.post<{ Body: Control; Params: Params }>(turnPath + '/control', async ({ body, params }) => {
+      const turn = live.get(params.session)
+      assert.equal(body.turnId, turn?.id)
+      controls.push(body)
+      if (body.action === 'interrupt') turn!.finish('interrupted')
+      return { accepted: true }
+    })
+    app.post<{ Body: Prompt; Params: Params }>(turnPath + '/send', async ({ body, params }, reply) => {
+      if (params.workspace !== account) return reply.code(409).send(mismatch)
+      assert.ok(accounts[account].some(item => item.id === params.session))
+      const active = current[params.session]
+      assert.ok(active)
+      assert.equal(body.revision, active.revision)
+      assert.equal(live.has(params.session), false)
+      sends.push({ ...body, ...params })
+      const id = 'turn-' + sends.length
+      reply.hijack()
+      reply.raw.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' })
+      const emit = (event: ProjectEvent) => reply.raw.write('data: ' + JSON.stringify(event) + '\n\n')
+      const finished = new Promise<'completed' | 'interrupted'>(finish => {
+        live.set(params.session, { id, finish })
+        reply.raw.once('close', () => finish('interrupted'))
+      })
+      emit({ type: 'turn', turnId: id })
+      emit({ type: 'delta', item: 0, text: '开始回答 ' + body.text })
+      const status = await finished
+      live.delete(params.session)
+      if (reply.raw.destroyed) return
+      if (status === 'completed') {
+        active.revision++
+        active.completedRequest = body.requestId
+        active.messages.push({ role: 'user', text: body.text }, { role: 'assistant', text: '答完 ' + body.text })
+        if (lostReceipts.delete(body.text)) {
+          reply.raw.destroy()
+          return
+        }
+        emit({ type: 'message', item: 0, phase: 'answer', text: '答完 ' + body.text })
+      }
+      emit({ type: 'synced', view: view(params.workspace, params.session) })
+      emit({ type: 'done', status })
+      reply.raw.end()
+    })
+  })
+  const { page, base } = run
+  const menu = page.getByRole('dialog', { name: '命令与技能' })
+  const picker = page.getByRole('dialog', { name: '选择模型' })
+  try {
+    let libraryId = 'test-follow-ups'
+    await page.route('**/api/health', route => route.fulfill({
+      headers: { 'X-Zhimo-Library': libraryId },
+      json: { app: 'zhimo-studio', shelfCodex: true, commissions: true },
+    }))
+    await page.route('**/api/commissions', route => route.fulfill({ json: [] }))
+    await page.goto(base + '/#read/' + sample.group.id)
+    await page.getByRole('button', { name: '打开精读 Agent' }).click()
+    const side = page.getByLabel('精读 Agent', { exact: true })
+    const editor = side.getByRole('textbox', { name: '给 Agent 的消息' })
+    const queue = side.getByRole('region', { name: '待发送消息' })
+    await editor.fill('/compacy')
+    await editor.press('Enter')
+    await expect(menu).toContainText('未找到 /compacy')
+    assert.equal(sends.length, 0)
+    await editor.fill('第一条')
+    await side.getByRole('button', { name: '发送消息' }).click()
+    await expect(side).toContainText('开始回答 第一条')
+    await editor.fill('第二条')
+    await editor.press('Enter')
+    await editor.fill('第三条')
+    await side.getByRole('button', { name: '排队', exact: true }).click()
+    await expect(queue.getByRole('listitem')).toHaveText(['第二条', '第三条'])
+    assert.deepEqual(sends.map(item => item.text), ['第一条'])
+    await editor.fill('请举一个例子')
+    await editor.press('Control+Enter')
+    await expect(side).toContainText('你 · 本轮引导')
+    assert.deepEqual(controls[0], { action: 'steer', turnId: 'turn-1', text: '请举一个例子' })
+    await editor.fill('/model')
+    await editor.press('Enter')
+    await picker.getByRole('option', { name: '第二个 Codex 模型' }).click()
+    await expect(side).toContainText('将用于本轮后续推理和下一轮')
+    assert.deepEqual(controls[1], { action: 'model', turnId: 'turn-1', selection: nextModel, fast: false })
+    await page.keyboard.press('Escape')
+    live.get('reading')!.finish('completed')
+    await expect(side).toContainText('开始回答 第二条')
+    assert.deepEqual(sends[1].selection, nextModel)
+    await side.getByRole('button', { name: '停止回复', exact: true }).click()
+    await expect(queue).toContainText('队列已暂停')
+    assert.equal(sends.length, 2)
+    await queue.getByRole('button', { name: '继续发送' }).click()
+    await expect(side).toContainText('开始回答 第三条')
+    live.get('reading')!.finish('completed')
+    await expect(side).toContainText('答完 第三条')
+    await editor.fill('/com')
+    await expect(menu.getByRole('button', { name: /压缩上下文/ })).toBeEnabled()
+    await editor.press('Enter')
+    await expect(side).toContainText('上下文已压缩')
+    assert.deepEqual(compacts, [{ revision: 2, selection: nextModel }])
+    assert.deepEqual(sends.map(item => item.text), ['第一条', '第二条', '第三条'])
+    await editor.fill('精读原账号正在回答')
+    await editor.press('Enter')
+    await expect(side).toContainText('开始回答 精读原账号正在回答')
+    await editor.fill('精读留在原会话')
+    await editor.press('Enter')
+    await expect(queue).toContainText('精读留在原会话')
+    account = 'other'
+    live.get('reading')!.finish('completed')
+    await expect(queue).toContainText('队列已暂停')
+    await expect(side).toContainText('Codex 账号已变化')
+    await side.getByRole('button', { name: '打开当前 Codex 账号' }).click()
+    await expect(queue).toHaveCount(0)
+    await expect(side).toContainText('待发消息保留在原会话中')
+    await editor.fill('精读新账号')
+    await editor.press('Enter')
+    await expect(side).toContainText('开始回答 精读新账号')
+    assert.equal(sends.at(-1)?.session, 'reading-b')
+    live.get('reading-b')!.finish('completed')
+    await expect(side).toContainText('答完 精读新账号')
+    account = 'workspace'
+    await side.getByRole('button', { name: '打开当前 Codex 账号' }).click()
+    await side.getByRole('button', { name: '历史会话' }).click()
+    await side.getByRole('button', { name: /^精读 Codex/ }).click()
+    await expect(queue).toContainText('精读留在原会话')
+    await queue.getByRole('button', { name: '继续发送' }).click()
+    await expect(side).toContainText('开始回答 精读留在原会话')
+    assert.equal(sends.at(-1)?.session, 'reading')
+    live.get('reading')!.finish('completed')
+    await expect(queue).toHaveCount(0)
+    await page.getByRole('link', { name: '书架', exact: true }).click()
+    const shelfEditor = page.getByRole('textbox', { name: '书架对话与委托' })
+    await shelfEditor.fill('/model')
+    await shelfEditor.press('Enter')
+    await expect(picker.getByRole('option', { name: 'GPT-6 Luna' })).toBeVisible()
+    assert.equal(modelReads, 3)
+    await page.keyboard.press('Escape')
+    await shelfEditor.fill('书架第一条')
+    await shelfEditor.press('Enter')
+    await expect(page.getByRole('log', { name: '书架主对话' })).toContainText('开始回答 书架第一条')
+    await shelfEditor.fill('书架第二条')
+    await shelfEditor.press('Enter')
+    const shelfQueue = page.getByRole('region', { name: '待发送消息' })
+    await expect(shelfQueue).toContainText('书架第二条')
+    await shelfEditor.fill('书架第二条')
+    await shelfEditor.press('Enter')
+    await expect(shelfQueue.getByRole('listitem')).toHaveCount(2)
+    account = 'other'
+    live.get('shelf')!.finish('completed')
+    await expect(shelfQueue).toContainText('队列已暂停')
+    assert.equal(sends.filter(item => item.text === '书架第二条').length, 0)
+    await page.getByRole('button', { name: '打开当前 Codex 账号' }).click()
+    await expect(shelfQueue).toHaveCount(0)
+    await shelfEditor.fill('书架新账号')
+    await shelfEditor.press('Enter')
+    const shelfLog = page.getByRole('log', { name: '书架主对话' })
+    await expect(shelfLog).toContainText('开始回答 书架新账号')
+    await shelfEditor.fill('书架新账号排队')
+    await shelfEditor.press('Enter')
+    live.get('shelf-b')!.finish('completed')
+    await expect(shelfLog).toContainText('开始回答 书架新账号排队')
+    live.get('shelf-b')!.finish('completed')
+    await expect(shelfQueue).toHaveCount(0)
+    account = 'workspace'
+    await page.getByRole('button', { name: '打开当前 Codex 账号' }).click()
+    await expect(shelfQueue.getByRole('listitem')).toHaveCount(2)
+    await shelfQueue.getByRole('button', { name: '继续发送' }).click()
+    await expect.poll(() => sends.filter(item => item.text === '书架第二条').length).toBe(1)
+    live.get('shelf')!.finish('completed')
+    await expect.poll(() => sends.filter(item => item.text === '书架第二条').length).toBe(2)
+    live.get('shelf')!.finish('completed')
+    await expect(shelfQueue).toHaveCount(0)
+    assert.deepEqual(sends.filter(item => item.session === 'shelf').map(item => item.text), ['书架第一条', '书架第二条', '书架第二条'])
+    assert.deepEqual(sends.filter(item => item.session === 'shelf-b').map(item => item.text), ['书架新账号', '书架新账号排队'])
+
+    const beforeReload = sends.length
+    await shelfEditor.fill('刷新时书架正在回答')
+    await shelfEditor.press('Enter')
+    await expect(shelfLog).toContainText('开始回答 刷新时书架正在回答')
+    for (const text of ['刷新后第二条', '刷新后第一条', '刷新前移除这条']) {
+      await shelfEditor.fill(text)
+      await shelfEditor.press('Enter')
+    }
+    await shelfQueue.getByRole('button', { name: '暂停队列' }).click()
+    await shelfQueue.getByRole('button', { name: '上移排队消息 刷新后第一条' }).click()
+    await shelfQueue.getByRole('button', { name: '移除排队消息 刷新前移除这条' }).click()
+    await expect(shelfQueue.getByRole('listitem')).toHaveText(['刷新后第一条', '刷新后第二条'])
+    await page.reload()
+    await expect(shelfQueue).toContainText('队列已暂停')
+    await expect(shelfQueue.getByRole('listitem')).toHaveText(['刷新后第一条', '刷新后第二条'])
+    await expect.poll(() => live.has('shelf')).toBe(false)
+    assert.equal(sends.length, beforeReload + 1)
+
+    libraryId = 'test-other-library'
+    await page.reload()
+    await expect(shelfEditor).toBeVisible()
+    await expect(shelfQueue).toHaveCount(0)
+    libraryId = 'test-follow-ups'
+    account = 'other'
+    await page.reload()
+    await expect(page.getByText('待发消息保留在原会话中。')).toBeVisible()
+    await expect(shelfQueue).toHaveCount(0)
+    assert.equal(sends.length, beforeReload + 1)
+    account = 'workspace'
+    await page.reload()
+    await expect(shelfQueue.getByRole('listitem')).toHaveText(['刷新后第一条', '刷新后第二条'])
+    await shelfQueue.getByRole('button', { name: '继续发送' }).click()
+    await expect(shelfLog).toContainText('开始回答 刷新后第一条')
+    lostReceipts.add('刷新后第一条')
+    live.get('shelf')!.finish('completed')
+    await expect.poll(() => current.shelf.completedRequest).toBe(sends.at(-1)?.requestId)
+    await page.reload()
+    await expect(shelfLog).toContainText('答完 刷新后第一条')
+    await expect(shelfQueue.getByRole('listitem')).toHaveText(['刷新后第二条'])
+    await expect(shelfQueue).toContainText('队列已暂停')
+    await shelfQueue.getByRole('button', { name: '继续发送' }).click()
+    await expect(shelfLog).toContainText('开始回答 刷新后第二条')
+    live.get('shelf')!.finish('completed')
+    await expect(shelfQueue).toHaveCount(0)
+    assert.deepEqual(sends.slice(beforeReload).map(item => item.text), ['刷新时书架正在回答', '刷新后第一条', '刷新后第二条'])
+
+    await page.goto(base + '/#read/' + sample.group.id)
+    await page.getByRole('button', { name: '打开精读 Agent' }).click()
+    await editor.fill('刷新时精读正在回答')
+    await editor.press('Enter')
+    await expect(side).toContainText('开始回答 刷新时精读正在回答')
+    const paragraph = page.locator('[data-reading-block="opening"] [data-reading-text]')
+    const quoted = await selectText(paragraph, 0, 5)
+    await page.getByRole('button', { name: '发送到对话' }).click()
+    await editor.fill('刷新后继续讲选段')
+    await editor.press('Enter')
+    await expect(queue.getByRole('listitem')).toHaveText(['刷新后继续讲选段'])
+    await page.reload()
+    await page.getByRole('button', { name: '打开精读 Agent' }).click()
+    await expect(queue).toContainText('队列已暂停')
+    await expect(queue.getByRole('listitem')).toHaveText(['刷新后继续讲选段'])
+    await expect.poll(() => live.has('reading')).toBe(false)
+    assert.equal(sends.at(-1)?.text, '刷新时精读正在回答')
+    await queue.getByRole('button', { name: '编辑排队消息 刷新后继续讲选段' }).click()
+    await queue.getByRole('textbox', { name: '编辑待发消息' }).fill('刷新后用例子讲选段')
+    await expect(queue.getByRole('button', { name: '继续发送' })).toBeDisabled()
+    await queue.getByRole('button', { name: '保存修改' }).click()
+    lockedSessions.add('reading')
+    await page.reload()
+    await page.getByRole('button', { name: '打开精读 Agent' }).click()
+    await expect(side).toContainText('知墨正在处理此会话，请稍后重试。')
+    lockedSessions.delete('reading')
+    await side.getByRole('button', { name: '打开待发会话' }).click()
+    await expect(queue.getByRole('listitem')).toHaveText(['刷新后用例子讲选段'])
+    lockedSessions.add('reading')
+    await queue.getByRole('button', { name: '继续发送' }).click()
+    await expect(side).toContainText('知墨正在处理此会话，请稍后重试。')
+    await expect(queue.getByRole('listitem')).toHaveText(['刷新后用例子讲选段'])
+    assert.equal(sends.at(-1)?.text, '刷新时精读正在回答')
+    lockedSessions.delete('reading')
+    await queue.getByRole('button', { name: '继续发送' }).click()
+    await expect(side).toContainText('开始回答 刷新后用例子讲选段')
+    assert.equal(sends.at(-1)?.session, 'reading')
+    assert.deepEqual(sends.at(-1)?.reading?.passage, {
+      chapterId: 'borrow', blockId: 'opening', from: 0, to: 5, text: quoted,
+    } satisfies Passage)
+    live.get('reading')!.finish('completed')
+    await expect(side).toContainText('答完 刷新后用例子讲选段')
+    await expect(queue).toHaveCount(0)
+    await page.reload()
+    await page.getByRole('button', { name: '打开精读 Agent' }).click()
+    await expect(queue).toHaveCount(0)
+    assert.equal(new Set(sends.map(item => item.requestId)).size, sends.length)
     assert.deepEqual(run.errors, [])
   } finally { await run.close() }
 })
@@ -676,10 +1178,12 @@ test('设置中的 OCR、Agent 偏好和侧栏与工作台共享的单次上下�
     assert.deepEqual(run.requests[1].context, { lookup: true, includeHistory: true, includePreferences: true })
     await expect(button('停止回复')).toBeHidden()
     await button('设置').click()
-    await button('添加模型').click()
+    await expect(settings.locator('.api-service[data-active=true]')).toContainText('fixture-local')
+    await button('添加服务').click()
     await page.getByLabel('显示名称').fill('长上下文模型')
     await page.getByLabel('接口地址', { exact: true }).fill('http://127.0.0.8:8082/v1')
     await page.getByLabel('模型名称', { exact: true }).fill('fixture-long')
+    await settings.getByText('高级设置', { exact: true }).click()
     const window = page.getByRole('combobox', { name: '上下文窗口', exact: true })
     await expect(window).toHaveValue('200000')
     await expect(window.locator('option')).toHaveText(['200K tokens', '400K tokens', '600K tokens', '800K tokens', '1M tokens', '自定义'])
@@ -687,32 +1191,59 @@ test('设置中的 OCR、Agent 偏好和侧栏与工作台共享的单次上下�
     await page.getByLabel('自定义上下文窗口（tokens）').fill('64000')
     await window.selectOption('400000')
     await page.getByLabel('最大输出（tokens）').fill('4096')
-    await settings.getByText('思考等级与图片', { exact: true }).click()
     await page.getByLabel('高', { exact: true }).fill('high')
+    await page.getByLabel('默认思考等级').selectOption('high')
+    await button('添加模型').click()
+    await page.getByLabel('模型名称', { exact: true }).fill('fixture-other')
+    await expect(settings.getByRole('group', { name: '已添加的模型' }).getByRole('button')).toHaveCount(2)
     await button('保存设置').click()
     await expect(settings).toBeHidden()
-    const switchModel = button('切换模型与思考等级')
+    const switchModel = page.locator('.composer-model-button')
     await expect(switchModel).toContainText('fixture-local')
     await switchModel.click()
-    const picker = page.getByRole('dialog', { name: '会话模型' })
-    await expect(picker.getByRole('group', { name: '模型列表' }).getByRole('button')).toHaveCount(2)
+    await page.getByRole('button', { name: 'API 设置' }).click()
+    await expect(settings.locator('.api-service')).toHaveCount(2)
+    await expect(settings.locator('.api-service').filter({ hasText: '长上下文模型' })).toContainText('2 个模型 · 默认 fixture-long')
     await shot(page, '09-模型列表')
-    await picker.getByRole('button', { name: /长上下文模型/ }).click()
-    await picker.getByLabel('思考等级').selectOption('high')
-    await expect(picker).toContainText('400,000 tokens')
-    await button('应用到当前会话').click()
-    await expect(switchModel).toContainText('长上下文模型')
-    await expect(switchModel.locator('.current-effort')).toHaveText('高')
+    await settings.locator('.api-service').filter({ hasText: '长上下文模型' }).getByRole('button', { name: '启用' }).click()
+    await expect(settings).toBeHidden()
+    await expect(switchModel).toContainText('fixture-local')
+    await switchModel.click()
+    await page.getByRole('button', { name: '长上下文模型', exact: true }).click()
+    const chooser = page.getByRole('dialog', { name: '选择模型' })
+    await expect(chooser.getByRole('option')).toHaveCount(2)
+    const long = chooser.getByRole('option', { name: /fixture-long/ })
+    const other = chooser.getByRole('option', { name: /fixture-other/ })
+    let rejectSwitch = true
+    await page.route('**/threads/*/model', async route => {
+      if (rejectSwitch) {
+        rejectSwitch = false
+        return route.fulfill({ status: 409, json: { error: '暂时无法切换到这个模型。' } })
+      }
+      return route.fallback()
+    })
+    await long.click()
+    await expect(chooser.getByRole('alert')).toContainText('暂时无法切换到这个模型')
+    await expect(long).toHaveAttribute('aria-selected', 'false')
+    await long.click()
+    await expect(long).toHaveAttribute('aria-selected', 'true')
+    await other.click()
+    await expect(other).toHaveAttribute('aria-selected', 'true')
+    await long.click()
+    await expect(long).toHaveAttribute('aria-selected', 'true')
+    await page.keyboard.press('Escape')
+    await expect(switchModel).toContainText('fixture-long')
+    await expect(switchModel).toContainText('高')
     await expect(button('本次上下文')).toHaveAttribute('title', /上下文占用 2%/)
     assert.equal(run.requests.length, 2)
     await button('返回精读').click()
-    await expect(switchModel).toContainText('长上下文模型')
+    await expect(switchModel).toContainText('fixture-long')
     await button('新会话').click()
-    await expect(switchModel).toContainText('fixture-local')
+    await expect(switchModel).toContainText('fixture-long')
     await expect(button('本次上下文')).toHaveAttribute('title', /上下文占用 0%/)
     await button('历史会话').click()
     await page.getByRole('button', { name: /问题一/ }).click()
-    await expect(switchModel).toContainText('长上下文模型')
+    await expect(switchModel).toContainText('fixture-long')
     await expect(button('本次上下文')).toHaveAttribute('title', /上下文占用 2%/)
     await page.getByRole('textbox', { name: '给 Agent 的消息' }).fill('继续')
     await button('发送消息').click()

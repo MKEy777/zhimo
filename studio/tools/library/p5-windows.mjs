@@ -2,11 +2,13 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { buildLauncher } from '../release/launcher.mjs'
 
 assert.equal(process.platform, 'win32')
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -20,12 +22,18 @@ const { port } = probe.address()
 await new Promise(resolve => probe.close(resolve))
 const origin = 'http://127.0.0.1:' + port
 const env = { ...process.env, ZHIMO_PORT: String(port), ZHIMO_DATA_DIR: undefined }
-async function launch(...args) {
-  const shell = spawn('powershell.exe',
-  ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(cwd, 'launch.ps1'), '-NoBrowser', ...args],
-  { cwd, env, windowsHide: true, timeout: 80000, stdio: 'ignore' })
+const launcher = join(cwd, 'build', 'launcher', '知墨.exe')
+async function launchExit(...args) {
+  const shell = args.length
+    ? spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', join(cwd, 'launch.ps1'), '-NoBrowser', ...args],
+      { cwd, env, windowsHide: true, timeout: 80000, stdio: 'ignore' })
+    : spawn(launcher, ['--no-browser'], { cwd, env, windowsHide: false, timeout: 80000, stdio: 'ignore' })
   const [code] = await once(shell, 'exit')
-  assert.equal(code, 0, 'Windows launcher ' + args.join(' '))
+  return code
+}
+async function launch(...args) {
+  assert.equal(await launchExit(...args), 0, 'Windows launcher ' + args.join(' '))
 }
 async function api(path, body, download = false) {
   const binary = Buffer.isBuffer(body)
@@ -42,9 +50,41 @@ try {
   for (const name of ['package.json', 'launch.ps1', 'dist', 'build', 'skills']) {
     await cp(join(root, name), join(cwd, name), { recursive: true })
   }
+  await buildLauncher(launcher, { source: true })
+  const manifest = join(cwd, 'package.json')
+  const current = await readFile(manifest, 'utf8')
+  await writeFile(manifest, JSON.stringify({ ...JSON.parse(current), version: '1.0.0-fixture' }))
   await launch()
   started = true
-  assert.equal((await api('health')).offlineReading, true)
+  const first = await api('health')
+  await launch()
+  assert.equal((await api('health')).bootId, first.bootId, 'An unchanged build should reuse its server')
+  await writeFile(manifest, current)
+  await launch()
+  const upgraded = await api('health')
+  assert.notEqual(upgraded.bootId, first.bootId)
+  assert.equal(upgraded.appVersion, JSON.parse(current).version)
+  assert.equal(upgraded.shelfCodex, true)
+  assert.deepEqual(await api('agent/codex/selection'), {})
+
+  const now = new Date()
+  await utimes(join(cwd, 'build/server/main.js'), now, now)
+  const db = new DatabaseSync(join(cwd, '.local', 'studio.sqlite3'))
+  try {
+    db.prepare('INSERT INTO commission VALUES (?, 1, ?)').run('busy', JSON.stringify({ status: 'running' }))
+    assert.equal((await api('health')).busy, true)
+    assert.equal(await launchExit(), 1, 'An update must wait for active work')
+    // A task can also start between the health check and the shutdown request.
+    await assert.rejects(api('quit', { onlyIfIdle: true }), /quit 409/)
+    assert.equal((await api('health')).bootId, upgraded.bootId)
+  } finally {
+    db.prepare('DELETE FROM commission WHERE id=?').run('busy')
+    db.close()
+  }
+  await launch()
+  const rebuilt = await api('health')
+  assert.notEqual(rebuilt.bootId, upgraded.bootId, 'A rebuild can keep the same version number')
+  assert.equal(rebuilt.offlineReading, true)
   const notes = 'groups/learning/annotations'
   await api(notes, { kind: 'note', body: 'before' })
   let job = await api('backups', {})

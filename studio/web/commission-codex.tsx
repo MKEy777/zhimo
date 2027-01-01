@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react'
-import type { AgentModel, AgentSelection, AgentSettings } from '../shared/agent-provider'
-import { api, messageOf } from './api'
+import { ChevronDown } from 'lucide-react'
+import type { AgentModel, AgentSelection } from '../shared/agent-provider'
+import { messageOf } from './api'
+import { refreshCodexCatalog } from './codex-catalog'
 import { Trouble } from './ui'
 
 export function CommissionCodex({ value, disabled, choose, connect = false }: {
   value?: AgentSelection; disabled: boolean; choose(value?: AgentSelection): void; connect?: boolean
 }) {
   const [models, setModels] = useState<AgentModel[]>([])
+  const [expanded, setExpanded] = useState(!value)
   const [detect, setDetect] = useState(connect)
   const [error, setError] = useState('')
   const selected = models.find(model => model.id === value?.model)
@@ -14,7 +17,7 @@ export function CommissionCodex({ value, disabled, choose, connect = false }: {
     if (!detect || disabled) return
     const controller = new AbortController()
     const { signal } = controller
-    void api<AgentSettings>('/api/agent/codex', { signal }).then(info => {
+    void refreshCodexCatalog().then(info => {
       if (signal.aborted) return
       if (info.state === 'missing') throw Error('未找到本机 Codex。请安装后重试。')
       if (info.state !== 'ready') throw Error('请先在本机 Codex 登录 ChatGPT。')
@@ -34,6 +37,12 @@ export function CommissionCodex({ value, disabled, choose, connect = false }: {
       .finally(() => { if (!signal.aborted) setDetect(false) })
     return () => controller.abort()
   }, [detect, disabled])
+  if (value && !expanded) return <div className="commission-actions">
+    <button type="button" className="outline" disabled={disabled} aria-expanded={false}
+      onClick={() => { setExpanded(true); setDetect(true) }}>
+      Codex · {value.model}<ChevronDown size={14} />
+    </button>
+  </div>
   return <>
     <div className="commission-actions">
       {value && <strong>本机 Codex{!selected && ' · ' + value.model + (value.effort ? ' · ' + value.effort : '')}</strong>}

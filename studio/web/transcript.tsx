@@ -41,11 +41,12 @@ export default function Transcript({
     messages: state.turns,
     isRunning: state.sending,
     convertMessage: toMessage,
-    onNew: message =>
-      state.send(
+    onNew: async message => {
+      await state.send(
         chapterId,
         message.content.flatMap(part => (part.type === 'text' ? [part.text] : [])).join('\n'),
-      ),
+      )
+    },
     onCancel: async () => state.cancel(),
   })
   return (

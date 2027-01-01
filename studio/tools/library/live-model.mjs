@@ -23,6 +23,15 @@ export function liveModel() {
     db.exec('BEGIN')
     const selected = selectedProfile(db)
     if (!selected) throw Error('请先在知墨中配置默认主模型。')
+    if (selected.options) {
+      const { extraModels, defaultIndex, ...primary } = JSON.parse(selected.options)
+      const choice = extraModels?.[defaultIndex - 1]
+      if (choice) {
+        const { id, model, ...options } = choice
+        selected.model = model
+        selected.options = JSON.stringify({ ...options, name: model })
+      }
+    }
     const keyId = selected.id && selected.id !== 'primary'
       ? 'profile:' + selected.id + ':' + selected.endpoint : selected.endpoint
     const encrypted = db.prepare('SELECT ciphertext FROM agent_credential WHERE endpoint=?').get(keyId)

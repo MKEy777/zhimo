@@ -912,14 +912,6 @@
   padding-bottom: 5px;
 }
 
-.wb-composer-shortcuts {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
-  margin-top: 3px;
-}
-
 /* Turn Destination & Artifacts Inline */
 .wb-turn-artifacts {
   display: grid;

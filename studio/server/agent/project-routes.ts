@@ -3,12 +3,12 @@ import { localThread, openProject, placeProject, projectDirectory, projectName, 
 import type { DatabaseSync } from 'node:sqlite'
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { z } from 'zod'
-import type { ProjectEvent, ProjectView } from '../../shared/agent-provider.js'
+import type { ComputerApproval, ProjectEvent, ProjectView } from '../../shared/agent-provider.js'
 import { codexSelection, type AgentProvider, type AgentSession } from './provider.js'
-import { AgentProblem, MissingDesktopThread } from './problem.js'
+import { AgentProblem, CodexAccountChanged, MissingDesktopThread } from './problem.js'
 import { projectStore, type Workspace } from './project-store.js'
 import { catchUp } from './catch-up.js'
-import { prepareProjectFiles } from './project-files.js'
+import { computerInstructions, prepareProjectFiles } from './project-files.js'
 import { readMemory, saveMemory } from './project-memory.js'
 import { openGateway } from './mcp/gateway.js'
 import { projectCommission, projectTools, type ProjectLibrary } from './mcp/tools.js'
@@ -46,13 +46,18 @@ const sendBody = z.object({
   revision: z.number().int().nonnegative(),
   text: z.string().trim().min(1).max(20000),
   selection: codexSelection,
+  mode: z.enum(['readonly', 'ask', 'review', 'full']).optional(),
+  fast: z.boolean().optional(),
   reading: readingInput.optional(),
 }).strict()
 const draftBody = z.object({ text: z.string().max(20000) }).strict()
-const turnId = z.string().trim().min(1).max(200)
+const compactBody = z.object({ revision: z.number().int().nonnegative(), selection: codexSelection }).strict()
+const turnControl = { turnId: z.string().trim().min(1).max(200), controlKey: id.optional() }
 const controlBody = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('interrupt'), turnId }).strict(),
-  z.object({ action: z.literal('steer'), turnId, text: z.string().trim().min(1).max(4000) }).strict(),
+  z.object({ action: z.literal('approval'), ...turnControl, id, allow: z.boolean() }).strict(),
+  z.object({ action: z.literal('interrupt'), ...turnControl }).strict(),
+  z.object({ action: z.literal('steer'), ...turnControl, text: z.string().trim().min(1).max(4000) }).strict(),
+  z.object({ action: z.literal('model'), ...turnControl, selection: codexSelection, fast: z.boolean() }).strict(),
 ])
 
 export interface ProjectOptions {
@@ -73,7 +78,10 @@ export function registerCodexProject(app: FastifyInstance, db: DatabaseSync, pro
   const { environmentKey, bindProject, readHistory } = provider
   if (!environmentKey || !bindProject || !readHistory) return
   const store = projectStore(db, provider.id + '/' + environmentKey)
-  const liveTurns = new Map<string, { session: AgentSession; turnId: string }>()
+  const liveTurns = new Map<string, {
+    workspace: string; controlKey?: string; signal: AbortSignal
+    session: AgentSession; turnId: string; approvals: Map<string, (allow: boolean) => void>; guidance: string[]
+  }>()
   const shutdown = new AbortController()
   app.addHook('preClose', async () => shutdown.abort())
 
@@ -86,7 +94,7 @@ export function registerCodexProject(app: FastifyInstance, db: DatabaseSync, pro
   async function owner(signal: AbortSignal) {
     const { state, accountKey } = await provider.discover(signal)
     signal.throwIfAborted()
-    if (state !== 'ready' || !accountKey) throw new AgentProblem(409, '请在本机 Codex 登录 ChatGPT 后打开知墨项目。')
+    if (state !== 'ready' || !accountKey) throw new CodexAccountChanged('请在本机 Codex 登录 ChatGPT 后打开知墨项目。')
     store.reconcileRestore(accountKey)
     return accountKey
   }
@@ -160,7 +168,7 @@ export function registerCodexProject(app: FastifyInstance, db: DatabaseSync, pro
   function fail(reply: FastifyReply, error: unknown) {
     if (reply.raw.destroyed) return reply.hijack()
     const issue = problem(error)
-    return reply.code(issue.status).send({ error: issue.message })
+    return reply.code(issue.status).send({ error: issue.message, code: issue.code })
   }
 
   app.get(projectPath + '/restored', async (_request, reply) => {
@@ -281,16 +289,77 @@ export function registerCodexProject(app: FastifyInstance, db: DatabaseSync, pro
 
   app.post<{ Params: Params }>(sessionPath + '/control', async (request, reply) => {
     const action = controlBody.safeParse(request.body).data
-    if (!action) return fail(reply, new AgentProblem(422, '请检查补充或停止。'))
+    if (!action) return fail(reply, new AgentProblem(422, '请检查本轮操作请求。'))
+    const { workspace, session } = request.params
     try {
-      const workspace = store.current(request.params.workspace, await owner(operation(reply)))
-      store.session(workspace.id, request.params.session)
-      const live = liveTurns.get(request.params.session)
-      if (!live || live.turnId !== action.turnId) throw new AgentProblem(409, '这一回合尚未开始或已经结束。')
+      const closed = () => new AgentProblem(409, '这一回合尚未开始或已经结束。')
+      if (action.controlKey) {
+        // The initiating stream can control its own turn while that process still proves its login.
+        const active = liveTurns.get(session)
+        if (active?.workspace !== workspace || active.controlKey !== action.controlKey ||
+          active.turnId !== action.turnId || active.signal.aborted || !active.session.verifyOwner) throw closed()
+        await active.session.verifyOwner()
+        if (liveTurns.get(session) !== active || active.signal.aborted) throw closed()
+      } else {
+        store.current(workspace, await owner(operation(reply)))
+        store.session(workspace, session)
+      }
+      const live = liveTurns.get(session)
+      const running = live?.turnId === action.turnId && live.session.activeTurnId === action.turnId && !live.signal.aborted
+      if (action.action === 'model') {
+        const accepted = running && live.session.updateSettings
+          ? await live.session.updateSettings(action.turnId, action.selection, action.fast) : false
+        return { accepted }
+      }
+      if (!running) throw closed()
       if (action.action === 'interrupt') await live.session.interrupt(action.turnId)
-      else await live.session.steer(action.turnId, { clientMessageId: randomUUID(), text: action.text })
+      else if (action.action === 'approval') {
+        const decide = live.approvals.get(action.id)
+        if (!decide) throw new AgentProblem(409, '该审批已处理或已失效。')
+        decide(action.allow)
+      } else {
+        await live.session.steer(action.turnId, { clientMessageId: randomUUID(), text: action.text })
+        live.guidance.push(action.text)
+      }
       return { accepted: true }
     } catch (error) { return fail(reply, error) }
+  })
+
+  app.post<{ Params: Params }>(sessionPath + '/compact', async (request, reply) => {
+    const data = compactBody.safeParse(request.body).data
+    if (!data) return fail(reply, new AgentProblem(422, '请检查压缩请求。'))
+    const signal = operation(reply)
+    const { workspace: workspaceId, session } = request.params
+    let connection: AgentSession | undefined
+    let release: (() => void) | undefined
+    try {
+      const workspace = store.current(workspaceId, await owner(signal))
+      const initial = store.session(workspace.id, session)
+      release = store.lock(session)
+      if (data.revision !== initial.revision || store.pending(session)) {
+        throw new AgentProblem(409, '会话有待同步的消息，请同步后再压缩。')
+      }
+      if (!initial.thread) throw new AgentProblem(409, '此会话还没有可压缩的 Codex 历史。')
+      const placed = await place(workspace)
+      const project = await binding(placed.workspace)
+      if (placed.rebound || await missingThread(project.directory, session, initial.thread)) throw new MissingDesktopThread()
+      const files = await prepareProjectFiles(project.directory)
+      connection = await provider.open({ project, selection: data.selection, threadId: initial.thread,
+        instructions: files.instructions, signal })
+      if (!connection.compact || !connection.history || connection.threadId !== initial.thread) {
+        throw new AgentProblem(409, '当前 Codex 会话不支持原生压缩。')
+      }
+      const changes = await catchUp(connection.history, initial.anchor ?? undefined, signal)
+      store.append(session, changes)
+      if (changes.some(turn => turn.messages.length)) throw new AgentProblem(409, '另一端有新消息，请同步后再压缩。')
+      await connection.compact(signal)
+      const anchor = changes.at(-1)?.id ?? initial.anchor ?? undefined
+      store.append(session, await catchUp(connection.history, anchor, signal))
+      return { compacted: true, revision: store.session(workspaceId, session).revision }
+    } catch (error) { return fail(reply, error) }
+    finally {
+      try { await connection?.close() } finally { release?.() }
+    }
   })
 
   app.post<{ Params: Params }>(sessionPath + '/send', async (request, reply) => {
@@ -303,6 +372,23 @@ export function registerCodexProject(app: FastifyInstance, db: DatabaseSync, pro
     let bridge: Awaited<ReturnType<typeof openGateway>> | undefined
     let activeKey: string | undefined
     let release: (() => void) | undefined
+    let completion: { view: ProjectView; status: 'completed' | 'interrupted' } | undefined
+    const approvals = new Map<string, (allow: boolean) => void>()
+    const guidance: string[] = []
+    function approve(approval: ComputerApproval) {
+      return new Promise<boolean>(resolve => {
+        if (signal.aborted || !streaming || connection?.activeTurnId !== approval.turnId) return resolve(false)
+        const cancel = () => decide(false)
+        function decide(allow: boolean) {
+          approvals.delete(approval.id)
+          signal.removeEventListener('abort', cancel)
+          resolve(allow && !signal.aborted && connection?.activeTurnId === approval.turnId)
+        }
+        approvals.set(approval.id, decide)
+        signal.addEventListener('abort', cancel, { once: true })
+        emit({ type: 'approval', approval })
+      })
+    }
     const queued: ProjectEvent[] = []
     let streaming = false
     function write(event: ProjectEvent) {
@@ -329,6 +415,7 @@ export function registerCodexProject(app: FastifyInstance, db: DatabaseSync, pro
       const placed = await place(workspace)
       workspace = placed.workspace
       const initial = store.session(workspaceId, session)
+      let anchor = initial.anchor ?? undefined
       activeKey = JSON.stringify([initial.scope, session])
       options.activeThreads?.add(activeKey)
       const previous = store.delivery(session, requestId)
@@ -355,7 +442,8 @@ export function registerCodexProject(app: FastifyInstance, db: DatabaseSync, pro
         }
         const project = await binding(workspace)
         const files = await prepareProjectFiles(project.directory)
-        const instructions = [files.instructions]
+        const interactive = data.mode && data.mode !== 'readonly'
+        const instructions = [interactive ? computerInstructions() : files.instructions]
         const library = options.library
         let turn: ReadingTurnPlan | undefined
         if (data.reading) {
@@ -440,6 +528,8 @@ export function registerCodexProject(app: FastifyInstance, db: DatabaseSync, pro
         }
         const opened = {
           project, selection, signal, title: initial.title,
+          ...(data.mode && { mode: data.mode }), ...(data.fast && { fast: true }),
+          ...(data.mode === 'ask' && { approve }),
           instructions: instructions.join('\n'), gateway: bridge?.gateway,
         }
         connection = temporary
@@ -456,28 +546,34 @@ export function registerCodexProject(app: FastifyInstance, db: DatabaseSync, pro
         } else if (!history || (initial.thread && connection.threadId !== initial.thread)) {
           throw new AgentProblem(409, 'Codex 会话回执与知墨项目不符，草稿已保存。')
         } else if (initial.thread) {
-          const turns = await catchUp(history, initial.anchor ?? undefined, signal)
+          const turns = await catchUp(history, anchor, signal)
           signal.throwIfAborted()
           await rememberThread(project.directory, initial.thread)
           store.append(session, turns)
-          if (turns.length) throw new AgentProblem(409, '另一端有新消息，草稿已保存。请先同步查看。')
+          if (turns.some(turn => turn.messages.length)) throw new AgentProblem(409, '另一端有新消息，草稿已保存。请先同步查看。')
+          anchor = turns.at(-1)?.id ?? anchor
         } else {
           await rememberThread(project.directory, connection.threadId)
           store.bindThread(session, connection.threadId)
         }
+        await connection.verifyOwner?.()
         openStream()
         store.start(session, requestId, text)
+        const controlKey = connection.verifyOwner ? randomUUID() : undefined
         const finals = new Map<number, string>()
         const deltas = new Map<number, string>()
         await connection.send({ clientMessageId: requestId, text }, event => {
           const current = connection
           if (event.type === 'start' && current?.activeTurnId) {
             store.receipt(session, requestId, current.activeTurnId)
-            liveTurns.set(session, { session: current, turnId: current.activeTurnId })
-            emit({ type: 'turn', turnId: current.activeTurnId })
+            liveTurns.set(session, { workspace: workspaceId, controlKey, signal,
+              session: current, turnId: current.activeTurnId, approvals, guidance })
+            emit({ type: 'turn', turnId: current.activeTurnId, controlKey })
           }
-          if (event.type === 'message' && event.phase === 'answer') finals.set(event.item, event.text)
-          else if (event.type === 'delta') deltas.set(event.item, (deltas.get(event.item) ?? '') + event.text)
+          if (event.type === 'message') {
+            if (event.phase === 'answer') finals.set(event.item, event.text)
+            else deltas.delete(event.item)
+          } else if (event.type === 'delta') deltas.set(event.item, (deltas.get(event.item) ?? '') + event.text)
           if (event.type === 'done') {
             status = event.status
             void bridge?.close().catch(() => {})
@@ -490,9 +586,9 @@ export function registerCodexProject(app: FastifyInstance, db: DatabaseSync, pro
         if (status === 'interrupted') store.interrupted(session, requestId)
         else if (temporary) {
           if (status !== 'completed') throw new AgentProblem(409, '本轮结果尚未核对，草稿已保留。请先同步会话。')
-          store.recordLocal(session, requestId, text, answer)
+          store.recordLocal(session, requestId, text, answer, guidance)
         } else {
-          const turns = await catchUp(history!, initial.anchor ?? undefined, signal)
+          const turns = await catchUp(history!, anchor, signal)
           store.append(session, turns)
           if (status !== 'completed' || store.pending(session)) {
             throw new AgentProblem(409, '本轮结果尚未核对，草稿已保留。请先同步会话。')
@@ -503,16 +599,21 @@ export function registerCodexProject(app: FastifyInstance, db: DatabaseSync, pro
         }
       }
       if (!status) throw new AgentProblem(409, '本轮结果尚未核对，草稿已保留。请先同步会话。')
-      emit({ type: 'synced', view: view(workspace, session) })
-      emit({ type: 'done', status })
+      completion = { view: view(workspace, session), status }
     } catch (error) {
       if (!reply.raw.headersSent) return fail(reply, error)
-      emit({ type: 'error', error: problem(error).message })
+      const issue = problem(error)
+      emit({ type: 'error', error: issue.message, code: issue.code })
     } finally {
-      liveTurns.delete(session)
+      for (const decide of approvals.values()) decide(false)
+      if (release) liveTurns.delete(session)
       try { await Promise.allSettled([bridge?.close(), connection?.close()]) } finally {
         if (activeKey) options.activeThreads?.delete(activeKey)
         release?.()
+        if (completion) {
+          emit({ type: 'synced', view: completion.view, requestId })
+          emit({ type: 'done', status: completion.status })
+        }
         if (reply.raw.headersSent && !reply.raw.destroyed) reply.raw.end()
       }
     }

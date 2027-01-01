@@ -1,8 +1,27 @@
-import type { AgentEvent, AgentRequest, ModelInfo } from '../shared/types'
+import type { AgentEvent, AgentRequest, ModelCatalog, ModelInfo } from '../shared/types'
+import { codexAccountChanged } from '../shared/agent-provider'
 import { bindLibrary, identifyLibrary } from './library'
 
 export const groupApi = (id: string) => `/api/groups/${encodeURIComponent(id)}`
 export const messageOf = (error: unknown) => error instanceof Error ? error.message : '操作失败，请重试。'
+
+class ApiError extends Error {
+  constructor(message?: string, readonly code?: string) { super(message) }
+}
+
+export const isCodexAccountChanged = (error: unknown) => error instanceof ApiError && error.code === codexAccountChanged
+export function activeApiProfile(catalog?: ModelCatalog) {
+  return catalog?.profiles.find(item => item.id === catalog.defaultId)
+}
+
+export function apiServices(catalog?: ModelCatalog) {
+  return catalog?.profiles.filter(item => !item.serviceId || item.serviceId === item.id) ?? []
+}
+
+export function serviceModels(catalog: ModelCatalog | undefined, serviceId: string) {
+  return catalog?.profiles.filter(item => (item.serviceId ?? item.id) === serviceId) ?? []
+}
+
 export function configured(model?: ModelInfo) {
   if (!model?.baseUrl || !model.model) return false
   if (model.hasKey) return true
@@ -20,8 +39,12 @@ export async function request(path: string, options: RequestInit = {}) {
   const response = await fetch(path, { ...options, headers, credentials: 'same-origin' })
   identifyLibrary(response)
   if (!response.ok) {
-    const body = await response.json().catch(() => null) as { error?: string } | null
-    throw new Error(body?.error || `知墨服务暂时无法完成此操作（${response.status}）。`)
+    const body = await response.json().catch(() => null) as { error?: string; code?: string } | null
+    if (response.status === 404 && (path === '/api/agent/codex' || path === '/api/agent/codex/selection') &&
+        (!body?.error || body.error === 'Not Found')) {
+      throw new Error('当前知墨后台缺少本机 Codex 接口。请退出知墨，重新启动新版知墨后刷新书架。')
+    }
+    throw new ApiError(body?.error || `知墨服务暂时无法完成此操作（${response.status}）。`, body?.code)
   }
   return response
 }
@@ -35,11 +58,17 @@ export function change<T>(path: string, method: 'POST' | 'PUT' | 'PATCH', data: 
   return api<T>(path, { ...options, method, body: JSON.stringify(data) })
 }
 
+export type CodexTurnControl = { path: string; id: string; controlKey?: string }
+
+export function controlCodexTurn<T>(turn: CodexTurnControl, action: object, options?: RequestInit) {
+  return change<T>(turn.path, 'POST', { ...action, turnId: turn.id, controlKey: turn.controlKey }, options)
+}
+
 export async function streamAgent(id: string, input: AgentRequest, signal: AbortSignal, receive: (event: AgentEvent) => void) {
   return streamEvents(`${groupApi(id)}/agent`, input, signal, receive)
 }
 
-export async function streamEvents<T extends { type: string; error?: string }>(
+export async function streamEvents<T extends { type: string; error?: string; code?: string }>(
   path: string, input: unknown, signal: AbortSignal, receive: (event: T) => void,
 ) {
   const response = await request(path, {
@@ -54,7 +83,7 @@ export async function streamEvents<T extends { type: string; error?: string }>(
     const data = frame.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n')
     if (!data) return
     const event = JSON.parse(data) as T
-    if (event.type === 'error') throw new Error(event.error)
+    if (event.type === 'error') throw new ApiError(event.error, event.code)
     receive(event)
     if (event.type === 'done') finished = true
   }

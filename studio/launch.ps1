@@ -6,24 +6,42 @@ $port = if ($env:ZHIMO_PORT) { [int]$env:ZHIMO_PORT } else { 18769 }
 $base = "http://127.0.0.1:$port"
 $defaultDir = Join-Path $PSScriptRoot '.local'
 $statePath = Join-Path $defaultDir '.zhimo-library-state.json'
+$launchDir = if ($env:ZHIMO_DATA_DIR) { $env:ZHIMO_DATA_DIR } else { $defaultDir }
+$instancePath = Join-Path $launchDir ".zhimo-server-$port.id"
 
-function Test-StudioReady([string]$ExpectedInstanceId) {
+function Get-StudioHealth {
     try {
         $health = Invoke-RestMethod -Uri "$base/api/health" -TimeoutSec 2
-        return $health.app -eq 'zhimo-studio' -and
-            (-not $ExpectedInstanceId -or ($health.instanceId -eq $ExpectedInstanceId -and $health.bootId))
-    } catch { return $false }
+        if ($health.app -eq 'zhimo-studio') { return $health }
+    } catch { return $null }
 }
 
-function Stop-StudioServer {
-    if (Test-StudioReady) {
-        $null = Invoke-RestMethod -Method Post -Uri "$base/api/quit" -Headers @{ 'X-Zhimo' = 'studio' } -ContentType 'application/json' -Body '{}' -TimeoutSec 5
-        $limit = (Get-Date).AddSeconds(10)
-        while (Test-StudioReady) {
-            if ((Get-Date) -gt $limit) { throw 'Shutdown timed out.' }
-            Start-Sleep -Milliseconds 200
-        }
+function Test-StudioVersion($Health) {
+    return $Health -and $Health.appVersion -eq $version -and $Health.shelfCodex -eq $true
+}
+
+function Test-StudioOwner($Health) {
+    return $Health.instanceId -and (Get-Content -LiteralPath $instancePath -Raw -ErrorAction SilentlyContinue) -eq $Health.instanceId
+}
+
+function Stop-StudioServer([string]$UpdateInstanceId) {
+    $health = Get-StudioHealth
+    if (-not $health) { return }
+    $headers = @{ 'X-Zhimo' = 'studio' }
+    $body = '{}'
+    if ($UpdateInstanceId) {
+        if ($health.instanceId -ne $UpdateInstanceId) { throw '知墨后台已切换，请重新启动。' }
+        if ($health.busy -ne $false) { throw '知墨后台仍有任务在运行。请等待任务完成或暂停后再启动新版。' }
+        $headers['X-Zhimo-Instance'] = $UpdateInstanceId
+        $body = '{"onlyIfIdle":true}'
     }
+    $null = Invoke-RestMethod -Method Post -Uri "$base/api/quit" -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 5
+    $limit = (Get-Date).AddSeconds(10)
+    while (Get-StudioHealth) {
+        if ((Get-Date) -gt $limit) { throw 'Shutdown timed out.' }
+        Start-Sleep -Milliseconds 200
+    }
+    if (Test-StudioOwner $health) { Remove-Item -LiteralPath $instancePath -ErrorAction SilentlyContinue }
 }
 
 function Read-SwitchState {
@@ -101,26 +119,78 @@ function Invoke-NativeRollback([string]$Reason) {
     }
 }
 
+function Start-StudioBackgroundProcess([string]$NodeExe, [string]$DataDir, [string]$InstanceId) {
+    $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = $NodeExe
+    $startInfo.Arguments = '--input-type=module -'
+    $startInfo.WorkingDirectory = $PSScriptRoot
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardInput = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $startInfo.EnvironmentVariables['ZHIMO_LAUNCH_LOG_DIR'] = $DataDir
+    $startInfo.EnvironmentVariables['ZHIMO_INSTANCE_ID'] = $InstanceId
+
+    # Pass the log file handles to the server so it can outlive the launcher.
+    $starter = [System.Diagnostics.Process]::Start($startInfo)
+    try {
+        $output = $starter.StandardOutput.ReadToEndAsync()
+        $errors = $starter.StandardError.ReadToEndAsync()
+        $starter.StandardInput.Write(@'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { closeSync, openSync } from 'node:fs'
+import { join } from 'node:path'
+
+const directory = process.env.ZHIMO_LAUNCH_LOG_DIR
+delete process.env.ZHIMO_LAUNCH_LOG_DIR
+const logs = []
+try {
+  for (const file of ['server.log', 'server.err.log']) logs.push(openSync(join(directory, file), 'w'))
+  const server = spawn(process.execPath, ['build/server/main.js'], {
+    detached: true, windowsHide: true, stdio: ['ignore', ...logs],
+  })
+  await once(server, 'spawn')
+  process.stdout.write(String(server.pid))
+  server.unref()
+} finally {
+  for (const log of logs) closeSync(log)
+}
+'@)
+        $starter.StandardInput.Close()
+        $starter.WaitForExit()
+        $childId = 0
+        if ($starter.ExitCode -ne 0 -or ![int]::TryParse($output.GetAwaiter().GetResult(), [ref]$childId) -or $childId -le 0) {
+            $detail = $errors.GetAwaiter().GetResult().Trim()
+            throw "无法启动知墨后台。$detail"
+        }
+        Get-Process -Id $childId -ErrorAction SilentlyContinue
+    } finally {
+        $starter.Dispose()
+    }
+}
+
 function Start-StudioOnce([string]$NodeExe) {
     $dataDir = Get-ActiveDataDir
     $null = New-Item -ItemType Directory -Path $dataDir -Force
-    $previousId = $env:ZHIMO_INSTANCE_ID
     $expectedId = [Guid]::NewGuid().ToString()
-    try {
-        $env:ZHIMO_INSTANCE_ID = $expectedId
-        $instance = Start-Process -FilePath $NodeExe -ArgumentList 'build/server/main.js' -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $dataDir 'server.log') -RedirectStandardError (Join-Path $dataDir 'server.err.log')
-    } finally {
-        $env:ZHIMO_INSTANCE_ID = $previousId
-    }
+    $instance = Start-StudioBackgroundProcess $NodeExe $dataDir $expectedId
     $limit = (Get-Date).AddSeconds(30)
-    while (-not (Test-StudioReady $expectedId)) {
-        if ($instance.HasExited -or (Get-Date) -gt $limit) {
-            if (-not $instance.HasExited) {
-                try { Stop-Process -Id $instance.Id -Force -ErrorAction SilentlyContinue } catch {}
+    while ($true) {
+        $ready = Get-StudioHealth
+        if ($ready.instanceId -eq $expectedId -and $ready.bootId) { break }
+        if (-not $instance -or $instance.HasExited -or (Get-Date) -gt $limit) {
+            if ($instance -and -not $instance.HasExited) {
+                try { $instance.Kill() } catch {}
             }
             return @{ Ready = $false; DataDir = $dataDir }
         }
         Start-Sleep -Milliseconds 250
+    }
+    Set-Content -LiteralPath $instancePath -Value $expectedId -Encoding ASCII -NoNewline
+    if (-not (Test-StudioVersion $ready)) {
+        throw '知墨后台与当前版本不匹配。请在 studio 目录运行 npm.cmd run build，然后重新启动知墨。'
     }
     return @{ Ready = $true; DataDir = $dataDir }
 }
@@ -137,10 +207,20 @@ if ($Rollback) {
     if ($NoBrowser) { return }
 }
 
-if (-not (Test-StudioReady)) {
+$serverFile = Get-Item -LiteralPath 'build/server/main.js' -ErrorAction SilentlyContinue
+if (-not $serverFile -or -not (Test-Path -LiteralPath 'dist/index.html' -PathType Leaf)) {
+    throw 'Run npm.cmd run build in studio before launching.'
+}
+$version = (Get-Content -LiteralPath 'package.json' -Raw -Encoding UTF8 | ConvertFrom-Json).version
+$health = Get-StudioHealth
+# A running Node process can serve a newly built page with its old in-memory routes.
+$owned = Test-StudioOwner $health
+$rebuilt = $owned -and $serverFile.LastWriteTimeUtc -gt (Get-Item -LiteralPath $instancePath -Force).LastWriteTimeUtc
+if (-not (Test-StudioVersion $health) -or $rebuilt) {
     $node = (Get-Command node.exe).Source
-    if (-not (Test-Path -LiteralPath 'dist/index.html') -or -not (Test-Path -LiteralPath 'build/server/main.js')) {
-        throw 'Run npm.cmd run build in studio before launching.'
+    if ($health) {
+        if (-not $owned) { throw "端口 $port 正在运行其他版本的知墨。请先退出原来的知墨后台，再启动新版。" }
+        Stop-StudioServer -UpdateInstanceId $health.instanceId
     }
     $beforeState = Read-SwitchState
     $wasPending = ($null -ne $beforeState -and $beforeState.status -eq 'pending')

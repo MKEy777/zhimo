@@ -13,7 +13,7 @@ export function allowedSource(name) {
     /^tools\/(?:library|release)\/.+\.(?:mjs|d\.mts|py|json|txt|md|ps1)$/.test(name) ||
     /^launcher\/.+\.(?:cs|manifest|xml)$/.test(name) ||
     /^extensions\/qmd\/.+\.(?:mjs|js|json|md|txt)$/.test(name) ||
-    /^public\/(?:ocr-test\.png|seal\.svg)$/.test(name) ||
+    /^public\/(?:ocr-test\.png|seal\.svg|model-provider-notices\.txt)$/.test(name) ||
     /^docs\/(?:licenses\/.+|release\/.+|试读卷来源|书组与恢复协议|P7-开发计划|P7-发行手册|P7-首用记录)\.(?:md|html|txt|json)$/.test(name)
 }
 

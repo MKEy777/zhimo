@@ -9,10 +9,10 @@
 ```powershell
 npm.cmd --prefix studio ci --ignore-scripts
 npm.cmd --prefix studio run build
-.\启动知墨.cmd
+npm.cmd --prefix studio run build:source-launcher
 ```
 
-以后双击 [启动知墨.cmd](启动知墨.cmd) 打开 Studio 书架。关掉浏览器后，已确认的研究会在本机继续。需要退出时，先暂停进行中的委托，再双击 [关闭知墨.cmd](关闭知墨.cmd)。
+双击 `studio/build/launcher/知墨.exe` 打开书架。也可以为它创建桌面快捷方式。关掉浏览器后，已确认的研究会在本机继续。需要退出时，先暂停进行中的委托，再双击 [关闭知墨.cmd](关闭知墨.cmd)。
 
 **Windows 便携版**解压后双击 `知墨.exe`，通过系统托盘退出。当前版本为本地发行候选版。[发行与验收记录](studio/docs/P7-验收.md)
 
@@ -28,7 +28,7 @@ npm.cmd --prefix studio run build
 
 ## 使用已有书库
 
-**知墨 Reader** 是兼容旧书库的独立阅读器。已有政治经济学十书等配套资料的用户，双击 [启动旧书库.cmd](启动旧书库.cmd) 继续阅读，沿用原来的划线、笔记、自测和复习记录。原先指向 `启动知墨.cmd` 的快捷方式现在会打开 Studio。
+**知墨 Reader** 是兼容旧书库的独立阅读器。已有政治经济学十书等配套资料的用户，双击 [启动旧书库.cmd](启动旧书库.cmd) 继续阅读，沿用原来的划线、笔记、自测和复习记录。
 
 Reader 的学习记录默认在 `%LOCALAPPDATA%\Zhimo`，通过「设置 → 数据管理」备份和恢复 `.sqlite3`。两个模块各自管理资料和备份。
 

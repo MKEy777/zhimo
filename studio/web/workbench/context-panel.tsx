@@ -159,9 +159,8 @@ export function ContextWorkbenchDialog({
 
   if (!prefs) return null
 
-  const history = Boolean(threadId && prefs.memory !== 'off')
-  const complete = state.turns.filter(turn => turn.message.role === 'assistant' && !turn.pending && !turn.stopped).length
-  const canCompact = ready && state.context.includeHistory && complete - (state.summary?.turns ?? 0) >= 2
+  const history = Boolean((threadId || state.engine === 'codex') && prefs.memory !== 'off')
+  const canCompact = ready && state.canCompact
   const wbEnabled = Boolean(group.workbench)
 
   async function handleAddPref() {

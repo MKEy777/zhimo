@@ -262,8 +262,8 @@ export function buildP6ReadingTools(input: P6ReadingToolsInput): P6ReadingToolsR
     send({ type: 'evidence', evidence: clean })
   }
 
-  // 1. In-app bundled reading skills reader (no filesystem / shell / network)
-  if (workbench) {
+  // Ordinary questions keep the reading tools without loading a workflow guide.
+  if (workbench && (intents.explicitRewrite || intents.explicitCharts || intents.explicitWrite)) {
     tools.push(defineTool({
       name: 'read_skill',
       label: '正在读取精读技能',

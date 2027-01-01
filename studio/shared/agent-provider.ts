@@ -1,7 +1,17 @@
 import type { Citation } from './types.js'
 import type { AgentAction, Artifact, EvidenceLink, RewritePreview } from './workbench.js'
 
+export type ComputerMode = 'readonly' | 'ask' | 'review' | 'full'
+export interface ComputerApproval {
+  id: string
+  turnId: string
+  kind: 'command' | 'file' | 'permissions'
+  detail: string
+  reason?: string
+}
+
 export interface AgentModel {
+  fast?: boolean
   id: string
   label: string
   efforts: string[]
@@ -34,9 +44,10 @@ export type AgentEvent =
   | { type: 'message'; item: number; text: string; phase: 'progress' | 'answer' }
   | { type: 'usage'; usage: AgentUsage }
   | { type: 'done'; status: 'completed' | 'interrupted' }
-  | { type: 'error'; error: string }
+  | { type: 'error'; error: string; code?: string }
 
 export const codexTrialModel = 'gpt-6-luna'
+export const codexAccountChanged = 'codex-account-changed'
 
 export interface ProjectSession {
   id: string
@@ -82,10 +93,11 @@ export interface ProjectMemory {
 }
 
 export type ProjectEvent = AgentEvent
-  | { type: 'synced'; view: ProjectView }
+  | { type: 'approval'; approval: ComputerApproval }
+  | { type: 'synced'; view: ProjectView; requestId?: string }
   | { type: 'tool'; tool: string; status: 'running' | 'completed' | 'failed' }
   | { type: 'result'; result: ProjectResult }
-  | { type: 'turn'; turnId: string }
+  | { type: 'turn'; turnId: string; controlKey?: string }
   | { type: 'evidence'; evidence: EvidenceLink }
   | { type: 'action'; action: AgentAction }
   | { type: 'rewrite_preview'; preview: RewritePreview }

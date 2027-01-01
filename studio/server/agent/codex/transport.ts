@@ -10,6 +10,9 @@ function refusal(method: string, params: Fields, error: Fields) {
   const detail = typeof error.message === 'string' ? error.message : ''
   if (method === 'project/create' && (error.code === -32601 ||
     (error.code === -32600 && /experimentalApi/i.test(detail)))) return new ProjectUnsupported()
+  if (method === 'turn/settings/update' && error.code === -32600 && /node REPL review requirement/i.test(detail)) {
+    return new AgentProblem(409, 'Codex 需要在下一轮按所选模型核对工具审核要求。')
+  }
   if (method === 'thread/resume' && error.code === -32600 && typeof params.threadId === 'string' &&
     detail.includes(params.threadId) && /active writer|live local writer|is closing/i.test(detail)) {
     return new AgentProblem(409, '另一端仍在使用此会话。请退出该会话后再同步，草稿已保留。')
@@ -30,6 +33,7 @@ export function fields(value: unknown): Fields {
 export interface CodexRpc {
   events: EventEmitter<{ notification: [string, Fields]; closed: [] }>
   request(method: string, params: Fields, timeoutMs?: number): Promise<Fields>
+  handleApproval?: (method: string, params: Fields) => Promise<Fields> | undefined
   initialized(): void
   readonly deniedRequests: number
   close(): Promise<void>
@@ -43,6 +47,7 @@ export function connect(exe: string, args: string[], cwd: string, env: NodeJS.Pr
   const events: CodexRpc['events'] = new EventEmitter()
   const pending = new Map<number, (frame?: Fields) => void>()
   let nextId = 0
+  let handleApproval: CodexRpc['handleApproval']
   let stopped = false
   let deniedRequests = 0
   let closing: Promise<void> | undefined
@@ -66,6 +71,15 @@ export function connect(exe: string, args: string[], cwd: string, env: NodeJS.Pr
       return
     }
     if (Object.hasOwn(frame, 'method')) {
+      const response = typeof frame.method === 'string' && handleApproval?.(frame.method, fields(frame.params))
+      if (response) {
+        void response.then(result => {
+          if (!stopped) send({ id: frame.id, result })
+        }, () => {
+          if (!stopped) send({ id: frame.id, error: { code: -32603, message: 'Approval unavailable' } })
+        })
+        return
+      }
       deniedRequests++
       send({ id: frame.id, error: { code: -32601, message: 'Client request unavailable' } })
       return
@@ -82,6 +96,7 @@ export function connect(exe: string, args: string[], cwd: string, env: NodeJS.Pr
   }
   return {
     events,
+    set handleApproval(handler: CodexRpc['handleApproval']) { handleApproval = handler },
     request(method, params, timeoutMs = 30000) {
       if (stopped) return Promise.reject(new Error('Codex 进程已结束。'))
       return new Promise((accept, reject) => {

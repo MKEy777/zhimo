@@ -15,6 +15,7 @@
     "test": "tsx --test tests/*.test.ts",
     "probe:codex": "node tools/codex/probe.mjs",
     "build:launcher": "node tools/release/launcher.mjs",
+    "build:source-launcher": "node tools/release/launcher.mjs --source",
     "release": "node tools/release/release.mjs",
     "release:rc": "node tools/release/release.mjs rc",
     "release:verify": "node tools/release/acceptance.mjs",

@@ -2,8 +2,12 @@ export const BACKUP_FORMAT_VERSION = 1
 export const BACKUP_FILE_EXTENSION = '.zmbak'
 export const BACKUP_APP_VERSION = '1.0.0-alpha.1'
 
+export const readingWidth = { min: 50, max: 100, step: 5, default: 90 } as const
+
 export interface ReadingPreferencesSnapshot {
   size: number
+  /** Percentage of the reading pane after margins. Older libraries have no value. */
+  widthPercent?: number
   theme: 'paper' | 'white' | 'night'
 }
 

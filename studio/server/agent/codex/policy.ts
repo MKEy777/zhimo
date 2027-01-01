@@ -1,5 +1,18 @@
 import { join } from 'node:path'
 import { z } from 'zod'
+import type { ComputerMode } from '../../../shared/agent-provider.js'
+
+export function permissionPolicy(mode: ComputerMode = 'readonly') {
+  const full = mode === 'full'
+  const readonly = mode === 'readonly'
+  return {
+    sandbox: full ? 'danger-full-access' : readonly ? 'read-only' : 'workspace-write',
+    sandboxType: full ? 'dangerFullAccess' : readonly ? 'readOnly' : 'workspaceWrite',
+    approvalPolicy: full || readonly ? 'never' : 'on-request',
+    approvalsReviewer: mode === 'review' ? 'auto_review' : 'user',
+    disabled: readonly ? disabledFeatures : disabledFeatures.filter(name => name !== 'shell_tool' && name !== 'unified_exec'),
+  }
+}
 
 export const disabledFeatures = [
   'apps', 'plugins', 'hooks', 'shell_tool', 'unified_exec', 'view_image', 'image_generation',
@@ -15,13 +28,17 @@ export function codexEnvironment() {
   return env
 }
 
-export function launchArgs(root: string, ephemeral: boolean, model?: string) {
+export function launchArgs(root: string, ephemeral: boolean, model?: string, mode: ComputerMode = 'readonly') {
+  const policy = permissionPolicy(mode)
   const config = {
     ...(model && { model }),
     model_provider: 'openai',
     chatgpt_base_url: 'https://chatgpt.com/backend-api/',
-    approval_policy: 'never',
-    sandbox_mode: 'read-only',
+    approval_policy: policy.approvalPolicy,
+    sandbox_mode: policy.sandbox,
+    approvals_reviewer: policy.approvalsReviewer,
+    ...(mode !== 'readonly' && { 'features.shell_tool': true, 'features.unified_exec': true,
+      'sandbox_workspace_write.network_access': false, 'sandbox_workspace_write.writable_roots': [] }),
     project_doc_max_bytes: 0,
     allow_login_shell: false,
     web_search: 'disabled',
@@ -38,7 +55,7 @@ export function launchArgs(root: string, ephemeral: boolean, model?: string) {
     'app-server', '--listen', 'stdio://', '--forced-login-method', 'chatgpt',
     '--log-dir', join(root, 'logs'),
     ...Object.entries(config).flatMap(([key, value]) => ['-c', key + '=' + JSON.stringify(value)]),
-    ...disabledFeatures.flatMap(feature => ['--disable', feature]),
+    ...policy.disabled.flatMap(feature => ['--disable', feature]),
   ]
 }
 
@@ -65,9 +82,9 @@ export function mcpNames(result: unknown) {
   return [...names]
 }
 
-export function threadConfig(existing: string[]) {
+export function threadConfig(existing: string[], mode: ComputerMode = 'readonly') {
   const config: Record<string, unknown> = { web_search: 'disabled', allow_login_shell: false }
-  for (const feature of disabledFeatures) config['features.' + feature] = false
+  for (const feature of permissionPolicy(mode).disabled) config['features.' + feature] = false
   for (const name of existing) config['mcp_servers.' + name + '.enabled'] = false
   return config
 }

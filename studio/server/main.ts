@@ -110,8 +110,10 @@ async function start() {
         return res.code(409).send({error:'知墨已重新启动，请从当前托盘退出。'})
       if (backup.isMaintenance()) return res.code(409).send({error:'资料库正在维护，请稍后退出。'})
       if (closing || writing()) return res.code(409).send({error:'正在保存资料，请稍后再退出。'})
-      const pause = (req.body as { pause?: boolean } | undefined)?.pause === true
-      if (portable && !pause && busy()) return res.code(409).send({error:'有任务在运行，请先暂停。'})
+      const options = req.body as { pause?: boolean; onlyIfIdle?: boolean } | undefined
+      const pause = options?.pause === true
+      if ((options?.onlyIfIdle === true || (portable && !pause)) && busy())
+        return res.code(409).send({error:'有任务在运行，请先暂停。'})
       if (pause && activeJob.get()) {
         const settings = modelSettings(db)
         for (const job of store.list().filter(isActive)) {

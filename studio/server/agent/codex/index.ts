@@ -1,13 +1,13 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import type { AgentCatalog, AgentModel, AgentSelection } from '../../../shared/agent-provider.js'
 import { appVersion } from '../../system/index.js'
 import type { AgentHistorySync, AgentHistoryTurn, AgentOpen, AgentProject, AgentProvider, AgentToolGateway } from '../provider.js'
-import { AgentProblem } from '../problem.js'
+import { AgentProblem, CodexAccountChanged } from '../problem.js'
 import { findCodex } from './discovery.js'
-import { codexEnvironment, disabledFeatures, launchArgs, mcpNames, threadConfig } from './policy.js'
+import { codexEnvironment, permissionPolicy, launchArgs, mcpNames, threadConfig } from './policy.js'
 import { codexSession } from './session.js'
 import { connect, fields, ProjectUnsupported, type CodexRpc, type Fields } from './transport.js'
 
@@ -36,6 +36,7 @@ async function models(rpc: CodexRpc) {
         ? row.supportedReasoningEfforts.map(item => text(fields(item).reasoningEffort)).filter(Boolean) : []
       const preferred = text(row.defaultReasoningEffort)
       result.set(id, {
+        ...(Array.isArray(row.serviceTiers) && row.serviceTiers.some(tier => fields(tier).id === 'priority') && { fast: true }),
         id, label: text(row.displayName) || id, isDefault: row.isDefault === true,
         efforts: [...new Set(efforts)], defaultEffort: efforts.includes(preferred) ? preferred : undefined,
       })
@@ -56,7 +57,7 @@ function accountKey(response: Fields) {
 }
 
 function requireOwner(project: Pick<AgentProject, 'accountKey'>, key?: string) {
-  if (!key || key !== project.accountKey) throw new AgentProblem(409, 'Codex 账号已变化，请切回原账号后再打开项目。')
+  if (!key || key !== project.accountKey) throw new CodexAccountChanged()
 }
 
 async function catalog(rpc: CodexRpc): Promise<AgentCatalog & { accountKey?: string }> {
@@ -73,10 +74,11 @@ async function catalog(rpc: CodexRpc): Promise<AgentCatalog & { accountKey?: str
   return { state: 'ready', version, models: await models(rpc), accountKey: accountKey(result) }
 }
 
-export function validateSelection(available: AgentCatalog, input: AgentSelection): AgentSelection {
+export function validateSelection(available: AgentCatalog, input: AgentSelection, fast = false): AgentSelection {
   if (available.state !== 'ready') throw new AgentProblem(409, '请先在本机 Codex 登录 ChatGPT，再重新检测。')
   const model = available.models.find(entry => entry.id === input.model)
   if (!model) throw new AgentProblem(409, '当前账号无法使用所选模型，请重新检测。')
+  if (fast && !model.fast) throw new AgentProblem(422, '此模型不支持 Fast 模式。')
   const effort = input.effort ?? model.defaultEffort
   if (effort !== undefined && !model.efforts.includes(effort)) {
     throw new AgentProblem(422, '所选模型不支持这个推理等级。')
@@ -91,9 +93,13 @@ async function settingsForThread(rpc: CodexRpc, cwd: string, selection: AgentSel
   check(config.model === selection.model && config.model_provider === 'openai' && !config.openai_base_url &&
     text(config.chatgpt_base_url).replace(/\/$/, '') === 'https://chatgpt.com/backend-api' &&
     config.web_search === 'disabled' && fields(config.skills).include_instructions === false &&
-    disabledFeatures.every(name => features[name] !== true), 'Codex 未应用知墨的只读配置。')
+    permissionPolicy(options.mode).disabled.every(name => features[name] !== true), 'Codex 未应用知墨的工具限制。')
+  if (options.mode && options.mode !== 'readonly') {
+    check(features.shell_tool === true && features.unified_exec === true, 'Codex 未启用本机执行工具。')
+  }
   const existing = mcpNames(layers)
-  const policy = threadConfig(existing)
+  const policy = threadConfig(existing, options.mode)
+  const { sandbox, approvalPolicy, approvalsReviewer } = permissionPolicy(options.mode)
   const gateway = options.gateway
   if (gateway) {
     check(/^zhimo_[a-z0-9_]+$/.test(gateway.name) && !existing.includes(gateway.name) &&
@@ -105,8 +111,8 @@ async function settingsForThread(rpc: CodexRpc, cwd: string, selection: AgentSel
   }
   return {
     cwd, model: selection.model, modelProvider: 'openai', developerInstructions: options.instructions,
-    sandbox: 'read-only', approvalPolicy: 'never', approvalsReviewer: 'user',
-    config: { ...policy,
+    sandbox, approvalPolicy, approvalsReviewer, serviceTier: options.fast ? 'priority' : null,
+    config: { ...policy, 'features.step_model_switching': true,
       ...(selection.effort && { model_reasoning_effort: selection.effort }) },
   }
 }
@@ -160,8 +166,13 @@ async function openThread(rpc: CodexRpc, cwd: string, options: AgentOpen, select
   check(opened.model === selection.model && opened.modelProvider === 'openai' &&
     (!selection.effort || opened.reasoningEffort === selection.effort), 'Codex 实际模型或推理等级与选择不符。')
   const sandbox = fields(opened.sandbox)
-  check(opened.cwd === cwd && opened.approvalPolicy === 'never' && sandbox.type === 'readOnly' &&
-    sandbox.networkAccess !== true, 'Codex 工作目录或只读权限不符。')
+  const expected = permissionPolicy(options.mode)
+  check(opened.cwd === cwd && opened.approvalPolicy === expected.approvalPolicy && sandbox.type === expected.sandboxType &&
+    (options.mode === 'full' || sandbox.networkAccess !== true) &&
+    (opened.approvalsReviewer === expected.approvalsReviewer || (expected.approvalsReviewer === 'user' && !opened.approvalsReviewer) ||
+      (options.mode === 'review' && opened.approvalsReviewer === 'guardian_subagent')),
+    'Codex 返回的实际权限与所选模式不符，已停止本轮。')
+  if (options.fast) check(opened.serviceTier === 'priority', '当前账号无法使用 Fast 模式。')
   const home = process.env.CODEX_HOME || join(process.env.USERPROFILE || '', '.codex')
   const sources = opened.instructionSources ?? []
   check(Array.isArray(sources) && sources.every(file => typeof file === 'string' &&
@@ -240,7 +251,7 @@ export function createCodexProvider(runtime: Runtime = { find: findCodex, connec
       // Keep the native catalog and index. thread/start controls persistence independently.
       const env = codexEnvironment()
       if (options?.gateway?.channel) env.ZHIMO_MCP_CHANNEL = options.gateway.channel
-      rpc = runtime.connect(exe, launchArgs(root, false, options?.selection.model), cwd, env)
+      rpc = runtime.connect(exe, launchArgs(root, false, options?.selection.model, options?.mode), cwd, env)
       signal?.addEventListener('abort', abort, { once: true })
       const info = await catalog(rpc)
       return { rpc, cwd, info, dispose, detach: () => signal?.removeEventListener('abort', abort) }
@@ -303,14 +314,59 @@ export function createCodexProvider(runtime: Runtime = { find: findCodex, connec
           requireOwner(options.project, info.accountKey)
           await verifyRoot(rpc, options.project)
         }
-        const selection = validateSelection(info, options.selection)
+        const selection = validateSelection(info, options.selection, options.fast)
         const threadId = await openThread(rpc, cwd, options, selection)
         options.signal?.throwIfAborted()
         detach()
         const history = options.project && !options.temporary ? historyFor(rpc, threadId, options.project) : undefined
-        const session = codexSession(rpc, threadId, selection, dispose, history, !options.threadId ? options.title : undefined)
+        const session = codexSession(rpc, threadId, selection, dispose, history, !options.threadId ? options.title : undefined,
+          (choice, fast) => validateSelection(info, choice, fast))
+        if (options.approve && options.mode === 'ask') {
+          const approve = options.approve
+          const patches = new Map<string, string>()
+          rpc.events.on('notification', (method, params) => {
+            if (params.threadId !== threadId || params.turnId !== session.activeTurnId) return
+            const item = fields(params.item)
+            const id = text(params.itemId ?? item.id)
+            if (!id) return
+            if (method === 'item/completed') {
+              patches.delete(id)
+              return
+            }
+            const changes = method === 'item/fileChange/patchUpdated' ? params.changes
+              : method === 'item/started' && item.type === 'fileChange' ? item.changes : undefined
+            if (!Array.isArray(changes) || patches.size >= 128 && !patches.has(id)) return
+            patches.delete(id)
+            if (changes.length > 100) return
+            const paths = changes.map(change => {
+              const file = fields(change)
+              const destination = text(fields(file.kind).move_path)
+              return [text(file.path), destination].filter(Boolean).join(' → ')
+            }).filter(Boolean).join('\n')
+            if (paths && paths.length <= 12000) patches.set(id, paths)
+          })
+          rpc.handleApproval = (method, params) => {
+            if (params.threadId !== threadId || !session.activeTurnId || params.turnId !== session.activeTurnId) return
+            const kind = method === 'item/commandExecution/requestApproval' ? 'command'
+              : method === 'item/fileChange/requestApproval' ? 'file'
+                : method === 'item/permissions/requestApproval' ? 'permissions' : undefined
+            if (!kind) return
+            const detail = kind === 'command' ? [text(params.cwd), text(params.command),
+              params.networkApprovalContext && JSON.stringify(params.networkApprovalContext),
+              params.additionalPermissions && JSON.stringify(params.additionalPermissions)].filter(Boolean).join('\n')
+              : kind === 'permissions' ? JSON.stringify(params.permissions)
+                : [patches.get(text(params.itemId)), text(params.grantRoot)].filter(Boolean).join('\n')
+            const canApprove = detail && detail.length <= 16000 &&
+              (!Array.isArray(params.availableDecisions) || params.availableDecisions.includes('accept'))
+            const pending = canApprove ? approve({ id: randomUUID(), turnId: session.activeTurnId,
+              kind, detail, reason: text(params.reason).slice(0, 2000) }) : Promise.resolve(false)
+            return pending.then(allow => kind === 'permissions'
+              ? { permissions: allow ? params.permissions : {}, scope: 'turn' }
+              : { decision: allow ? 'accept' : 'decline' })
+          }
+        }
         const project = options.project
-        if (project && (options.gateway || options.temporary)) session.verifyOwner = async () => {
+        if (project) session.verifyOwner = async () => {
           const account = await rpc.request('account/read', { refreshToken: false })
             .catch(() => { throw new AgentProblem(409, '无法核对本机 Codex 登录。') })
           requireOwner(project, accountKey(account))

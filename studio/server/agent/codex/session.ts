@@ -1,3 +1,4 @@
+import { on } from 'node:events'
 import type { AgentEvent, AgentSelection } from '../../../shared/agent-provider.js'
 import type { AgentHistorySync, AgentInput, AgentSession } from '../provider.js'
 import { AgentProblem } from '../problem.js'
@@ -34,6 +35,8 @@ class Turn {
   private stopTimer?: NodeJS.Timeout
 
   constructor(private rpc: CodexRpc, private threadId: string, private emit: Emit) {}
+
+  get live() { return !!this.id && !this.ended && !this.stopping }
 
   private fail = (error: AgentProblem) => {
     if (this.ended) return
@@ -142,9 +145,39 @@ class Turn {
   }
 }
 
+async function compactThread(rpc: CodexRpc, threadId: string, signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(150000)
+  const notifications = on(rpc.events, 'notification', {
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout, close: ['closed'],
+  })
+  let turnId: string | undefined
+  let compacted = false
+  try {
+    await rpc.request('thread/compact/start', { threadId }, 10000)
+    for await (const [method, value] of notifications) {
+      const data = fields(value)
+      if (data.threadId !== threadId) continue
+      const turn = fields(data.turn)
+      if (method === 'turn/started' && !turnId) turnId = requireTurn(turn.id)
+      if (!turnId || (data.turnId ?? turn.id) !== turnId) continue
+      if (method === 'item/completed' && fields(data.item).type === 'contextCompaction') compacted = true
+      if (method === 'turn/completed') {
+        const items = Array.isArray(turn.items) ? turn.items : []
+        if (turn.status === 'completed' && (compacted || items.some(item => fields(item).type === 'contextCompaction'))) return
+        break
+      }
+    }
+  } catch (error) {
+    if (error instanceof AgentProblem) throw error
+  } finally { await notifications.return?.() }
+  throw new AgentProblem(502, 'Codex 未确认上下文已压缩。请稍后同步会话。')
+}
+
 export function codexSession(rpc: CodexRpc, threadId: string, selection: AgentSelection,
-  dispose: () => Promise<void>, history?: AgentHistorySync, title?: string): AgentSession {
+  dispose: () => Promise<void>, history?: AgentHistorySync, title?: string,
+  validateSettings?: (selection: AgentSelection, fast: boolean) => AgentSelection): AgentSession {
   let active: Turn | undefined
+  let compacting = false
   let closing: Promise<void> | undefined
   function current(expected: string) {
     if (!active || !expected || active.id !== expected) throw new AgentProblem(409, '当前回合已变化。')
@@ -154,7 +187,7 @@ export function codexSession(rpc: CodexRpc, threadId: string, selection: AgentSe
     threadId, history,
     get activeTurnId() { return active?.id },
     async send(input, emit, signal) {
-      if (closing || active) throw new AgentProblem(409, '会话已关闭或正在处理上一条消息。')
+      if (closing || active || compacting) throw new AgentProblem(409, '会话已关闭或正在处理上一条消息。')
       active = new Turn(rpc, threadId, emit)
       try {
         await active.run(input, selection, signal)
@@ -170,10 +203,29 @@ export function codexSession(rpc: CodexRpc, threadId: string, selection: AgentSe
       } finally { active = undefined }
     },
     async steer(expectedTurnId, input) {
-      if (current(expectedTurnId).stopping) throw new AgentProblem(409, '正在停止本轮。')
+      if (!current(expectedTurnId).live) throw new AgentProblem(409, '当前回合已结束或正在停止。')
       const reply = await rpc.request('turn/steer', { threadId, expectedTurnId, ...message(input) }, 8000)
         .catch(() => { throw new AgentProblem(409, 'Codex 未确认收到补充要求。') })
       if (reply.turnId !== expectedTurnId) throw new AgentProblem(409, '补充要求的回执与当前回合不符。')
+    },
+    updateSettings: validateSettings && (async (expectedTurnId, choice, fast) => {
+      if (!active?.live || active.id !== expectedTurnId) return false
+      const selected = validateSettings(choice, fast)
+      const receipt = await rpc.request('turn/settings/update', {
+        threadId, turnId: expectedTurnId, ...selected, serviceTier: fast ? 'priority' : null,
+      }, 8000).catch(error => {
+        if (error instanceof AgentProblem) throw error
+        throw new AgentProblem(409, '本机 Codex 未确认本轮的模型切换。')
+      })
+      if (receipt.status === 'applied') return true
+      if (receipt.status === 'targetUnavailable') return false
+      throw new AgentProblem(502, 'Codex 模型切换回执无效。')
+    }),
+    async compact(signal) {
+      if (closing || active || compacting || !history) throw new AgentProblem(409, '当前会话无法压缩。')
+      compacting = true
+      try { await compactThread(rpc, threadId, signal) }
+      finally { compacting = false }
     },
     async interrupt(expectedTurnId) { await current(expectedTurnId).interrupt() },
     close() { return closing ??= dispose() },

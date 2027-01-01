@@ -55,6 +55,40 @@ function fake(override: (method: string, params: Fields) => Fields | undefined =
   return { provider, rpc, calls, closed: () => closed }
 }
 
+test('按模式核对实际沙箱和审核人，仅当前回合可申请一次命令审批', async () => {
+  for (const mode of ['ask', 'review', 'full'] as const) {
+    const host = fake((method, params) => {
+      if (method === 'config/read') return { config: { model: selection.model, model_provider: 'openai',
+        chatgpt_base_url: 'https://chatgpt.com/backend-api/', web_search: 'disabled',
+        features: { shell_tool: true, unified_exec: true }, skills: { include_instructions: false } }, layers: [] }
+      if (method === 'thread/start') {
+        assert.equal(params.approvalPolicy, mode === 'full' ? 'never' : 'on-request')
+        assert.equal(params.approvalsReviewer, mode === 'review' ? 'auto_review' : 'user')
+        assert.equal(params.sandbox, mode === 'full' ? 'danger-full-access' : 'workspace-write')
+        return { ...params, reasoningEffort: selection.effort, thread: { id: 'thread', ephemeral: true },
+          sandbox: { type: mode === 'full' ? 'dangerFullAccess' : 'workspaceWrite', networkAccess: false } }
+      }
+      if (method === 'turn/start') return { turn: { id: 'turn' } }
+    })
+    const session = await host.provider.open({ mode, selection, instructions, approve: async request => {
+      assert.match(request.detail, /echo test/)
+      return true
+    } })
+    if (mode === 'ask') {
+      const send = session.send(input, () => {})
+      await tick()
+      const request = { threadId: 'thread', turnId: 'turn', command: 'echo test' }
+      const method = 'item/commandExecution/requestApproval'
+      assert.equal(host.rpc.handleApproval?.(method, { ...request, turnId: 'stale' }), undefined)
+      assert.deepEqual(await host.rpc.handleApproval?.(method, request), { decision: 'accept' })
+      host.rpc.events.emit('notification', 'turn/completed', { threadId: 'thread', turn: { id: 'turn', status: 'completed' } })
+      await send
+      assert.equal(host.rpc.handleApproval?.(method, request), undefined)
+    } else assert.equal(host.rpc.handleApproval, undefined)
+    await session.close()
+  }
+})
+
 test('项目能力缺失时使用专属目录，原生项目归属异常时拒绝变更绑定', async () => {
   const binding = { key: 'local-uuid', name: '知墨测试', directory: tmpdir(), accountKey: project.accountKey }
   const missing = fake(method => {
@@ -262,6 +296,37 @@ test('回执到达前用户已离开，取得准确回合号后立即中断', as
   end('interrupted')
   await sent
   await session.close()
+})
+
+test('只更新指定的原生回合，手动压缩等待 Codex 的完成回执', { timeout: 5_000 }, async () => {
+  const host = fake(method => {
+    if (method === 'turn/start') return { turn: { id: 'live' } }
+    if (method === 'turn/settings/update') return { status: 'applied' }
+    if (method === 'thread/compact/start') return {}
+  })
+  const session = codexSession(host.rpc, 'thread', selection, () => host.rpc.close(),
+    { async readPage() { return { turns: [] } } }, undefined, choice => choice)
+  try {
+    const reply = session.send(input, () => {})
+    await tick()
+    const next = { model: 'another-model', effort: 'high' }
+    assert.equal(await session.updateSettings!('wrong', next, true), false)
+    assert.equal(await session.updateSettings!('live', next, true), true)
+    assert.deepEqual(host.calls.at(-1), ['turn/settings/update', {
+      threadId: 'thread', turnId: 'live', ...next, serviceTier: 'priority',
+    }])
+    await assert.rejects(session.compact!(), /无法压缩/)
+    host.rpc.events.emit('notification', 'turn/completed', { threadId: 'thread', turn: { id: 'live', status: 'completed' } })
+    await reply
+    const compaction = session.compact!()
+    assert.deepEqual(host.calls.at(-1), ['thread/compact/start', { threadId: 'thread' }])
+    host.rpc.events.emit('notification', 'turn/started', { threadId: 'thread', turn: { id: 'compact' } })
+    host.rpc.events.emit('notification', 'item/completed', { threadId: 'thread', turnId: 'compact', item: { type: 'contextCompaction' } })
+    host.rpc.events.emit('notification', 'turn/completed', { threadId: 'thread', turn: { id: 'compact', status: 'completed' } })
+    await compaction
+    assert.equal(host.rpc.events.listenerCount('notification'), 0)
+    assert.equal(host.calls.filter(([method]) => method === 'turn/start').length, 1)
+  } finally { await session.close() }
 })
 
 test('进程断开、模型重路由及失败终态均不重发，错误信息不外泄', async () => {

@@ -8,7 +8,9 @@ import {
   ChevronDown,
   CircleStop,
   Cpu,
+  FoldVertical,
   History,
+  Layers,
   Map as MapIcon,
   Maximize2,
   Paperclip,
@@ -17,11 +19,16 @@ import {
   SlidersHorizontal,
   Sparkles,
   X,
+  Zap,
 } from 'lucide-react'
 import { safeSliceText } from '../shared/annotations'
 import type { ReadingTarget } from '../shared/location'
 import type { Message, ModelInfo, Passage, ReaderGroup, Thread } from '../shared/types'
 import type { AppDestination, RewritePreview } from '../shared/workbench'
+import { ModeButton, ApprovalPrompt } from './computer-mode'
+import { ModelSwitch } from './model-switch'
+import { useSkills } from './skill-menu'
+import { FollowUpQueue } from './follow-ups'
 import { configured } from './api'
 import { MAX_RANGE_CHARS, type AgentState, type Turn } from './agent-state'
 import { ReadingCommission } from './reading-commission'
@@ -31,7 +38,6 @@ import { Trouble } from './ui'
 import { SettingsButton } from './settings'
 import { Markdown } from './markdown'
 import { thinkingLabels } from './model-profiles'
-import { ModelPicker } from './model-picker'
 import {
   ACCEPT_BOOKS,
   allowBookDrop,
@@ -52,6 +58,7 @@ import {
   type ContextDialogTab,
 } from './workbench'
 import { deferredComponent } from './deferred-component'
+import { ComposerMenu, type ComposerMenuSection } from './composer-menu'
 
 const Compare = deferredComponent(() => import('./compare'), '改写对比')
 const Transcript = deferredComponent(() => import('./transcript'), '会话')
@@ -65,11 +72,12 @@ type AgentProps = {
   group: ReaderGroup
   model?: ModelInfo
   modelError: string
+  refreshModels(): void
   state: AgentState
   chapterId?: string
   onClose: () => void
   onExpand: () => void
-  onSettings: () => void
+  onSettings: (section?: 'codex' | 'model') => void
   onSource: OpenCitation
   onReplace: EditAction
   onCommission?: (seed: CommissionSeed) => void
@@ -89,8 +97,21 @@ function currentUsage(state: AgentState) {
     state.contextWindow && state.contextTokens !== undefined
       ? Math.round((100 * state.contextTokens) / state.contextWindow)
       : undefined
-  const fraction = pct === undefined ? 0 : Math.min(100, pct)
-  return { pct, fraction }
+  return { pct }
+}
+
+const effortLabels: Record<string, string> = {
+  none: '不思考',
+  minimal: '最低',
+  low: '低',
+  medium: '中',
+  high: '高',
+  xhigh: '极高',
+}
+
+/** Research seeds carry exactly one engine selection: Codex or the API model. */
+function engineSeed(state: AgentState) {
+  return state.engine === 'codex' ? { codex: state.codexSelection } : { selection: state.selection }
 }
 
 function HistoryList({
@@ -126,7 +147,7 @@ function HistoryList({
           className="history-item"
           key={thread.id}
           aria-current={thread.id === state.threadId || undefined}
-          disabled={state.sending || state.compacting || state.switchingModel}
+          disabled={state.sending || state.compacting || state.switchingModel || state.checkingAccount}
           onClick={() => onOpen(thread)}
         >
           <span>{thread.title || '未命名会话'}</span>
@@ -153,6 +174,7 @@ export function AgentPanel({
   group,
   model,
   modelError,
+  refreshModels,
   state,
   chapterId,
   onClose,
@@ -221,30 +243,48 @@ export function AgentPanel({
 
   const { attachments, setAttachments } = state
   const filePicker = useRef<HTMLInputElement>(null)
-  const locked = state.sending || state.compacting || state.switchingModel
+  const modelTrigger = useRef<HTMLButtonElement>(null)
+  const locked = state.sending || state.compacting || state.switchingModel || state.checkingAccount
   const [contextDialog, setContextDialog] = useState<ContextDialogTab>()
-  const [pickerOpen, setPickerOpen] = useState(false)
   const [mobilePane, setMobilePane] = useState<'history' | 'chat' | 'canvas'>('chat')
   const [canvasWidth, setCanvasWidth] = useState<number>()
-  const [steerText, setSteerText] = useState('')
-  const [steering, setSteering] = useState(false)
 
   const reduced =
     state.omit.lookup ||
     state.omit.history ||
     state.omit.preferences ||
     (wbEnabled && (state.omit.map || state.omit.position))
-  const { pct, fraction } = currentUsage(state)
+  const { pct } = currentUsage(state)
+  // API threads keep the profile meter (a new thread reads 0%); Codex mode has no real window here.
+  const usageKnown = state.engine === 'api' && pct !== undefined
+  const codexUsable = Boolean(state.codexReady && state.codexSelection)
+  const nativeReplying = state.engine === 'codex' && state.sending
   const [picked, pick] = useState<string>()
   const latest = state.turns.findLast(
     turn => turn.message.role === 'assistant' && hasTurnMaterials(turn),
   )
   const view = state.turns.find(turn => turn.message.id === picked) || latest
 
-  const researchRequest = Boolean(
-    onCommission && state.intent === 'ask' && !state.passage && !state.range?.parts.length && requestsBookResearch(state.draft),
-  )
+  const modelDisabled = state.compacting || state.checkingAccount || (state.sending && !nativeReplying)
+  const skills = useSkills(inputRef, state.draft, state.setDraft, state.skill, state.setSkill, !!onCommission && !locked, [
+    { command: 'compact', label: '压缩上下文', hint: '压缩当前会话的历史', icon: FoldVertical,
+      unavailable: locked ? '等当前操作完成' : !state.canCompact ? '当前会话暂无可压缩的历史' : undefined,
+      run: () => { void state.compactThread() } },
+    { command: 'model', label: '选择模型', hint: '切换模型和思考等级', icon: Cpu,
+      unavailable: modelDisabled ? '等当前操作完成' : undefined,
+      run: () => { modelTrigger.current?.focus(); modelTrigger.current?.click() } },
+  ])
+  const selectedResearch = state.skill === 'chat' ? undefined : state.skill
+  const researchRequest = Boolean(onCommission && (selectedResearch ||
+    (!state.skill && state.intent === 'ask' && !state.passage && !state.range?.parts.length && requestsBookResearch(state.draft))))
   const opensCommission = Boolean(onCommission && (attachments.length || researchRequest))
+  const activeRangeParts = state.range?.parts?.length ? state.range.parts : state.passage ? [state.passage] : []
+  const rangeChars = activeRangeParts.reduce((sum, part) => sum + part.text.length, 0)
+  const followUpText = state.draft.trim()
+  const showFollowUp = nativeReplying && Boolean(followUpText || state.intent === 'rewrite')
+  const canQueue = showFollowUp && !!state.threadId && !opensCommission && !state.steering && rangeChars <= MAX_RANGE_CHARS
+  const canSteer = canQueue && Boolean(state.codexTurnId && followUpText && followUpText.length <= 4000 &&
+    !activeRangeParts.length && !state.noteIds.length && !state.artifactIds.length)
 
   function openCommission(reuse: boolean) {
     const draft = state.draft
@@ -252,10 +292,11 @@ export function AgentPanel({
     onCommission?.({
       question: draft.trim(),
       files,
-      selection: state.selection,
-      mode: preferredResearchMode(draft),
+      ...engineSeed(state),
+      mode: selectedResearch ?? (state.skill === 'chat' ? undefined : preferredResearchMode(draft)),
       ...(reuse ? { fromGroupId: group.id, fromGroupTitle: group.title } : {}),
       onCreated: () => {
+        state.setSkill(undefined)
         if (files?.length) setAttachments(current => current.filter(file => !files.includes(file)))
         state.setDraft(current => (current === draft ? '' : current))
       },
@@ -265,7 +306,7 @@ export function AgentPanel({
   function proposeResearch(proposal: NonNullable<Message['research']>) {
     onCommission?.({
       ...proposal,
-      selection: state.selection,
+      ...engineSeed(state),
       fromGroupId: group.id,
       fromGroupTitle: group.title,
     })
@@ -273,6 +314,11 @@ export function AgentPanel({
 
   function submit(event: FormEvent) {
     event.preventDefault()
+    if (skills.submit()) return
+    if (state.sending) {
+      if (canQueue) state.queueMessage(chapterId)
+      return
+    }
     if (locked) return
     if (opensCommission) {
       openCommission(!attachments.length)
@@ -342,8 +388,88 @@ export function AgentPanel({
     window.addEventListener('pointercancel', onUp)
   }
 
-  const activeRangeParts = state.range?.parts?.length ? state.range.parts : state.passage ? [state.passage] : []
-  const rangeChars = activeRangeParts.reduce((sum, part) => sum + part.text.length, 0)
+  const apiReady = configured(state.profile)
+  const apiEffort =
+    state.selection?.thinking === 'off' && !state.profile?.levels.off
+      ? ''
+      : state.selection?.thinking
+        ? thinkingLabels[state.selection.thinking]
+        : ''
+  const modelNeedsSetup = state.engine === 'codex' ? !codexUsable : !apiReady
+  const engineLabel = state.engine === 'codex' ? (codexUsable ? 'Codex' : '设置 Codex') : ''
+  const modelName =
+    state.engine === 'codex'
+      ? codexUsable
+        ? state.codexSelection?.model ?? ''
+        : ''
+      : apiReady
+        ? (state.profile?.serviceId ? state.profile.model : state.profile?.name ?? selected?.model) ?? '选择模型'
+        : modelError
+          ? '检查设置'
+          : '配置模型'
+  const modelEffort =
+    state.engine === 'codex'
+      ? codexUsable && state.codexSelection?.effort
+        ? effortLabels[state.codexSelection.effort] ?? state.codexSelection.effort
+        : ''
+      : apiReady
+        ? apiEffort
+        : ''
+  const fast = state.engine === 'codex' && state.computer.fast
+  const modelText = [[engineLabel, modelName].filter(Boolean).join(' '), modelEffort, fast && 'Fast']
+    .filter(Boolean).join(' · ')
+
+  const toolSections: ComposerMenuSection[] = [
+    {
+      key: 'files',
+      items: onCommission
+        ? [
+            {
+              key: 'attach',
+              label: '添加原著附件',
+              icon: <Paperclip size={15} />,
+              disabled: locked,
+              onSelect: () => filePicker.current?.click(),
+            },
+          ]
+        : [],
+    },
+    {
+      key: 'group',
+      label: '书组',
+      items: [
+        ...(wbEnabled && state.prefs
+          ? [
+              {
+                key: 'map',
+                label: '书组地图',
+                icon: <MapIcon size={15} />,
+                disabled: state.sending,
+                onSelect: () => setContextDialog('map'),
+              },
+              {
+                key: 'preferences',
+                label: '偏好列表',
+                icon: <SlidersHorizontal size={15} />,
+                disabled: state.sending,
+                onSelect: () => setContextDialog('preferences'),
+              },
+            ]
+          : []),
+        ...(onCommission && !attachments.length
+          ? [
+              {
+                key: 'research',
+                label: '研究本书组',
+                icon: <BookOpen size={15} />,
+                disabled: locked,
+                onSelect: () => openCommission(true),
+              },
+            ]
+          : []),
+      ],
+    },
+  ]
 
   const layoutStyle =
     workspace && wbEnabled && canvasWidth
@@ -377,7 +503,7 @@ export function AgentPanel({
             className={workspace ? 'quiet' : 'icon-btn'}
             aria-label="新会话"
             title="新会话"
-            disabled={state.sending || state.compacting || state.switchingModel}
+            disabled={locked}
             onClick={() => openThread()}
           >
             <Plus size={18} />
@@ -406,7 +532,7 @@ export function AgentPanel({
               编书委托
             </button>
           )}
-          {workspace && <SettingsButton onClick={onSettings} />}
+          {workspace && <SettingsButton onClick={() => onSettings()} />}
         </div>
       </header>
 
@@ -446,7 +572,7 @@ export function AgentPanel({
             group={group}
             onOpen={openThread}
             onResearch={onCommission ? mode => onCommission({
-              question: '', mode, fromGroupId: group.id, fromGroupTitle: group.title,
+              question: '', mode, ...engineSeed(state), fromGroupId: group.id, fromGroupTitle: group.title,
             }) : undefined}
           />
         )}
@@ -461,15 +587,23 @@ export function AgentPanel({
                   <span className="welcome-icon">
                     <BookOpen size={23} />
                   </span>
-                  <h3>{ready ? '一起读这本书' : '从读本里的问题开始'}</h3>
+                  <h3>{ready ? '一起读这本书' : state.engine === 'codex' ? '先连上本机 Codex' : '从读本里的问题开始'}</h3>
                   <p>
                     {state.engine === 'codex'
-                      ? '这一对话使用本机 Codex。可以直接问，也可以先从正文划选一段。'
+                      ? ready
+                        ? '可以直接问，也可以先从正文划选一段。'
+                        : '登录本机 Codex 并选好模型后就能提问。读本、概念与引文现在就能打开。'
                       : ready
                         ? '可以直接问，也可以先从正文划选一段。'
                         : '读本、概念与引文现在就能打开。使用问答或改写时，再配置你的主模型。'}
                   </p>
                   {state.codexNotice && <p className="subtle">{state.codexNotice}</p>}
+                  {state.engine === 'codex' && !codexUsable && (
+                    <button type="button" className="outline welcome-setup" onClick={() => onSettings('codex')}>
+                      <Settings2 size={15} aria-hidden="true" />
+                      设置 Codex
+                    </button>
+                  )}
                 </div>
               )
             }
@@ -485,7 +619,7 @@ export function AgentPanel({
               )
               return (
                 <article className={`turn ${turn.message.role}`} key={turn.message.id}>
-                  <div className="turn-label">{turn.message.role === 'user' ? '你' : '知墨 Agent'}</div>
+                  <div className="turn-label">{turn.message.role === 'user' ? turn.guided ? '你 · 本轮引导' : '你' : '知墨 Agent'}</div>
 
                   {turn.message.role === 'user' && (userRange?.parts.length || userPassage) && (
                     <button
@@ -792,14 +926,30 @@ export function AgentPanel({
               </div>
             )}
 
+            {skills.menu}
+            {skills.chip}
+            <ApprovalPrompt computer={state.computer} />
+            <FollowUpQueue queue={state.followUps} blocked={locked || state.steering || state.accountChanged || !state.codexReady || !state.codexSelection}
+              onResume={() => void state.resumeFollowUps()} />
+            {state.openQueuedReading && <button type="button" className="quiet" disabled={locked || state.steering}
+              onClick={state.openQueuedReading}>打开待发会话</button>}
+            {state.engine === 'codex' && (state.accountChanged || state.followUps.elsewhere) &&
+              <button type="button" className="quiet" disabled={locked || state.steering}
+                onClick={() => void state.openCurrentAccount()}>打开当前 Codex 账号</button>}
+            {state.followUps.elsewhere && <p className="follow-up-note">待发消息保留在原会话中。</p>}
+            {state.turnNotice && <p className="follow-up-note" role="status">{state.turnNotice}</p>}
+            {state.compacting && !contextDialog && <p className="follow-up-note" role="status">正在压缩上下文… <button type="button" className="quiet" onClick={state.stopCompaction}>停止</button></p>}
+            {state.compactionError && !contextDialog && <p className="follow-up-note" role="alert">{state.compactionError}</p>}
             <textarea
               ref={inputRef}
               aria-label="给 Agent 的消息"
               value={state.draft}
-              onChange={event => state.setDraft(event.target.value)}
-              rows={2}
-              placeholder={state.intent === 'rewrite' ? '想怎样改写这段？' : '关于这本读本，你想问什么？'}
+              onChange={event => skills.change(event.target.value)}
+              rows={3}
+              placeholder={state.intent === 'rewrite' ? '想怎样改写这段？' : nativeReplying
+                ? '输入下一条消息，或引导当前回复…' : '关于这本读本，你想问什么？输入 / 查看命令'}
               onKeyDown={event => {
+                if (skills.key(event)) return
                 if (
                   event.key === 'Enter' &&
                   !event.shiftKey &&
@@ -807,93 +957,62 @@ export function AgentPanel({
                   event.nativeEvent.keyCode !== 229
                 ) {
                   event.preventDefault()
-                  event.currentTarget.form?.requestSubmit()
+                  if (event.repeat) return
+                  if (nativeReplying && (event.ctrlKey || event.metaKey)) {
+                    event.stopPropagation()
+                    if (canSteer && !skills.submit()) void state.steer(state.draft)
+                  } else event.currentTarget.form?.requestSubmit()
                 }
               }}
             />
 
-            {state.sending && state.engine === 'codex' && (
-              <div className="agent-steer">
-                <input
-                  value={steerText}
-                  placeholder="补充当前这一回合"
-                  aria-label="补充当前这一回合"
-                  disabled={!state.codexTurnId || steering}
-                  onChange={event => setSteerText(event.target.value)}
-                />
-                <button
-                  type="button"
-                  className="outline"
-                  disabled={!state.codexTurnId || steering || !steerText.trim()}
-                  onClick={() => {
-                    const extra = steerText.trim()
-                    if (!extra) return
-                    setSteering(true)
-                    void state.steer(extra).then(() => setSteerText('')).catch(() => undefined).finally(() => setSteering(false))
-                  }}
-                >{steering ? '发送中…' : '补充'}</button>
+            {showFollowUp && (
+              <div className="follow-up-actions">
+                <button type="submit" className="outline" disabled={!canQueue}
+                  title={state.threadId ? '当前回复结束后发送（Enter）' : '会话连接后可排队'}>排队</button>
+                <button type="button" className="quiet" disabled={!canSteer}
+                  title="将文字加入当前回复（Ctrl+Enter）"
+                  onClick={() => { if (!skills.submit()) void state.steer(state.draft) }}>
+                  {state.steering ? '正在引导…' : '引导本轮'}
+                </button>
               </div>
             )}
 
             <div className="composer-foot">
-              {onCommission && (
-                <button
-                  type="button"
-                  className="icon-btn small"
-                  aria-label="添加原著附件"
-                  title="添加原著附件"
-                  disabled={locked}
-                  onClick={() => filePicker.current?.click()}
-                >
-                  <Paperclip size={16} />
-                </button>
-              )}
-              {state.engine === 'codex' && state.codexReady && (
-                <button type="button" className="quiet model-link" disabled={state.sending} onClick={() => void state.startApiSession()}>
-                  改用原来的模型服务
-                </button>
-              )}
-              {state.engine === 'api' && state.codexReady && (
-                <button type="button" className="quiet model-link" disabled={state.sending || state.compacting} onClick={() => void state.startCodexSession()}>
-                  改用 Codex
-                </button>
-              )}
-              {state.engine === 'codex' ? (
-                <span className="current-effort">{state.codexSelection?.model || 'Codex'}</span>
-              ) : state.catalog?.profiles.length ? (
-                <button
-                  type="button"
-                  className="quiet model-link select-session-model"
-                  aria-label="切换模型与思考等级"
-                  aria-haspopup="dialog"
-                  disabled={state.sending || state.compacting}
-                  onClick={() => setPickerOpen(true)}
-                >
-                  <Cpu size={15} aria-hidden="true" />
-                  <span>{state.profile?.name ?? selected?.model ?? '选择模型'}</span>
-                  <span className="current-effort">
-                    {state.selection?.thinking === 'off' && !state.profile?.levels.off
-                      ? '默认'
-                      : state.selection?.thinking
-                        ? thinkingLabels[state.selection.thinking]
-                        : ''}
-                  </span>
-                  <ChevronDown size={13} />
-                </button>
-              ) : modelError ? (
-                <button type="button" className="quiet model-link" onClick={onSettings}>
-                  检查设置
-                </button>
-              ) : (
-                <button type="button" className="quiet model-link" onClick={onSettings}>
-                  <Settings2 size={14} />
-                  配置主模型
-                </button>
-              )}
+              <ComposerMenu
+                label="书组工具"
+                className="composer-tools"
+                buttonClassName="composer-round"
+                sections={toolSections}
+              >
+                <Plus size={18} aria-hidden="true" />
+              </ComposerMenu>
+
+              {codexUsable && state.engine === 'codex' && !opensCommission &&
+                <ModeButton computer={state.computer} disabled={locked} />}
+              <span className="composer-spacer" />
+              <ModelSwitch label={`模型：${modelText}`}
+                className={`composer-menu-button composer-model-button${modelNeedsSetup ? ' needs-setup' : ''}`}
+                triggerRef={modelTrigger} disabled={modelDisabled} codexOnly={nativeReplying}
+                catalog={state.catalog} refresh={refreshModels} settings={onSettings}
+                codex={state.engine === 'codex' ? state.codexSelection : undefined} preferCodex={state.engine === 'codex'}
+                fast={state.computer.fast} chooseCodex={codexUsable ? state.chooseCodex : undefined}
+                selection={state.engine === 'api' ? state.selection : undefined} chooseApi={state.chooseModel}>
+                {state.engine === 'codex' ? (
+                  fast ? <Zap size={14} aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />
+                ) : (
+                  <Cpu size={14} aria-hidden="true" />
+                )}
+                {engineLabel && <span className="composer-engine">{engineLabel}</span>}
+                {modelName && <span className="composer-model-name">{modelName}</span>}
+                {modelEffort && <span className="composer-model-effort">{modelEffort}</span>}
+                <ChevronDown size={13} aria-hidden="true" />
+              </ModelSwitch>
+
               {state.prefs && (
                 <button
                   type="button"
-                  className={`quiet model-link context-link${state.contextWindow ? ' context-meter-button' : ''}`}
+                  className={`composer-icon context-link${usageKnown && pct! >= 80 ? ' near-limit' : ''}${reduced ? ' reduced' : ''}`}
                   aria-haspopup="dialog"
                   aria-label="本次上下文"
                   title={
@@ -901,22 +1020,15 @@ export function AgentPanel({
                       ? '正在压缩'
                       : reduced
                         ? '本次上下文已精简'
-                        : pct === undefined
-                          ? '本次上下文'
-                          : `上下文占用 ${pct}% · ${state.contextTokens?.toLocaleString('zh-CN')} / ${state.contextWindow?.toLocaleString('zh-CN')} tokens`
+                        : usageKnown
+                          ? `上下文占用 ${pct}% · ${state.contextTokens?.toLocaleString('zh-CN')} / ${state.contextWindow?.toLocaleString('zh-CN')} tokens`
+                          : '本次上下文'
                   }
                   disabled={state.sending}
                   onClick={() => setContextDialog('context')}
                 >
-                  {state.contextWindow ? (
-                    <span
-                      className={`context-ring${pct !== undefined && pct >= 80 ? ' near-limit' : ''}${reduced ? ' reduced' : ''}`}
-                      style={{ '--context-percent': `${fraction}%` } as React.CSSProperties}
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    '本次上下文'
-                  )}
+                  <Layers size={16} aria-hidden="true" />
+                  {usageKnown && pct! > 0 && <small className="context-percent">{pct}%</small>}
                 </button>
               )}
               {state.sending ? (
@@ -924,15 +1036,17 @@ export function AgentPanel({
                   className="send-btn stop-btn"
                   type="button"
                   aria-label="停止回复"
+                  title="停止回复"
                   onClick={state.cancel}
                 >
-                  <CircleStop size={19} />
+                  <CircleStop size={17} />
                 </button>
               ) : (
                 <button
                   className="send-btn"
                   type="submit"
                   aria-label={opensCommission ? '另开委托' : '发送消息'}
+                  title={opensCommission ? '另开委托' : '发送'}
                   disabled={
                     locked ||
                     rangeChars > MAX_RANGE_CHARS ||
@@ -940,59 +1054,11 @@ export function AgentPanel({
                       (!ready || !state.prefs || (!state.draft.trim() && state.intent !== 'rewrite')))
                   }
                 >
-                  <ArrowUp size={20} />
+                  <ArrowUp size={18} strokeWidth={2.4} />
                 </button>
               )}
             </div>
-
-            {wbEnabled && state.prefs && (
-              <div className="wb-composer-shortcuts" aria-label="书组快捷入口">
-                <button
-                  type="button"
-                  className="quiet wb-mini-btn"
-                  disabled={state.sending}
-                  onClick={() => setContextDialog('map')}
-                >
-                  <MapIcon size={13} />
-                  <span>书组地图</span>
-                </button>
-                <button
-                  type="button"
-                  className="quiet wb-mini-btn"
-                  disabled={state.sending}
-                  onClick={() => setContextDialog('preferences')}
-                >
-                  <SlidersHorizontal size={13} />
-                  <span>偏好列表</span>
-                </button>
-              </div>
-            )}
-
-            {onCommission && !attachments.length && (
-              <button
-                type="button"
-                className="quiet agent-research"
-                disabled={locked}
-                onClick={() => openCommission(true)}
-              >
-                <BookOpen size={15} />
-                研究本书组
-              </button>
-            )}
           </form>
-
-          {pickerOpen && (
-            <ModelPicker
-              catalog={state.catalog}
-              selection={state.selection}
-              title="会话模型"
-              applyLabel="应用到当前会话"
-              note="继续发送消息时，默认会把此会话的上下文交给所选服务。"
-              onApply={state.chooseModel}
-              onSettings={onSettings}
-              onClose={() => setPickerOpen(false)}
-            />
-          )}
 
           {contextDialog && (
             <ContextWorkbenchDialog

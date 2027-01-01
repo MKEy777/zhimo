@@ -183,7 +183,10 @@ function reading(context: ToolContext, original: ReadingBundle, turn?: ReadingTu
   const map = new Map([...basic.tools, ...extra.tools].filter(tool => names.has(tool.name)).map(tool => [tool.name, adapt(tool)]))
   const relations = map.get('find_concept_relations')
   if (relations) relations.description = '查看当前书组的概念释义、辨析、关系和出处。'
-  return [skillTool([...loadReadingSkills().values()]), ...map.values(), ...evidenceTools(bundle, save, context.publish)]
+  const guides = !turn || extra.tools.some(tool => tool.name === 'read_skill')
+    ? [skillTool([...loadReadingSkills().values()])]
+    : []
+  return [...guides, ...map.values(), ...evidenceTools(bundle, save, context.publish)]
 }
 
 export function projectCommission(db: DatabaseSync, scope: string, workspace?: string) {
@@ -249,14 +252,16 @@ export function projectTools(context: ToolContext, turn?: ReadingTurnPlan) {
   }
   const bundle = library.getBundle(session.scope)
   if (!bundle || bundle.group.id !== session.scope) throw new AgentProblem(409, '当前书组已不可用，请重新选择。')
+  const tools = reading(context, bundle, turn)
   return {
-    tools: reading(context, bundle, turn),
+    tools,
     temporary: Boolean(turn?.temporary),
     check() {
       if (library.getBundle(session.scope) !== bundle) throw new AgentProblem(409, '书组发生变化，请重新打开会话。')
     },
     instructions: [
-      '你正在当前书组的精读对话中。技能有 close-reading、reader-rewrite、knowledge-capture。按需使用 read_skill。',
+      '你正在当前书组的精读对话中。',
+      tools.some(tool => tool.name === 'read_skill') && '仅为用户本轮明确要求的流程调用 read_skill。',
       '涉及原著时先用 get_group_map 认路，再检索、回查。引文须调用 verify_citation 逐字核验。',
       bundle.researchArchive && '仅在本书组分页查阅研究资料。可用 search_research、read_book_note、read_concept_synthesis、read_topic_synthesis 和 trace_finding。返回的编号必须再经 verify_citation 才能写入证据。',
       '用户要求保存原句时调用 record_evidence，要求提交查证小结时调用 submit_research_result。以工具回执为准。',

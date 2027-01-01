@@ -54,6 +54,7 @@ function describeBrowserSettings(settings?: BrowserSettingsSnapshot | null): str
   const parts: string[] = []
   if (settings.readingPreferences) {
     parts.push(`字号 ${settings.readingPreferences.size}`, `主题 ${themeLabel(settings.readingPreferences.theme)}`)
+    if (settings.readingPreferences.widthPercent != null) parts.push(`行宽 ${settings.readingPreferences.widthPercent}%`)
   }
   if (settings.recentGroup) {
     parts.push(`最近书组 ${settings.recentGroup}`)

@@ -1,23 +1,23 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { ArrowLeft, ArrowUpRight, Cpu, Plus, Settings2, Upload } from 'lucide-react'
 import { selectedOcrPages, serviceOrigin, type Commission, type CommissionAction, type CommissionDraft, type CommissionStage, type CommissionStatus } from '../shared/commission'
-import { api, configured, messageOf } from './api'
+import { activeApiProfile, api, configured, messageOf } from './api'
 import { commissionApi, createCommission, sendCommissionAction, uploadManuscript, type Commissions } from './commission-api'
 import { draftOf, matchesDraft, useCommissionDraft } from './commission-draft'
 import { ACCEPT_BOOKS, allowBookDrop, filesFromDrop, forgetUpload, interruptedUploads, queueFiles, rememberUpload, type CommissionSeed, type QueuedFile } from './commission-files'
 import { MaterialList, needsOcr } from './commission-materials'
 import { CommissionPlan, ResearchModes, researchModes } from './commission-plan'
-import { ModelPicker } from './model-picker'
+import { ModelSwitch } from './model-switch'
 import { CommissionCodex } from './commission-codex'
-import { QuickModelDialog } from './quick-model'
 import { ResearchGaps, ResearchProgress } from './research-progress'
 import { SettingsDialog, type SettingsProps } from './settings'
 import { Dialog, Trouble } from './ui'
 import './commission-draft.css'
 
 export type CommissionScreen = { kind: 'list' } | { kind: 'task'; id: string; confirmCancel?: boolean } | { kind: 'new'; seed?: CommissionSeed }
-const newDraftOf = (seed?: CommissionSeed): CommissionDraft => ({
-  title: '', question: seed?.question ?? '', mode: seed?.mode ?? 'light', selection: seed?.selection, codex: seed?.codex,
+const newDraftOf = (seed?: CommissionSeed, preferred?: CommissionSeed['codex']): CommissionDraft => ({
+  title: '', question: seed?.question ?? '', mode: seed?.mode ?? 'light', selection: seed?.selection,
+  codex: seed?.selection ? undefined : seed?.codex ?? preferred,
 })
 const statusLabels: Record<CommissionStatus, string> = {
   draft: '草稿', preparing: '准备中', needs_material: '待处理材料', needs_confirmation: '待确认',
@@ -41,7 +41,8 @@ export function CommissionDialog({ initial, library, settings, onClose, inline =
   const seed = initial.kind === 'new' ? initial.seed : undefined
   const [autoPlan, setAutoPlan] = useState(inline && !!seed?.files?.length)
   const batch = useRef<string[]>([])
-  const [newDraft, setNewDraft] = useState(() => newDraftOf(seed))
+  const preferred = inline ? undefined : settings.codex?.saved
+  const [newDraft, setNewDraft] = useState(() => newDraftOf(seed, preferred))
   const [busy, setBusy] = useState('')
   const lock = useRef(false)
   const [failure, setFailure] = useState('')
@@ -51,9 +52,8 @@ export function CommissionDialog({ initial, library, settings, onClose, inline =
   const createIntent = useRef<{ operationId: string; values: CommissionDraft }>(undefined)
   const [importing, setImporting] = useState('')
   const [importFailure, setImportFailure] = useState('')
-  const [settingsTab, setSettingsTab] = useState<'quick' | 'model' | 'ocr'>()
+  const [settingsTab, setSettingsTab] = useState<'model' | 'ocr' | 'codex'>()
   const [loadAttempt, setLoadAttempt] = useState(0)
-  const [pickerOpen, setPickerOpen] = useState(false)
   const [confirm, setConfirm] = useState<{ action: 'cancel' | 'discard'; draftRevision?: number } | undefined>(
     initial.kind === 'task' && initial.confirmCancel ? { action: 'cancel' } : undefined)
   const [leave, setLeave] = useState<{ next?: CommissionScreen }>()
@@ -72,7 +72,10 @@ export function CommissionDialog({ initial, library, settings, onClose, inline =
   const model = catalog?.profiles.find(profile => profile.id === (form.selection?.profileId ?? catalog.defaultId))
   const main = model ?? (form.selection ? undefined : settings.main.value)
   const chosen = form.selection ?? (model && { profileId: model.id, thinking: model.defaultThinking })
-  const modelReady = !!form.codex || configured(main)
+  const activeApi = activeApiProfile(catalog)
+  const needsChoice = Boolean(settings.codex && !inline && !form.codex && !form.selection)
+  const apiAction = configured(activeApi) ? '使用 API · ' + activeApi?.model : '前往 API 设置'
+  const modelReady = !!form.codex || (!needsChoice && configured(main))
   const ocr = settings.ocr.value
   const shared = catalog?.profiles.find(profile => profile.id === (ocr?.profileId || catalog.defaultId))
   const ocrModel = ocr?.mode === 'custom' ? ocr.custom : shared ?? (ocr?.profileId ? undefined : settings.main.value)
@@ -113,7 +116,7 @@ export function CommissionDialog({ initial, library, settings, onClose, inline =
     setQueued([])
     target.current = next.kind === 'task' ? next.id : undefined
     createIntent.current = undefined
-    setNewDraft(newDraftOf(next.kind === 'new' ? next.seed : undefined))
+    setNewDraft(newDraftOf(next.kind === 'new' ? next.seed : undefined, preferred))
     created.current = next.kind === 'new' ? next.seed?.onCreated : undefined
     setScreen(next)
   }
@@ -237,7 +240,7 @@ export function CommissionDialog({ initial, library, settings, onClose, inline =
     if (taskId) for (const entry of entries) rememberUpload(taskId, entry)
     if (screen.kind === 'list') navigate({ kind: 'new' })
     setQueued([...queue.current, ...entries])
-    void importFiles(group?.fromGroupId, screen.kind === 'list' ? newDraftOf() : newDraft)
+    void importFiles(group?.fromGroupId, screen.kind === 'list' ? newDraftOf(undefined, preferred) : newDraft)
   }
   const drop = (event: React.DragEvent) => {
     const files = filesFromDrop(event)
@@ -269,8 +272,23 @@ export function CommissionDialog({ initial, library, settings, onClose, inline =
   const stage = task?.stage
   const working = status === 'preparing' || status === 'running' || status === 'paused' || status === 'needs_review'
   const preparingMaterials = stage === 'inspect' || stage === 'ocr'
-  const codexPicker = <CommissionCodex key={id ?? 'new'} value={form.codex} disabled={Boolean(busy || importing)}
-    choose={codex => setField({ codex, selection: undefined })} />
+  function chooseApi() {
+    if (!activeApi || !configured(activeApi)) return setSettingsTab('model')
+    setField({ codex: undefined, selection: { profileId: activeApi.id, thinking: activeApi.defaultThinking } })
+  }
+  const codexPicker = modelReady && (model || form.codex) ? <div className="commission-actions">
+    <ModelSwitch label={form.codex ? 'Codex · ' + form.codex.model : model!.model}
+      className="outline commission-model" catalog={catalog} refresh={settings.models.retry} disabled={Boolean(busy || importing)}
+      settings={setSettingsTab} codex={form.codex} selection={form.codex ? undefined : chosen}
+      chooseCodex={settings.codex || form.codex ? codex => setField({ codex, selection: undefined }) : undefined}
+      chooseApi={selection => setField({ selection, codex: undefined })}>
+      <Cpu size={15} /><span>{form.codex ? 'Codex · ' + form.codex.model : model!.model}</span>
+    </ModelSwitch>
+  </div> : <CommissionCodex key={id ?? 'new'} value={form.codex} disabled={Boolean(busy || importing)}
+    choose={codex => {
+      if (codex) setField({ codex, selection: undefined })
+      else chooseApi()
+    }} />
   const preciseProgress = task && task.total > 0 && (working || editable) && (preparingMaterials || !task.skill)
   const ocrPages = task?.materials.reduce((sum, book) => sum + selectedOcrPages(book).size, 0) ?? 0
   // Only the original, untouched, fully inspected batch may continue automatically.
@@ -326,7 +344,7 @@ export function CommissionDialog({ initial, library, settings, onClose, inline =
           </div>
           <div className="commission-actions">
             {!modelReady && <button type="button" className="outline" disabled={Boolean(importing)}
-              onClick={() => setSettingsTab('quick')}><Settings2 size={15} />配置主模型</button>}
+              onClick={chooseApi}><Settings2 size={15} />{apiAction}</button>}
             {!!group?.fromGroupId && !!importFailure && !queued.length && <button className="outline"
               onClick={() => void importFiles(group.fromGroupId)}>重试复制原著</button>}
           </div>
@@ -381,11 +399,8 @@ export function CommissionDialog({ initial, library, settings, onClose, inline =
           {needsOcr(task) && !ocrReady && <div className="commission-actions"><p className="subtle">已选 OCR 页。请先配置识别服务。</p>
             <button className="outline" onClick={() => setSettingsTab('ocr')}>打开 OCR 设置</button></div>}
           <div className="commission-actions">
-            {!form.codex && <button className="outline" disabled={Boolean(busy)} onClick={() => {
-              if (catalog?.profiles.some(configured)) setPickerOpen(true)
-              else setSettingsTab('quick')
-            }}>{modelReady ? <><Cpu size={15} />{model?.name || main?.model}</>
-              : <><Settings2 size={15} />配置主模型</>}</button>}
+            {!modelReady && <button className="outline" disabled={Boolean(busy)} onClick={chooseApi}>
+              <Settings2 size={15} />{apiAction}</button>}
             <button className="solid" disabled={Boolean(busy || importing) || queued.length > 0 || status !== 'draft' || !committed || !modelReady || (ocrPages > 0 && !ocrReady)}
               onClick={() => propose()}>拟定研究计划</button>
           </div>
@@ -464,10 +479,7 @@ export function CommissionDialog({ initial, library, settings, onClose, inline =
         </div>}
       </div>}
     </div>
-    {settingsTab && settingsTab !== 'quick' && <SettingsDialog {...settings} initial={settingsTab} onClose={() => setSettingsTab(undefined)} />}
-    {settingsTab === 'quick' && <QuickModelDialog {...settings} onClose={() => setSettingsTab(undefined)} onAdvanced={() => setSettingsTab('model')} />}
-    {pickerOpen && <ModelPicker catalog={catalog} selection={chosen} title="研究模型" applyLabel="使用此模型" onApply={selection => setField({ selection })}
-      onSettings={() => setSettingsTab('model')} onClose={() => setPickerOpen(false)} />}
+    {settingsTab && <SettingsDialog {...settings} initial={settingsTab} onClose={() => setSettingsTab(undefined)} />}
     {leave && <Dialog title="仍有文件未上传" className="commission-confirm" onClose={() => setLeave(undefined)}>
       <div className="commission-body"><p>已上传的书稿会继续体检。现在离开后，请重新选择剩余书稿。</p>
         <div className="commission-actions">

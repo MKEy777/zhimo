@@ -134,6 +134,37 @@ function dbFile() {
   } }
 }
 
+test('同一服务的两个模型共享密钥，独立选择默认模型和上下文，地址变更后凭据隔离', { skip: process.platform !== 'win32' }, async t => {
+  const server = await studio(t)
+  const key = randomUUID()
+  const mock = await provider(t, ({ req }, res) => {
+    assert.equal(req.headers.authorization, 'Bearer ' + key)
+    chunk(res, { role: 'assistant', content: '收到。' })
+    finish(res)
+  })
+  const options = { contextWindow: 16000, maxTokens: 2048, levels: {}, defaultThinking: 'off', supportsImages: false }
+  const extra = { ...options, model: 'second', contextWindow: 64000 }
+  const config = { ...options, name: 'one', model: 'first', baseUrl: mock.baseUrl, makeDefault: true, defaultIndex: 1 }
+  const put = (payload: object) => server.app.inject({ method: 'PUT', url: '/api/models', payload })
+  const saved = await put({ ...config, key, extraModels: [extra] })
+  assert.equal(saved.statusCode, 200)
+  assert.ok(!saved.body.includes(key))
+  const [first, second] = saved.json().profiles
+  assert.equal(second.serviceId, first.id)
+  assert.equal(saved.json().defaultId, second.id)
+  assert.equal(second.contextWindow, 64000)
+  assert.equal(second.hasKey, true)
+  assert.equal(server.db.prepare('SELECT count(*) AS n FROM agent_credential').get()?.n, 1)
+  terminal(events((await server.inject(ask)).body))
+  terminal(events((await server.inject({ ...ask, selection: { profileId: first.id, thinking: 'off' } })).body))
+  assert.deepEqual(mock.hits.map(hit => hit.body.model), ['second', 'first'])
+  assert.equal((await put({ ...config, id: first.id, extraModels: [{ ...extra, model: 'first' }] })).statusCode, 422)
+  assert.equal((await put({ ...config, id: first.id, extraModels: [{ ...extra, id: randomUUID() }] })).statusCode, 409)
+  const changed = await put({ ...config, id: first.id, baseUrl: mock.baseUrl + '/other' })
+  assert.equal(changed.json().profiles[1].id, second.id)
+  assert.equal(changed.json().profiles[1].hasKey, false)
+})
+
 test('configuration and empty selections are validated without a model call', async t => {
   const app = await studio(t)
   const request = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected provider call') })

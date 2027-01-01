@@ -26,17 +26,30 @@ const ocrConfig = z.discriminatedUnion('mode', [
 ])
 const levels = z.enum(thinkingLevels)
 export const modelSelection = z.object({ profileId: z.string().min(1).max(80), thinking: levels }).strict()
-const profileConfig = modelConfig.extend({
-  name: z.string().trim().min(1).max(100),
-  id: z.string().min(1).max(80).optional(),
+const capabilities = {
   contextWindow: z.number().int().min(4096).max(4_000_000),
   maxTokens: z.number().int().min(256).max(200_000),
   levels: z.partialRecord(levels, z.string().trim().regex(/^[\w.-]{1,32}$/)),
   defaultThinking: levels,
   supportsImages: z.boolean(),
+}
+function validCapabilities(item: Omit<ModelCapabilities, 'name'>) {
+  return item.maxTokens <= item.contextWindow - 2048 &&
+    (item.defaultThinking === 'off' || Boolean(item.levels[item.defaultThinking]))
+}
+const extraModel = z.object({ ...capabilities, model: modelName, id: z.uuid().optional() }).strict().refine(validCapabilities)
+const profileConfig = modelConfig.extend({
+  ...capabilities,
+  name: z.string().trim().min(1).max(100),
+  id: z.string().min(1).max(80).optional(),
   makeDefault: z.boolean(),
-}).strict().refine(item => item.maxTokens <= item.contextWindow - 2048 &&
-  (item.defaultThinking === 'off' || Boolean(item.levels[item.defaultThinking])))
+  extraModels: z.array(extraModel).max(99).optional(),
+  defaultIndex: z.number().int().nonnegative().optional(),
+}).strict().refine(validCapabilities)
+type ServiceOptions = ModelCapabilities & {
+  extraModels?: Array<z.infer<typeof extraModel> & { id: string }>
+  defaultIndex?: number
+}
 const primaryId = 'primary'
 const defaults: ModelCapabilities = {
   name: '', contextWindow: defaultModelContextWindow, maxTokens: 2048, levels: {}, defaultThinking: 'off', supportsImages: false,
@@ -158,10 +171,15 @@ export function modelSettings(db: DatabaseSync) {
     return id === primaryId ? endpoint.href : `profile:${id}:${endpoint.href}`
   }
   function catalog(): ModelCatalog {
-    const rows: ModelProfile[] = extraProfiles.all().map(row => {
+    const rows: ModelProfile[] = extraProfiles.all().flatMap(row => {
       const id = String(row.id)
-      return { ...JSON.parse(String(row.options)) as ModelCapabilities, id, baseUrl: String(row.base_url), model: String(row.model),
-        hasKey: Boolean(credential.get(profileKey(new URL(String(row.endpoint)), id))) }
+      const { extraModels = [], defaultIndex = 0, ...options } = JSON.parse(String(row.options)) as ServiceOptions
+      const baseUrl = String(row.base_url)
+      const hasKey = Boolean(credential.get(profileKey(new URL(String(row.endpoint)), id)))
+      const primary: ModelProfile = { ...options, id, baseUrl, model: String(row.model), hasKey }
+      if (!extraModels.length) return [primary]
+      return [primary, ...extraModels.map(item => ({ ...item, name: item.model, baseUrl, hasKey }))]
+        .map((item, index) => ({ ...item, serviceId: id, serviceDefault: index === defaultIndex }))
     })
     const legacy = read.get()
     if (legacy && !rows.some(row => row.id === primaryId)) {
@@ -176,7 +194,8 @@ export function modelSettings(db: DatabaseSync) {
     }
     const id = getDefault.get()?.profile_id
     const preferred = rows.find(row => row.id === id) || rows.find(row => row.id === primaryId) || rows[0]
-    return { profiles: rows, defaultId: preferred?.id || '' }
+    const selected = rows.find(item => item.serviceId === preferred?.id && item.serviceDefault)
+    return { profiles: rows, defaultId: selected?.id ?? preferred?.id ?? '' }
   }
   function info(): ModelInfo {
     const { profiles, defaultId } = catalog()
@@ -233,7 +252,7 @@ export function modelSettings(db: DatabaseSync) {
   function active(signal: AbortSignal, chosen?: ModelSelection, override?: string) {
     const { profile, value } = selection(chosen)
     const endpoint = endpointOf(profile.baseUrl)
-    const keyId = profileKey(endpoint, profile.id)
+    const keyId = profileKey(endpoint, profile.serviceId ?? profile.id)
     return connection(endpoint, override || profile.model, signal, undefined, credential.get(keyId)?.ciphertext, keyId, profile, value.thinking)
   }
 
@@ -254,7 +273,26 @@ export function modelSettings(db: DatabaseSync) {
       const config = parseConfig(value)
       return enqueue(async () => {
         const id = value.id ?? randomUUID()
-        if (value.id && !catalog().profiles.some(item => item.id === id)) throw new AgentProblem(404, '找不到要编辑的模型。')
+        const existing = catalog().profiles
+        if (value.id && !existing.some(item => item.id === id && (!item.serviceId || item.serviceId === id))) {
+          throw new AgentProblem(404, '找不到要编辑的服务。')
+        }
+        const previous = readProfile.get(id)
+        const stored: ServiceOptions | undefined = previous && JSON.parse(String(previous.options))
+        const extras = value.extraModels ?? stored?.extraModels ?? []
+        const defaultIndex = value.defaultIndex ?? stored?.defaultIndex ?? 0
+        if (defaultIndex > extras.length || new Set([config.model, ...extras.map(item => item.model)]).size !== extras.length + 1) {
+          throw new AgentProblem(422, '请确保模型名称唯一，并选择有效的默认模型。')
+        }
+        const extraModels = extras.map(item => {
+          if (item.id && !stored?.extraModels?.some(saved => saved.id === item.id)) {
+            throw new AgentProblem(409, '服务模型已变更，请刷新后重试。')
+          }
+          return { ...item, id: item.id ?? randomUUID() }
+        })
+        if (new Set(extraModels.map(item => item.id)).size !== extraModels.length) {
+          throw new AgentProblem(422, '模型编号重复。')
+        }
         const keyId = profileKey(config.endpoint, id)
         const ciphertext = config.key ? await protectCredential(config.key, keyId) : undefined
         const { name, contextWindow, maxTokens, levels, defaultThinking, supportsImages } = value
@@ -263,7 +301,8 @@ export function modelSettings(db: DatabaseSync) {
           if (ciphertext) saveKey.run(keyId, ciphertext)
           if (config.removeKey) removeKey.run(keyId)
           putProfile.run(id, config.baseUrl, config.model, config.endpoint.href,
-            JSON.stringify({ name, contextWindow, maxTokens, levels, defaultThinking, supportsImages }))
+            JSON.stringify({ name, contextWindow, maxTokens, levels, defaultThinking, supportsImages,
+              ...(extraModels.length ? { extraModels, defaultIndex } : {}) }))
           if (value.makeDefault || !getDefault.get()) putDefault.run(value.makeDefault ? id : (read.get() ? primaryId : id))
           db.exec('COMMIT')
         } catch (error) {
